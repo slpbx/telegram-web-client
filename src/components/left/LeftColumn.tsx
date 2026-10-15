@@ -11,7 +11,7 @@ import type { ReducerAction } from '../../hooks/useReducer';
 import { type AnimationLevel, LeftColumnContent, SettingsScreens } from '../../types';
 
 import {
-  selectCurrentChat, selectIsCurrentUserFrozen, selectIsForumPanelOpen,
+  selectCurrentChat, selectIsChatListPanelOpen, selectIsCurrentUserFrozen, selectIsForumPanelOpen,
   selectPeerHasProfileBackground, selectTabState,
 } from '../../global/selectors';
 import { selectSharedSettings } from '../../global/selectors/sharedState';
@@ -57,6 +57,7 @@ type StateProps = {
   isChatOpen: boolean;
   isAppUpdateAvailable?: boolean;
   isForumPanelOpen?: boolean;
+  isChatListPanelOpen?: boolean;
   forumPanelChatId?: string;
   isClosingSearch?: boolean;
   archiveSettings: GlobalState['archiveSettings'];
@@ -95,6 +96,7 @@ function LeftColumn({
   isChatOpen,
   isAppUpdateAvailable,
   isForumPanelOpen,
+  isChatListPanelOpen,
   forumPanelChatId,
   isClosingSearch,
   archiveSettings,
@@ -209,12 +211,14 @@ function LeftColumn({
         case SettingsScreens.PrivacyBio:
         case SettingsScreens.PrivacyBirthday:
         case SettingsScreens.PrivacyGifts:
+        case SettingsScreens.PrivacySavedMusic:
         case SettingsScreens.PrivacyPhoneCall:
         case SettingsScreens.PrivacyPhoneP2P:
         case SettingsScreens.PrivacyForwarding:
         case SettingsScreens.PrivacyGroupChats:
         case SettingsScreens.PrivacyVoiceMessages:
         case SettingsScreens.PrivacyMessages:
+        case SettingsScreens.AutoDeleteMessages:
         case SettingsScreens.PrivacyBlockedUsers:
         case SettingsScreens.ActiveWebsites:
         case SettingsScreens.TwoFaDisabled:
@@ -234,6 +238,8 @@ function LeftColumn({
           return;
 
         case SettingsScreens.PasscodeChangePasscodeCurrent:
+        case SettingsScreens.PasscodePasskeyAddConfirm:
+        case SettingsScreens.PasscodePasskeyRemoveConfirm:
         case SettingsScreens.PasscodeTurnOff:
           openSettingsScreen({ screen: SettingsScreens.PasscodeEnabled });
           return;
@@ -273,6 +279,10 @@ function LeftColumn({
         case SettingsScreens.PrivacyGiftsAllowedContacts:
         case SettingsScreens.PrivacyGiftsDeniedContacts:
           openSettingsScreen({ screen: SettingsScreens.PrivacyGifts });
+          return;
+        case SettingsScreens.PrivacySavedMusicAllowedContacts:
+        case SettingsScreens.PrivacySavedMusicDeniedContacts:
+          openSettingsScreen({ screen: SettingsScreens.PrivacySavedMusic });
           return;
         case SettingsScreens.PrivacyPhoneCallAllowedContacts:
         case SettingsScreens.PrivacyPhoneCallDeniedContacts:
@@ -400,13 +410,13 @@ function LeftColumn({
     () => {
       const isArchived = contentKey === LeftColumnContent.Archived;
       const isChatList = contentKey === LeftColumnContent.ChatList;
-      const noChatOrForumOpen = !isChatOpen && !isForumPanelOpen;
+      const noChatOrPanelOpen = !isChatOpen && !isChatListPanelOpen;
       // We listen for escape key only in these cases:
-      // 1. When we are in archived chats and no chat or forum is open.
+      // 1. When we are in archived chats and no chat or chat-list panel is open.
       // 2. When we are in any other screen except chat list and archived chat list.
-      // 3. When we are in chat list and first chat folder is active and no chat or forum is open.
-      if ((isArchived && noChatOrForumOpen) || (!isChatList && !isArchived)
-        || (isFirstChatFolderActive && noChatOrForumOpen)) {
+      // 3. When we are in chat list and first chat folder is active and no chat or chat-list panel is open.
+      if ((isArchived && noChatOrPanelOpen) || (!isChatList && !isArchived)
+        || (isFirstChatFolderActive && noChatOrPanelOpen)) {
         return captureEscKeyListener(() => {
           handleReset();
         });
@@ -414,7 +424,7 @@ function LeftColumn({
         return undefined;
       }
     },
-    [isFirstChatFolderActive, contentKey, handleReset, isChatOpen, isForumPanelOpen],
+    [isFirstChatFolderActive, contentKey, handleReset, isChatOpen, isChatListPanelOpen],
   );
 
   const handleHotkeySearch = useLastCallback((e: KeyboardEvent) => {
@@ -611,6 +621,7 @@ export default memo(withGlobal<OwnProps>(
     const currentChat = selectCurrentChat(global);
     const isChatOpen = Boolean(currentChat?.id);
     const isForumPanelOpen = selectIsForumPanelOpen(global);
+    const isChatListPanelOpen = selectIsChatListPanelOpen(global);
     const forumPanelChatId = tabState.forumPanelChatId;
     const isAccountFrozen = selectIsCurrentUserFrozen(global);
 
@@ -626,6 +637,7 @@ export default memo(withGlobal<OwnProps>(
       isChatOpen,
       isAppUpdateAvailable,
       isForumPanelOpen,
+      isChatListPanelOpen,
       forumPanelChatId,
       isClosingSearch: tabState.globalSearch.isClosing,
       archiveSettings,

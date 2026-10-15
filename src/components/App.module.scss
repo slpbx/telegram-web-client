@@ -1,25 +1,9 @@
-@use "../styles/mixins";
-
 .bg {
   height: 100%;
 
+  // Base color only — the chat wallpaper (gradient + pattern) is rendered by the gradient
+  // engine inside `Main`
   background-color: var(--theme-background-color);
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: 100% 100%;
-
-  @include mixins.chat-pattern-background("../assets/pattern.svg");
-
-  &::before {
-    @media (max-width: 600px) {
-      bottom: auto;
-      height: calc(var(--vh, 1vh) * 100);
-    }
-  }
-
-  :global(html.theme-light) & {
-    background-image: url('../assets/chat-bg-br.png');
-  }
 
   @media (max-width: 600px) {
     height: calc(var(--vh, 1vh) * 100);
@@ -29,18 +13,25 @@
 /* [CRMchat] Dialog to show when user tries to open this client directly */
 .crmchat {
   position: fixed;
+  z-index: 1000;
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  background-color: white;
+
+  max-width: 25rem;
+  padding: 1.25rem;
+  border-radius: 0.625rem;
+
+  font-size: 1.375rem;
+  font-weight: var(--font-weight-medium);
   color: black;
-  border-radius: 10px;
-  padding: 10px;
   text-align: center;
-  z-index: 1000;
-  max-width: 400px;
-  font-size: 22px;
-  font-weight: 500;
-  text-align: center;
-  padding: 20px;
+
+  background-color: white;
+}
+
+// Safari extends the `body` background into its top and bottom browser chrome. Keep those areas
+// aligned with the client UI while `Main` renders the wallpaper with `--theme-background-color`.
+:global(body.is-ios).bg {
+  background-color: var(--color-background);
 }

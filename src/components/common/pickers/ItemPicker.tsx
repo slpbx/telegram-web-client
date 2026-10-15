@@ -1,5 +1,4 @@
 import type { TeactNode } from '../../../lib/teact/teact';
-import type React from '../../../lib/teact/teact';
 import {
   memo, useCallback, useEffect,
   useMemo,
@@ -179,12 +178,12 @@ const ItemPicker = ({
     const isChecked = selectedValues.includes(value);
 
     function getInputElement() {
-      if (isLocked) return <Icon name="lock-badge" />;
+      if (isLocked) return <Icon name="lock-filled" />;
       if (itemInputType === 'radio') {
         return <Radio checked={isChecked} disabled={isLocked} isLoading={isItemLoading} onlyInput />;
       }
       if (itemInputType === 'checkbox') {
-        return <Checkbox checked={isChecked} disabled={isLocked} isLoading={isItemLoading} onlyInput />;
+        return <Checkbox checked={isChecked} disabled={isLocked} isLoading={isItemLoading} onlyInput isRound />;
       }
       return undefined;
     }

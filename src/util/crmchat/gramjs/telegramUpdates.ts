@@ -1,4 +1,3 @@
-import { Buffer } from 'buffer';
 import type { Update } from '../../../lib/gramjs/client/TelegramClient';
 import { Api as GramJs } from '../../../lib/gramjs/tl';
 import apiTl from '../../../lib/gramjs/tl/apiTl';
@@ -8,6 +7,8 @@ import {
   parseTl,
 } from '../../../lib/gramjs/tl/generationHelpers';
 import schemaTl from '../../../lib/gramjs/tl/schemaTl';
+
+import { bufferFromBase64, bufferToHex } from '../../encoding/buffer';
 
 export type CrmTlJsonValue =
   | string
@@ -117,13 +118,13 @@ function revivePrimitiveByType(value: CrmTlJsonValue, type?: string): unknown {
 
   if (type === 'bytes') {
     if (typeof value === 'string') {
-      return Buffer.from(value, 'base64');
+      return bufferFromBase64(value);
     }
   }
 
   if (type === 'int128' || type === 'int256') {
     if (typeof value === 'string') {
-      return BigInt(`0x${Buffer.from(value, 'base64').toString('hex')}`);
+      return BigInt(`0x${bufferToHex(bufferFromBase64(value))}`);
     }
   }
 

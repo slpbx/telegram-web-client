@@ -10,7 +10,7 @@ import type {
 } from '../../types';
 import { PaymentStep } from '../../../types';
 
-import { DEBUG_PAYMENT_SMART_GLOCAL, STARS_CURRENCY_CODE, TON_CURRENCY_CODE } from '../../../config';
+import { STARS_CURRENCY_CODE, TON_CURRENCY_CODE, USD_CURRENCY_CODE } from '../../../config';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
 import * as langProvider from '../../../util/oldLangProvider';
 import { getStripeError } from '../../../util/payments/stripe';
@@ -43,19 +43,19 @@ import {
   selectChat,
   selectChatFullInfo,
   selectIsCurrentUserFrozen,
+  selectPaymentCredentialsData,
   selectPaymentInputInvoice,
   selectPaymentRequestId,
   selectProviderPublicToken,
   selectProviderPublishableKey,
-  selectSmartGlocalCredentials,
   selectStarsPayment,
-  selectStripeCredentials,
   selectTabState,
 } from '../../selectors';
 
 const LOCAL_BOOST_COOLDOWN = 86400; // 24 hours
 const SMART_GLOCAL_DOMAIN = 'smart-glocal.com';
 const SMART_GLOCAL_TOKENIZE_PATH = '/cds/v1/tokenize/card';
+const CURRENCY_CODE_REGEX = /^[A-Z]{3}$/;
 
 function isValidSmartGlocalTokenizeUrl(tokenizeUrl: string) {
   if (tokenizeUrl !== tokenizeUrl.trim()) {
@@ -173,7 +173,7 @@ addActionHandler('sendStarGift', (global, actions, payload): ActionReturnType =>
 
 addActionHandler('buyStarGift', (global, actions, payload): ActionReturnType => {
   const {
-    slug, peerId, price, tabId = getCurrentTabId(),
+    slug, peerId, price, message, shouldShowName, tabId = getCurrentTabId(),
   } = payload;
 
   const inputInvoice: ApiInputInvoiceStarGiftResale = {
@@ -181,6 +181,8 @@ addActionHandler('buyStarGift', (global, actions, payload): ActionReturnType => 
     slug,
     peerId,
     currency: price.currency,
+    message,
+    shouldShowName,
   };
 
   payInputStarInvoice(global, inputInvoice, price.amount, tabId);
@@ -279,7 +281,7 @@ addActionHandler('sendPaymentForm', async (global, actions, payload): Promise<vo
     return;
   }
 
-  const { nativeProvider, formId } = form;
+  const { formId } = form;
 
   const requestInputInvoice = getRequestInputInvoice(global, inputInvoice);
   if (!requestInputInvoice) {
@@ -291,8 +293,7 @@ addActionHandler('sendPaymentForm', async (global, actions, payload): Promise<vo
 
   const credentials = {
     save: saveCredentials,
-    data: nativeProvider === 'stripe'
-      ? selectStripeCredentials(global, tabId) : selectSmartGlocalCredentials(global, tabId),
+    data: selectPaymentCredentialsData(global, tabId),
   };
   const result = await callApi('sendPaymentForm', {
     inputInvoice: requestInputInvoice,
@@ -446,16 +447,17 @@ async function sendSmartGlocalCredentials<T extends GlobalState>(
     },
   };
 
-  const tokenizeUrl = selectTabState(global, tabId).payment.form?.nativeParams.tokenizeUrl;
+  const { invoice, nativeParams } = selectTabState(global, tabId).payment.form!;
+  const { tokenizeUrl } = nativeParams;
 
   let url;
-  if (DEBUG_PAYMENT_SMART_GLOCAL) {
+  if (invoice.isTest) {
     url = 'https://tgb-playground.smart-glocal.com/cds/v1/tokenize/card';
   } else {
     url = 'https://tgb.smart-glocal.com/cds/v1/tokenize/card';
   }
 
-  if (tokenizeUrl && isValidSmartGlocalTokenizeUrl(tokenizeUrl)) {
+  if (typeof tokenizeUrl === 'string' && isValidSmartGlocalTokenizeUrl(tokenizeUrl)) {
     url = tokenizeUrl;
   }
 
@@ -496,12 +498,9 @@ async function sendSmartGlocalCredentials<T extends GlobalState>(
   setGlobal(global);
 }
 
-addActionHandler('setSmartGlocalCardInfo', (global, actions, payload): ActionReturnType => {
-  const { tabId = getCurrentTabId(), type, token } = payload;
-  return setSmartGlocalCardInfo(global, {
-    type,
-    token,
-  }, tabId);
+addActionHandler('setPaymentWebFormCredentials', (global, actions, payload): ActionReturnType => {
+  const { credentials, tabId = getCurrentTabId() } = payload;
+  return updatePayment(global, { webFormCredentials: credentials }, tabId);
 });
 
 addActionHandler('setPaymentStep', (global, actions, payload): ActionReturnType => {
@@ -1370,3 +1369,24 @@ function handlePaymentFormError(error: string, tabId: number) {
 
   getActions().showDialog({ data: { type: 'error', message: error, hasErrorKey: true }, tabId });
 }
+
+addActionHandler('loadCurrencyRates', async (global): Promise<void> => {
+  const rates = await callApi('fetchCurrencyRates');
+  if (!rates) return;
+
+  global = getGlobal();
+
+  global = {
+    ...global,
+    // `Intl.NumberFormat` throws on a malformed code, and a non-positive rate would show `NaN`
+    currencyRates: rates.reduce<Record<string, number>>((acc, { currency, rate }) => {
+      if (CURRENCY_CODE_REGEX.test(currency) && Number.isFinite(rate) && rate > 0) {
+        acc[currency] = rate;
+      }
+
+      return acc;
+    }, { [USD_CURRENCY_CODE]: 1 }),
+  };
+
+  setGlobal(global);
+});

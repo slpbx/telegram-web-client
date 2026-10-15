@@ -1,5 +1,3 @@
-import type { FC } from '../../../lib/teact/teact';
-import type React from '../../../lib/teact/teact';
 import {
   useEffect, useLayoutEffect,
   useRef, useSignal, useState,
@@ -15,7 +13,7 @@ import {
   getVideoMediaHash,
   hasMessageTtl,
 } from '../../../global/helpers';
-import { stopCurrentAudio } from '../../../util/audioPlayer';
+import { stopCurrentAudio } from '../../../util/audioPlayback/playbackController';
 import buildClassName from '../../../util/buildClassName';
 import { formatMediaDuration } from '../../../util/dates/oldDateFormat';
 import safePlay from '../../../util/safePlay';
@@ -66,7 +64,7 @@ const PROGRESS_THROTTLE = 16; // Min period needed for `playerEl.currentTime` to
 
 let stopPrevious: NoneToVoidFunction;
 
-const RoundVideo: FC<OwnProps> = ({
+const RoundVideo = ({
   message,
   className,
   canAutoLoad,
@@ -81,7 +79,7 @@ const RoundVideo: FC<OwnProps> = ({
   onHideTranscription,
   isTranscriptionHidden,
   isTranscribing,
-}) => {
+}: OwnProps) => {
   const ref = useRef<HTMLDivElement>();
   const playerRef = useRef<HTMLVideoElement>();
   const circleRef = useRef<SVGCircleElement>();
@@ -100,6 +98,7 @@ const RoundVideo: FC<OwnProps> = ({
     !shouldLoad,
     getMediaFormat(video, 'inline'),
   );
+  const fullMediaData = video.blobUrl || mediaData;
 
   const { loadProgress: downloadProgress } = useMediaWithLoadProgress(
     getVideoMediaHash(video, 'download'),
@@ -153,7 +152,7 @@ const RoundVideo: FC<OwnProps> = ({
     circleRef.current.setAttribute('stroke-dashoffset', strokeDashOffset.toString());
   }, [isActivated, getThrottledProgress]);
 
-  const shouldPlay = Boolean(mediaData && isIntersecting);
+  const shouldPlay = Boolean(fullMediaData && isIntersecting);
 
   const stopPlaying = useLastCallback(() => {
     if (!playerRef.current) {
@@ -202,7 +201,7 @@ const RoundVideo: FC<OwnProps> = ({
       return;
     }
 
-    if (!mediaData) {
+    if (!fullMediaData) {
       setIsLoadAllowed((isAllowed) => !isAllowed);
 
       return;
@@ -274,7 +273,7 @@ const RoundVideo: FC<OwnProps> = ({
       )}
       onClick={handleClick}
     >
-      {mediaData && (
+      {fullMediaData && (
         <div className="video-wrapper">
           {shouldRenderSpoiler && (
             <MediaSpoiler
@@ -288,7 +287,7 @@ const RoundVideo: FC<OwnProps> = ({
           <OptimizedVideo
             canPlay={shouldPlay}
             ref={playerRef}
-            src={mediaData}
+            src={fullMediaData}
             className="full-media"
             width={ROUND_VIDEO_DIMENSIONS_PX}
             height={ROUND_VIDEO_DIMENSIONS_PX}
@@ -334,7 +333,7 @@ const RoundVideo: FC<OwnProps> = ({
         </div>
       )}
       {shouldRenderSpoiler && !shouldRenderSpinner && renderPlayWrapper()}
-      {!mediaData && !isLoadAllowed && (
+      {!fullMediaData && !isLoadAllowed && (
         <Icon name="download" className={buildClassName(styles.controlButton, styles.downloadButton)} />
       )}
       {!isInOneTimeModal && (

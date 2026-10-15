@@ -123,7 +123,8 @@ const BusinessHours = ({
 
   return (
     <ListItem
-      icon="clock"
+      icon="clock-filled"
+      iconBg="pink"
       iconClassName={styles.icon}
       multiline
       className={buildClassName(styles.root, className)}

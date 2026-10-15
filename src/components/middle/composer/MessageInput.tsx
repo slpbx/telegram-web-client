@@ -1,77 +1,99 @@
+import { findChildren } from '@tiptap/core';
 import type { ElementRef, TeactNode } from '../../../lib/teact/teact';
 import {
-  memo, useEffect, useLayoutEffect,
+  memo, useEffect, useLayoutEffect, useMemo,
   useRef, useState,
 } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
-import type { ApiInputMessageReplyInfo } from '../../../api/types';
+import type { ApiFormattedText, ApiInputDraftReplyInfo, ApiInputRichMessage } from '../../../api/types';
 import type { SharedSettings } from '../../../global/types';
 import type {
-  IAnchorPosition, MessageListType, ThreadId,
+  MessageListType, ThreadId,
 } from '../../../types';
-import type { Signal } from '../../../util/signals';
+import type { RichEditorDateClickTarget } from '../../../util/tiptap/extensions/date';
+import type { RichEditorTooltipsConfig } from '../../common/tooltips/types';
+import type {
+  RichEditor, RichEditorMediaEditHandler, RichEditorMediaFilesHandler,
+} from './richEditorTypes';
 
-import { EDITABLE_INPUT_ID, EDITABLE_INPUT_MODAL_ID } from '../../../config';
+import { DEBUG, EDITABLE_INPUT_ID, EDITABLE_INPUT_MODAL_ID } from '../../../config';
 import { requestForcedReflow, requestMutation } from '../../../lib/fasterdom/fasterdom';
-import { selectCanPlayAnimatedEmojis, selectIsInSelectMode } from '../../../global/selectors';
+import { getRichMessageUsage } from '../../../global/helpers/richMessage';
+import { selectIsInSelectMode } from '../../../global/selectors';
 import { selectSharedSettings } from '../../../global/selectors/sharedState';
 import { selectDraft } from '../../../global/selectors/threads';
 import { IS_TAURI } from '../../../util/browser/globalEnvironment';
 import {
-  IS_ANDROID, IS_EMOJI_SUPPORTED, IS_IOS, IS_TOUCH_ENV,
+  IS_ANDROID, IS_IOS, IS_TOUCH_ENV,
 } from '../../../util/browser/windowEnvironment';
 import buildClassName from '../../../util/buildClassName';
 import captureKeyboardListeners, { hasActiveHandler } from '../../../util/captureKeyboardListeners';
 import { getIsDirectTextInputDisabled } from '../../../util/directInputManager';
-import parseEmojiOnlyString from '../../../util/emoji/parseEmojiOnlyString';
 import focusEditableElement from '../../../util/focusEditableElement';
-import { debounce, fastRaf } from '../../../util/schedulers';
+import { CODE_HIGHLIGHTING_CHANGED_META, subscribeToCodeLanguageLoad } from '../../../util/highlightCode';
+import { debounce, fastRaf, throttleWith } from '../../../util/schedulers';
+import { getUtf8Length } from '../../../util/textFormat';
+import tiptapStyles from '../../../util/tiptap/styling.module.scss';
 import renderText from '../../common/helpers/renderText';
-import { isSelectionInsideInput } from './helpers/selection';
+import {
+  getRichInputAsFormatted,
+  hasUnsupportedRichBlocks,
+  removeUnsupportedRichBlocks,
+} from '../../ui/textInput/richText';
+import { RICH_INPUT_MODE_CHANGED_META } from './helpers/richEditorMode';
 
 import useAppLayout from '../../../hooks/useAppLayout';
-import useDerivedState from '../../../hooks/useDerivedState';
 import useFlag from '../../../hooks/useFlag';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 import useOldLang from '../../../hooks/useOldLang';
-import useInputCustomEmojis from './hooks/useInputCustomEmojis';
+import useScrollableHint from '../../../hooks/useScrollableHint';
+import { useStateRef } from '../../../hooks/useStateRef';
 
+import AnimatedCounter from '../../common/AnimatedCounter';
+import CalendarModal from '../../common/CalendarModal.async';
 import Icon from '../../common/icons/Icon';
+import { refreshRichEditorTooltips } from '../../common/tooltips/extensions/RichEditorTooltips';
 import Button from '../../ui/Button';
-import TextFormatter from './TextFormatter.async';
+import FormattedDateModal from './FormattedDateModal';
+import RichEditorToolbar from './RichEditorToolbar';
 
 const CONTEXT_MENU_CLOSE_DELAY_MS = 100;
 const TRANSITION_DURATION_FACTOR = 50;
+const COLLAPSED_RICH_PREVIEW_LINE_COUNT = 3;
 
 const SCROLLER_CLASS = 'input-scroller';
-const INPUT_WRAPPER_CLASS = 'message-input-wrapper';
+const CONTENT_EDITABLE_SELECTOR = 'div[contenteditable]';
 
-type OwnProps = {
+export type OwnProps = {
   ref?: ElementRef<HTMLDivElement>;
   id: string;
   chatId: string;
   threadId: ThreadId;
+  richEditor: RichEditor;
+  tooltips?: RichEditorTooltipsConfig;
   isAttachmentModalInput?: boolean;
   isStoryInput?: boolean;
-  customEmojiPrefix: string;
   editableInputId?: string;
-  isReady: boolean;
   isActive: boolean;
-  getHtml: Signal<string>;
   placeholder: TeactNode | string;
   forcedPlaceholder?: string;
   noFocusInterception?: boolean;
   canAutoFocus: boolean;
   shouldSuppressFocus?: boolean;
-  shouldSuppressTextFormatter?: boolean;
   canSendPlainText?: boolean;
+  isRichInputExpanded?: boolean;
   isNeedPremium?: boolean;
+  isRichOnlyContent?: boolean;
   messageListType?: MessageListType;
-  captionLimit?: number;
-  onUpdate: (html: string) => void;
+  maxLength?: number;
+  onRichInputCollapse?: NoneToVoidFunction;
+  onRichInputExpand?: NoneToVoidFunction;
+  onOpenAiEditor?: NoneToVoidFunction;
   onSuppressedFocus?: () => void;
+  onMediaEdit?: RichEditorMediaEditHandler;
+  onMediaFiles?: RichEditorMediaFilesHandler;
   onSend: () => void;
   onScroll?: (event: React.UIEvent<HTMLElement>) => void;
   onFocus?: NoneToVoidFunction;
@@ -79,64 +101,50 @@ type OwnProps = {
 };
 
 type StateProps = {
-  replyInfo?: ApiInputMessageReplyInfo;
+  replyInfo?: ApiInputDraftReplyInfo;
   isSelectModeActive?: boolean;
   messageSendKeyCombo?: SharedSettings['messageSendKeyCombo'];
-  canPlayAnimatedEmojis: boolean;
 };
 
 const MAX_ATTACHMENT_MODAL_INPUT_HEIGHT = 160;
+const MAX_MESSAGE_INPUT_HEIGHT = 160;
 const MAX_STORY_MODAL_INPUT_HEIGHT = 128;
 const TAB_INDEX_PRIORITY_TIMEOUT = 2000;
-// Heuristics allowing the user to make a triple click
-const SELECTION_RECALCULATE_DELAY_MS = 260;
-const TEXT_FORMATTER_SAFE_AREA_PX = 140;
-// For some reason Safari inserts `<br>` after user removes text from input
-const SAFARI_BR = '<br>';
+const MAX_REMAINING_LENGTH_TO_SHOW = 100;
 const IGNORE_KEYS = [
   'Esc', 'Escape', 'Enter', 'PageUp', 'PageDown', 'Meta', 'Alt', 'Ctrl', 'ArrowDown', 'ArrowUp', 'Control', 'Shift',
 ];
-
-function clearSelection() {
-  const selection = window.getSelection();
-  if (!selection) {
-    return;
-  }
-
-  if (selection.removeAllRanges) {
-    selection.removeAllRanges();
-  } else if (selection.empty) {
-    selection.empty();
-  }
-}
 
 const MessageInput = ({
   ref,
   id,
   chatId,
-  captionLimit,
+  richEditor,
+  tooltips,
+  maxLength,
   isAttachmentModalInput,
   isStoryInput,
-  customEmojiPrefix,
   editableInputId,
-  isReady,
   isActive,
-  getHtml,
   placeholder,
   forcedPlaceholder,
   canSendPlainText,
+  isRichInputExpanded,
   canAutoFocus,
   noFocusInterception,
   shouldSuppressFocus,
-  shouldSuppressTextFormatter,
   replyInfo,
   isSelectModeActive,
-  canPlayAnimatedEmojis,
   messageSendKeyCombo,
   isNeedPremium,
+  isRichOnlyContent,
   messageListType,
-  onUpdate,
+  onRichInputCollapse,
+  onRichInputExpand,
+  onOpenAiEditor,
   onSuppressedFocus,
+  onMediaEdit,
+  onMediaFiles,
   onSend,
   onScroll,
   onFocus,
@@ -154,61 +162,159 @@ const MessageInput = ({
     inputRef = ref;
   }
 
-  const selectionTimeoutRef = useRef<number>();
   const cloneRef = useRef<HTMLDivElement>();
   const scrollerCloneRef = useRef<HTMLDivElement>();
   const sharedCanvasRef = useRef<HTMLCanvasElement>();
   const sharedCanvasHqRef = useRef<HTMLCanvasElement>();
-  const absoluteContainerRef = useRef<HTMLDivElement>();
+  const scrollerRef = useRef<HTMLDivElement>();
+  const updateRafRef = useRef<number>();
 
   const oldLang = useOldLang();
   const lang = useLang();
+  const onBlurRef = useStateRef(onBlur);
+  const onFocusRef = useStateRef(onFocus);
   const isContextMenuOpenRef = useRef(false);
-  const [isTextFormatterOpen, openTextFormatter, closeTextFormatter] = useFlag();
-  const [textFormatterAnchorPosition, setTextFormatterAnchorPosition] = useState<IAnchorPosition>();
-  const [selectedRange, setSelectedRange] = useState<Range>();
-  const [isTextFormatterDisabled, setIsTextFormatterDisabled] = useState<boolean>(false);
+  const isTextFormatterDisabledRef = useRef(IS_ANDROID);
+  const [dateEditTarget, setDateEditTarget] = useState<RichEditorDateClickTarget>();
+  const [isDateEditorOpen, openDateEditor, closeDateEditor] = useFlag();
   const { isMobile } = useAppLayout();
   const isMobileDevice = isMobile && (IS_IOS || IS_ANDROID);
-
-  useInputCustomEmojis(
-    getHtml,
-    inputRef,
-    sharedCanvasRef,
-    sharedCanvasHqRef,
-    absoluteContainerRef,
-    customEmojiPrefix,
-    canPlayAnimatedEmojis,
-    isReady,
-    isActive,
-  );
+  const richValue = richEditor.value;
+  const richValueRef = useStateRef(richValue);
+  const isRichEditorReady = richEditor.isReady;
+  const isInputEmpty = isRichEditorReady ? richEditor.isEmpty() : !richValue.blocks.length;
 
   const maxInputHeight = isAttachmentModalInput
     ? MAX_ATTACHMENT_MODAL_INPUT_HEIGHT
-    : isStoryInput ? MAX_STORY_MODAL_INPUT_HEIGHT : (isMobile ? 256 : 416);
+    : isStoryInput ? MAX_STORY_MODAL_INPUT_HEIGHT : MAX_MESSAGE_INPUT_HEIGHT;
+  const isTouched = Boolean(isActive && !isInputEmpty);
+
+  const className = buildClassName(
+    'form-control allow-selection',
+    isTouched && 'touched',
+    shouldSuppressFocus && 'focus-disabled',
+    !isRichInputExpanded && tiptapStyles.regularInput,
+  );
+  const inputScrollerContentClass = buildClassName('input-scroller-content', isNeedPremium && 'is-need-premium');
+  const placeholderAriaLabel = typeof placeholder === 'string' ? placeholder : undefined;
+  const canRenderRichEditor = Boolean(isAttachmentModalInput || canSendPlainText);
+  const isMainInput = !isAttachmentModalInput && !isStoryInput;
+  const hasUnsupportedRichContent = canRenderRichEditor && Boolean(richValue && hasUnsupportedRichBlocks(richValue));
+  const isCollapsedRichOnlyPreview = Boolean(
+    isMainInput
+    && !isRichInputExpanded
+    && isRichOnlyContent
+    && !hasUnsupportedRichContent,
+  );
+  const isRichEditorEditable = isRichEditorReady && !isCollapsedRichOnlyPreview;
+  useScrollableHint(scrollerRef, { isDisabled: !isRichInputExpanded });
+  const registerRichEditorRoot = richEditor.registerRoot;
+  const isMainInputLocked = !isAttachmentModalInput && !canSendPlainText;
+  const editor = richEditor.editor;
+  const getTooltipContext = useLastCallback(() => ({
+    ...(tooltips?.getContext() || { chatId }),
+    isRichInputExpanded,
+    isFormatterDisabled: isTextFormatterDisabledRef.current,
+    isFormatterContextMenuOpen: isContextMenuOpenRef.current,
+  }));
+  const getIsRootFormatterEnabled = useLastCallback(() => Boolean(
+    tooltips?.formatter?.isEnabled()
+    && isRichEditorEditable
+    && !isCollapsedRichOnlyPreview,
+  ));
+  const rootTooltips = useMemo(() => (tooltips ? {
+    ...tooltips,
+    formatter: tooltips.formatter ? {
+      ...tooltips.formatter,
+      isEnabled: getIsRootFormatterEnabled,
+    } : undefined,
+    getContext: getTooltipContext,
+  } : undefined), [getIsRootFormatterEnabled, getTooltipContext, tooltips]);
+  const remainingLength = useMemo(() => {
+    if (maxLength === undefined || !richValue) {
+      return undefined;
+    }
+
+    return maxLength - getRichInputLength(richValue);
+  }, [maxLength, richValue]);
+  const canShowLengthIndicator = remainingLength !== undefined
+    && remainingLength < MAX_REMAINING_LENGTH_TO_SHOW;
+
+  const handleDateClick = useLastCallback((target: RichEditorDateClickTarget) => {
+    setDateEditTarget(target);
+    openDateEditor();
+  });
+
+  const handleCloseDateEditor = useLastCallback(() => {
+    closeDateEditor();
+  });
+
+  const handleDateEditorAnimationEnd = useLastCallback(() => {
+    setDateEditTarget(undefined);
+  });
+
+  const handleDateMarkSubmit = useLastCallback((date: Date) => {
+    if (!editor || dateEditTarget?.type !== 'date') {
+      return;
+    }
+
+    editor.chain()
+      .focus()
+      .setTextSelection(dateEditTarget.range)
+      .setMark('date', { date: Math.round(date.getTime() / 1000) })
+      .run();
+    closeDateEditor();
+  });
+
+  const handleFormattedDateSubmit = useLastCallback((text: ApiFormattedText) => {
+    if (dateEditTarget?.type !== 'formattedDate') {
+      return;
+    }
+
+    richEditor.replaceRange(dateEditTarget.range, { type: 'formattedText', text });
+    closeDateEditor();
+  });
+
   const updateInputHeight = useLastCallback((willSend = false) => {
     // Defer to avoid animation/layout conflicts during DOM updates
     fastRaf(() => {
       requestForcedReflow(() => {
-        const scroller = inputRef.current!.closest<HTMLDivElement>(`.${SCROLLER_CLASS}`)!;
-        const currentHeight = Number(scroller.style.height.replace('px', ''));
-        const clone = scrollerCloneRef.current!;
-        const { scrollHeight } = clone;
-        const newHeight = Math.min(scrollHeight, maxInputHeight);
-
-        if (newHeight === currentHeight) {
+        const input = inputRef.current;
+        const clone = scrollerCloneRef.current;
+        if (!input || !clone) {
           return undefined;
         }
 
-        const isOverflown = scrollHeight > maxInputHeight;
+        const scroller = input.closest<HTMLDivElement>(`.${SCROLLER_CLASS}`);
+        if (!scroller) {
+          return undefined;
+        }
+
+        const currentScroller = scroller;
+        const currentHeight = Number(currentScroller.style.height.replace('px', ''));
+        const { scrollHeight } = clone;
+        let heightLimit = maxInputHeight;
+        if (isCollapsedRichOnlyPreview) {
+          const baseHeight = Number.parseFloat(getComputedStyle(currentScroller).minHeight);
+          const lineHeight = Number.parseFloat(getComputedStyle(input).lineHeight);
+          heightLimit = baseHeight + lineHeight * (COLLAPSED_RICH_PREVIEW_LINE_COUNT - 1);
+        }
+        const newHeight = Math.min(scrollHeight, heightLimit);
+        const isOverflown = scrollHeight > heightLimit;
+        const isHeightChanged = newHeight !== currentHeight;
 
         function exec() {
+          currentScroller.classList.toggle('overflown', isOverflown);
+
+          if (!isHeightChanged) {
+            return;
+          }
+
           const transitionDuration = Math.round(
             TRANSITION_DURATION_FACTOR * Math.log(Math.abs(newHeight - currentHeight)),
           );
-          scroller.style.height = `${newHeight}px`;
-          scroller.style.transitionDuration = `${transitionDuration}ms`;
-          scroller.classList.toggle('overflown', isOverflown);
+          currentScroller.style.height = `${newHeight}px`;
+          currentScroller.style.transitionDuration = `${transitionDuration}ms`;
         }
 
         if (willSend) {
@@ -222,123 +328,221 @@ const MessageInput = ({
     });
   });
 
+  const syncCloneWithSource = useLastCallback((source?: HTMLElement) => {
+    const clone = cloneRef.current;
+    if (!source || !clone) {
+      clone?.replaceChildren();
+      return;
+    }
+
+    clone.replaceChildren(...Array.from(source.childNodes).map((child) => child.cloneNode(true)));
+  });
+
+  const handleEditorUpdate = useLastCallback((
+    isEmpty: boolean,
+    source: HTMLElement,
+  ) => {
+    if (updateRafRef.current) {
+      cancelAnimationFrame(updateRafRef.current);
+    }
+
+    updateRafRef.current = requestAnimationFrame(() => {
+      syncCloneWithSource(source);
+      updateInputHeight(isEmpty);
+    });
+  });
+
+  const wasRichOnlyContentRef = useRef(isRichOnlyContent);
+  useEffect(() => {
+    const shouldExpandRichInput = isMainInput
+      && !isRichInputExpanded
+      && isRichOnlyContent
+      && !wasRichOnlyContentRef.current;
+    wasRichOnlyContentRef.current = isRichOnlyContent;
+
+    if (shouldExpandRichInput) {
+      onRichInputExpand?.();
+    }
+  }, [isMainInput, isRichInputExpanded, isRichOnlyContent, onRichInputExpand]);
+
+  const handleEditorReady = useLastCallback((source: HTMLElement) => {
+    syncCloneWithSource(source);
+    updateInputHeight();
+  });
+
+  const getIsRichInputExpanded = useLastCallback(() => Boolean(isMainInput && isRichInputExpanded));
+  const handleMediaEdit = useLastCallback<RichEditorMediaEditHandler>((uploadId) => {
+    onMediaEdit?.(uploadId);
+  });
+  const handleMediaFiles = useLastCallback<RichEditorMediaFilesHandler>((files, position, shouldAppend) => {
+    onMediaFiles?.(files, position, shouldAppend);
+  });
+
+  const syncEditorElementAttributes = useLastCallback((input: HTMLElement) => {
+    input.id = editableInputId || EDITABLE_INPUT_ID;
+    input.className = buildClassName(className, 'ProseMirror');
+    input.inert = isCollapsedRichOnlyPreview;
+    input.setAttribute('role', 'textbox');
+    input.setAttribute('dir', 'auto');
+    input.setAttribute('tabindex', isCollapsedRichOnlyPreview ? '-1' : '0');
+    input.setAttribute('contenteditable', isRichEditorEditable ? 'true' : 'false');
+    input.toggleAttribute('data-dropzone', Boolean(isMainInput && isRichInputExpanded));
+    if (isCollapsedRichOnlyPreview) {
+      input.setAttribute('aria-readonly', 'true');
+    } else {
+      input.removeAttribute('aria-readonly');
+    }
+    if (IS_TAURI) {
+      input.setAttribute('spellcheck', 'false');
+    } else {
+      input.removeAttribute('spellcheck');
+    }
+
+    if (placeholderAriaLabel) {
+      input.setAttribute('aria-label', placeholderAriaLabel);
+    } else {
+      input.removeAttribute('aria-label');
+    }
+  });
+
   useLayoutEffect(() => {
     if (!isAttachmentModalInput) return;
     updateInputHeight(false);
   }, [isAttachmentModalInput, updateInputHeight]);
 
-  const htmlRef = useRef(getHtml());
   useLayoutEffect(() => {
-    const html = isActive ? getHtml() : '';
+    if (isRichInputExpanded) {
+      return;
+    }
 
+    updateInputHeight(false);
+  }, [isRichInputExpanded, updateInputHeight]);
+
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) {
+      return undefined;
+    }
+
+    if (!canRenderRichEditor || !isActive) {
+      if (!canRenderRichEditor) {
+        input.replaceChildren();
+      }
+      syncCloneWithSource();
+      updateInputHeight();
+      return undefined;
+    }
+
+    syncEditorElementAttributes(input);
+    const unregisterRichEditorRoot = registerRichEditorRoot({
+      element: input,
+      sharedCanvasRef,
+      sharedCanvasHqRef,
+      tooltips: rootTooltips,
+      getIsRichInputExpanded,
+      onReady: handleEditorReady,
+      onUpdate: handleEditorUpdate,
+      onDateClick: handleDateClick,
+      onMediaEdit: handleMediaEdit,
+      onMediaFiles: handleMediaFiles,
+    });
+
+    return () => {
+      if (updateRafRef.current) {
+        cancelAnimationFrame(updateRafRef.current);
+      }
+      unregisterRichEditorRoot();
+    };
+  }, [
+    canRenderRichEditor, getIsRichInputExpanded, handleDateClick, handleEditorReady,
+    handleEditorUpdate, handleMediaEdit, handleMediaFiles,
+    isActive, registerRichEditorRoot, richValueRef, rootTooltips,
+    syncCloneWithSource, syncEditorElementAttributes, updateInputHeight,
+  ]);
+
+  useLayoutEffect(() => {
+    if (!editor || editor.isDestroyed || !isMainInput || !isActive) {
+      return;
+    }
+
+    editor.view.dispatch(editor.state.tr
+      .setMeta(RICH_INPUT_MODE_CHANGED_META, true)
+      .setMeta('addToHistory', false));
+    editor.setEditable(!isCollapsedRichOnlyPreview, false);
+    syncEditorElementAttributes(editor.view.dom);
+  }, [editor, isActive, isCollapsedRichOnlyPreview, isMainInput, isRichInputExpanded,
+    syncEditorElementAttributes]);
+
+  const refreshCodeBlockHighlighting = useLastCallback(() => {
+    if (!editor || editor.isDestroyed) {
+      return;
+    }
+
+    if (!findChildren(editor.state.doc, (node) => node.type.name === 'codeBlock').length) {
+      return;
+    }
+
+    editor.view.dispatch(editor.state.tr
+      .setMeta(CODE_HIGHLIGHTING_CHANGED_META, true)
+      .setMeta('addToHistory', false));
+    syncCloneWithSource(editor.view.dom);
+    updateInputHeight();
+  });
+
+  useEffect(() => {
+    return subscribeToCodeLanguageLoad(throttleWith(requestMutation, refreshCodeBlockHighlighting));
+  }, [refreshCodeBlockHighlighting]);
+
+  useLayoutEffect(() => {
     if (!isActive && inputRef.current) {
       inputRef.current.blur();
+      updateInputHeight(true);
+      return;
     }
 
-    if (html !== inputRef.current!.innerHTML) {
-      inputRef.current!.innerHTML = html;
+    if (isRichEditorReady && editor && !editor.isDestroyed) {
+      syncCloneWithSource(editor.view.dom);
     }
 
-    if (html !== cloneRef.current!.innerHTML) {
-      cloneRef.current!.innerHTML = html;
+    updateInputHeight(isInputEmpty);
+  }, [editor, isActive, isInputEmpty, isRichEditorReady, richValue, syncCloneWithSource, updateInputHeight]);
+
+  useLayoutEffect(() => {
+    if (!inputRef.current || !canRenderRichEditor) {
+      return;
     }
 
-    if (html !== htmlRef.current) {
-      htmlRef.current = html;
-
-      updateInputHeight(!html);
-    }
-  }, [getHtml, isActive, updateInputHeight]);
+    syncEditorElementAttributes(inputRef.current);
+  }, [canRenderRichEditor, className, editableInputId, isCollapsedRichOnlyPreview, isNeedPremium,
+    isRichEditorEditable, placeholderAriaLabel, syncEditorElementAttributes]);
 
   const chatIdRef = useRef(chatId);
   chatIdRef.current = chatId;
   const focusInput = useLastCallback(() => {
-    if (!inputRef.current || isNeedPremium) {
+    if (
+      !inputRef.current
+      || !canRenderRichEditor
+      || !isRichEditorReady
+      || isCollapsedRichOnlyPreview
+      || isNeedPremium
+    ) {
       return;
     }
 
     focusEditableElement(inputRef.current);
   });
 
-  const handleCloseTextFormatter = useLastCallback(() => {
-    closeTextFormatter();
-    clearSelection();
+  const handleDebugDoubleClick = useLastCallback(() => {
+    if (!DEBUG) {
+      return;
+    }
+
+    // eslint-disable-next-line no-console
+    console.warn('[MessageInput] Tiptap state:', editor, editor?.getJSON());
   });
-
-  function checkSelection() {
-    // Disable the formatter on iOS devices for now.
-    if (IS_IOS) {
-      return false;
-    }
-
-    const selection = window.getSelection();
-    if (!selection || !selection.rangeCount || isContextMenuOpenRef.current) {
-      closeTextFormatter();
-      if (IS_ANDROID) {
-        setIsTextFormatterDisabled(false);
-      }
-      return false;
-    }
-
-    const selectionRange = selection.getRangeAt(0);
-    const selectedText = selectionRange.toString().trim();
-    if (
-      shouldSuppressTextFormatter
-      || !isSelectionInsideInput(selectionRange, editableInputId || EDITABLE_INPUT_ID)
-      || !selectedText
-      || parseEmojiOnlyString(selectedText)
-      || !selectionRange.START_TO_END
-    ) {
-      closeTextFormatter();
-      return false;
-    }
-
-    return true;
-  }
-
-  function processSelection() {
-    if (!checkSelection()) {
-      return;
-    }
-
-    if (isTextFormatterDisabled) {
-      return;
-    }
-
-    const selectionRange = window.getSelection()!.getRangeAt(0);
-    const selectionRect = selectionRange.getBoundingClientRect();
-    const scrollerRect = inputRef.current!.closest<HTMLDivElement>(`.${SCROLLER_CLASS}`)!.getBoundingClientRect();
-
-    let x = (selectionRect.left + selectionRect.width / 2) - scrollerRect.left;
-
-    if (x < TEXT_FORMATTER_SAFE_AREA_PX) {
-      x = TEXT_FORMATTER_SAFE_AREA_PX;
-    } else if (x > scrollerRect.width - TEXT_FORMATTER_SAFE_AREA_PX) {
-      x = scrollerRect.width - TEXT_FORMATTER_SAFE_AREA_PX;
-    }
-
-    setTextFormatterAnchorPosition({
-      x,
-      y: selectionRect.top - scrollerRect.top,
-    });
-
-    setSelectedRange(selectionRange);
-    openTextFormatter();
-  }
-
-  function processSelectionWithTimeout() {
-    if (selectionTimeoutRef.current) {
-      window.clearTimeout(selectionTimeoutRef.current);
-    }
-    // Small delay to allow browser properly recalculate selection
-    selectionTimeoutRef.current = window.setTimeout(processSelection, SELECTION_RECALCULATE_DELAY_MS);
-  }
 
   function handleMouseDown(e: React.MouseEvent<HTMLDivElement, MouseEvent>) {
     if (e.button !== 2) {
-      const listenerEl = e.currentTarget.closest(`.${INPUT_WRAPPER_CLASS}`) || e.target;
-
-      listenerEl.addEventListener('mouseup', processSelectionWithTimeout, { once: true });
       return;
     }
 
@@ -347,6 +551,9 @@ const MessageInput = ({
     }
 
     isContextMenuOpenRef.current = true;
+    if (editor && !editor.isDestroyed) {
+      refreshRichEditorTooltips(editor);
+    }
 
     function handleCloseContextMenu(e2: KeyboardEvent | MouseEvent) {
       if (e2 instanceof KeyboardEvent && e2.key !== 'Esc' && e2.key !== 'Escape') {
@@ -355,6 +562,9 @@ const MessageInput = ({
 
       setTimeout(() => {
         isContextMenuOpenRef.current = false;
+        if (editor && !editor.isDestroyed) {
+          refreshRichEditorTooltips(editor);
+        }
       }, CONTEXT_MENU_CLOSE_DELAY_MS);
 
       window.removeEventListener('keydown', handleCloseContextMenu);
@@ -366,27 +576,43 @@ const MessageInput = ({
   }
 
   const isSendShortcut = useLastCallback((e: KeyboardEvent | React.KeyboardEvent<HTMLDivElement>) => {
-    return e.key === 'Enter'
-      && !e.shiftKey
-      && !isMobileDevice
-      && (
-        (messageSendKeyCombo === 'enter' && !e.shiftKey)
-        || (messageSendKeyCombo === 'ctrl-enter' && (e.ctrlKey || e.metaKey))
-      );
+    const isEnterKey = e.key === 'Enter';
+    const isSubmitModifierPressed = e.ctrlKey || e.metaKey;
+
+    if (!isEnterKey || e.shiftKey || isMobileDevice) {
+      return false;
+    }
+
+    if (isRichInputExpanded) {
+      return isSubmitModifierPressed;
+    }
+
+    return messageSendKeyCombo === 'enter'
+      || (messageSendKeyCombo === 'ctrl-enter' && isSubmitModifierPressed);
   });
 
   const handleSendShortcut = useLastCallback((e: KeyboardEvent | React.KeyboardEvent<HTMLDivElement>) => {
     e.preventDefault();
-    closeTextFormatter();
+    e.stopPropagation();
     onSend();
   });
 
+  function handleKeyDownCapture(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (!(e.target instanceof Node) || !inputRef.current?.contains(e.target)) {
+      return;
+    }
+
+    // Capture send shortcuts before ProseMirror handles them as editor commands
+    if (!e.isComposing && isSendShortcut(e)) {
+      handleSendShortcut(e);
+    }
+  }
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
-    // https://levelup.gitconnected.com/javascript-events-handlers-keyboard-and-load-events-1b3e46a6b0c3#1960
     const { isComposing } = e;
 
-    const html = getHtml();
-    if (!isComposing && !html && (e.metaKey || e.ctrlKey)) {
+    const isEmpty = richEditor.isEmpty();
+    if (!isComposing && isEmpty && (e.metaKey || e.ctrlKey)) {
       const targetIndexDelta = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : undefined;
       if (targetIndexDelta) {
         e.preventDefault();
@@ -396,53 +622,26 @@ const MessageInput = ({
       }
     }
 
-    if (!isComposing && isSendShortcut(e)) {
-      handleSendShortcut(e);
-    } else if (!isComposing && e.key === 'ArrowUp' && !html && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (!isComposing && e.key === 'Escape' && isRichInputExpanded) {
+      onRichInputCollapse?.();
+    } else if (!isComposing && e.key === 'ArrowUp' && isEmpty && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
       editLastMessage();
-    } else {
-      e.target.addEventListener('keyup', processSelectionWithTimeout, { once: true });
-    }
-  }
-
-  function handleChange(e: React.ChangeEvent<HTMLDivElement>) {
-    const { innerHTML, textContent } = e.currentTarget;
-
-    onUpdate(innerHTML === SAFARI_BR ? '' : innerHTML);
-
-    // Reset focus on the input to remove any active styling when input is cleared
-    if (
-      !IS_TOUCH_ENV
-      && (!textContent || !textContent.length)
-      // When emojis are not supported, innerHTML contains an emoji img tag that doesn't exist in the textContext
-      && !(!IS_EMOJI_SUPPORTED && innerHTML.includes('emoji-small'))
-      && !(innerHTML.includes('custom-emoji'))
-    ) {
-      const selection = window.getSelection()!;
-      if (selection) {
-        inputRef.current!.blur();
-        selection.removeAllRanges();
-        focusEditableElement(inputRef.current!, true);
-      }
     }
   }
 
   function handleAndroidContextMenu(e: React.MouseEvent<HTMLDivElement, MouseEvent>) {
-    if (!checkSelection()) {
+    if (!editor || editor.isDestroyed || editor.state.selection.empty) {
       return;
     }
 
-    setIsTextFormatterDisabled(!isTextFormatterDisabled);
+    isTextFormatterDisabledRef.current = !isTextFormatterDisabledRef.current;
 
-    if (!isTextFormatterDisabled) {
+    if (!isTextFormatterDisabledRef.current) {
       e.preventDefault();
       e.stopPropagation();
-
-      processSelection();
-    } else {
-      closeTextFormatter();
     }
+    refreshRichEditorTooltips(editor);
   }
 
   function handleClick() {
@@ -452,6 +651,16 @@ const MessageInput = ({
 
   const handleOpenPremiumModal = useLastCallback(() => openPremiumModal());
 
+  function handleDeleteUnsupported() {
+    if (!richValue) {
+      return;
+    }
+
+    const nextValue = removeUnsupportedRichBlocks(richValue);
+    richEditor.setValue(nextValue.blocks.length ? nextValue : undefined);
+    syncCloneWithSource(editor?.view.dom);
+  }
+
   useEffect(() => {
     if (IS_TOUCH_ENV) {
       return;
@@ -460,7 +669,7 @@ const MessageInput = ({
     if (canAutoFocus) {
       focusInput();
     }
-  }, [chatId, focusInput, replyInfo, canAutoFocus]);
+  }, [chatId, focusInput, replyInfo, canAutoFocus, isRichEditorReady]);
 
   useEffect(() => {
     if (
@@ -477,7 +686,9 @@ const MessageInput = ({
       const input = inputRef.current!;
 
       const shouldHandleDocumentKeyDown =
-        isActive && input && target
+        canRenderRichEditor
+        && !isCollapsedRichOnlyPreview
+        && isActive && input && target
         && target !== input
         && target.tagName !== 'INPUT'
         && target.tagName !== 'TEXTAREA'
@@ -507,7 +718,7 @@ const MessageInput = ({
 
       focusEditableElement(input, true, true);
 
-      const newEvent = new KeyboardEvent(e.type, e as any);
+      const newEvent = new KeyboardEvent(e.type, e);
       input.dispatchEvent(newEvent);
     };
 
@@ -516,7 +727,7 @@ const MessageInput = ({
     return () => {
       document.removeEventListener('keydown', handleDocumentKeyDown, true);
     };
-  }, [chatId, editableInputId, isMobileDevice,
+  }, [canRenderRichEditor, chatId, editableInputId, isCollapsedRichOnlyPreview, isMobileDevice,
     isActive, isSelectModeActive, noFocusInterception]);
 
   useEffect(() => {
@@ -527,7 +738,17 @@ const MessageInput = ({
       }
     }, TAB_INDEX_PRIORITY_TIMEOUT, true, false);
 
-    return captureKeyboardListeners({ onTab: captureFirstTab });
+    function handleTab(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | undefined;
+      if (target?.closest?.(CONTENT_EDITABLE_SELECTOR)) {
+        return false;
+      }
+
+      captureFirstTab(e);
+      return undefined;
+    }
+
+    return captureKeyboardListeners({ onTab: handleTab });
   }, [focusInput]);
 
   useEffect(() => {
@@ -546,91 +767,134 @@ const MessageInput = ({
     };
   }, [shouldSuppressFocus]);
 
-  const isTouched = useDerivedState(() => Boolean(isActive && getHtml()), [isActive, getHtml]);
-
-  const className = buildClassName(
-    'form-control allow-selection',
-    isTouched && 'touched',
-    shouldSuppressFocus && 'focus-disabled',
-  );
-
-  const inputScrollerContentClass = buildClassName('input-scroller-content', isNeedPremium && 'is-need-premium');
-  const placeholderAriaLabel = typeof placeholder === 'string' ? placeholder : undefined;
-
   return (
-    <div id={id} onClick={shouldSuppressFocus ? onSuppressedFocus : undefined} dir={lang.isRtl ? 'rtl' : undefined}>
-      <div
-        className={buildClassName('custom-scroll', SCROLLER_CLASS, isNeedPremium && 'is-need-premium')}
-        onScroll={onScroll}
-        onClick={!isAttachmentModalInput && !canSendPlainText ? handleClick : undefined}
-      >
-        <div className={inputScrollerContentClass}>
-          <div
-            ref={inputRef}
-            id={editableInputId || EDITABLE_INPUT_ID}
-            className={className}
-            contentEditable={isAttachmentModalInput || canSendPlainText}
-            role="textbox"
-            dir="auto"
-            spellCheck={IS_TAURI ? false : undefined}
-            tabIndex={0}
-            onClick={focusInput}
-            onChange={handleChange}
-            onKeyDown={handleKeyDown}
-            onMouseDown={handleMouseDown}
-            onContextMenu={IS_ANDROID ? handleAndroidContextMenu : undefined}
-            onTouchCancel={IS_ANDROID ? processSelectionWithTimeout : undefined}
-            aria-label={placeholderAriaLabel}
-            onFocus={!isNeedPremium ? onFocus : undefined}
-            onBlur={!isNeedPremium ? onBlur : undefined}
-          />
-          {!forcedPlaceholder && (
-            <span
-              className={buildClassName(
-                'placeholder-text',
-                !isAttachmentModalInput && !canSendPlainText && 'with-icon',
-                isNeedPremium && 'is-need-premium',
-              )}
-              dir="auto"
-            >
-              {!isAttachmentModalInput && !canSendPlainText
-                && <Icon name="lock-badge" className="placeholder-icon" />}
-              {placeholder}
-              {isStoryInput && isNeedPremium && (
-                <Button className="unlock-button" size="tiny" color="adaptive" onClick={handleOpenPremiumModal}>
-                  {oldLang('StoryRepliesLockedButton')}
-                </Button>
-              )}
-            </span>
+    <div
+      id={id}
+      onClick={shouldSuppressFocus ? onSuppressedFocus : undefined}
+      dir={lang.isRtl ? 'rtl' : undefined}
+    >
+      {hasUnsupportedRichContent && (
+        <div className={tiptapStyles.unsupported}>
+          <span>{lang('PageContentUnsupported')}</span>
+          <Button
+            isText
+            size="smaller"
+            color="danger"
+            className={tiptapStyles.unsupportedDelete}
+            onClick={handleDeleteUnsupported}
+          >
+            {lang('Delete')}
+          </Button>
+        </div>
+      )}
+      <div className="shared-canvas-container">
+        {canRenderRichEditor && (
+          <>
+            <canvas ref={sharedCanvasRef} className="shared-canvas" />
+            <canvas ref={sharedCanvasHqRef} className="shared-canvas" />
+          </>
+        )}
+        <div
+          ref={scrollerRef}
+          className={buildClassName(
+            'custom-scroll',
+            SCROLLER_CLASS,
+            isNeedPremium && 'is-need-premium',
+            isCollapsedRichOnlyPreview && 'rich-only-preview',
           )}
-          <canvas ref={sharedCanvasRef} className="shared-canvas" />
-          <canvas ref={sharedCanvasHqRef} className="shared-canvas" />
-          <div ref={absoluteContainerRef} className="absolute-video-container" />
+          onScroll={onScroll}
+          onClick={isCollapsedRichOnlyPreview ? onRichInputExpand : isMainInputLocked ? handleClick : undefined}
+        >
+          <div
+            className={inputScrollerContentClass}
+            data-stricterdom-ignore
+            onKeyDownCapture={handleKeyDownCapture}
+          >
+            <div
+              ref={inputRef}
+              id={editableInputId || EDITABLE_INPUT_ID}
+              className={className}
+              contentEditable={canRenderRichEditor && isRichEditorEditable}
+              role="textbox"
+              aria-disabled={canRenderRichEditor && !isRichEditorReady}
+              aria-readonly={isCollapsedRichOnlyPreview || undefined}
+              dir="auto"
+              spellCheck={IS_TAURI ? false : undefined}
+              tabIndex={isCollapsedRichOnlyPreview ? -1 : 0}
+              onClick={isCollapsedRichOnlyPreview ? undefined : focusInput}
+              onDoubleClick={DEBUG ? handleDebugDoubleClick : undefined}
+              onKeyDown={handleKeyDown}
+              onMouseDown={handleMouseDown}
+              onContextMenu={IS_ANDROID ? handleAndroidContextMenu : undefined}
+              aria-label={placeholderAriaLabel}
+              onFocus={!isNeedPremium ? onFocusRef.current : undefined}
+              onBlur={!isNeedPremium ? onBlurRef.current : undefined}
+            />
+            {!forcedPlaceholder && (
+              <span
+                className={buildClassName(
+                  'placeholder-text',
+                  isMainInputLocked && 'with-icon',
+                  isNeedPremium && 'is-need-premium',
+                )}
+                dir="auto"
+              >
+                {isMainInputLocked && <Icon name="lock-filled" className="placeholder-icon" />}
+                {placeholder}
+                {isStoryInput && isNeedPremium && (
+                  <Button className="unlock-button" size="tiny" color="adaptive" onClick={handleOpenPremiumModal}>
+                    {oldLang('StoryRepliesLockedButton')}
+                  </Button>
+                )}
+              </span>
+            )}
+          </div>
         </div>
       </div>
       <div
         ref={scrollerCloneRef}
+        aria-hidden
         className={buildClassName('custom-scroll',
           SCROLLER_CLASS,
           'clone',
           isNeedPremium && 'is-need-premium')}
       >
-        <div className={inputScrollerContentClass}>
-          <div ref={cloneRef} className={buildClassName(className, 'clone')} dir="auto" />
+        <div className={inputScrollerContentClass} data-stricterdom-ignore>
+          <div ref={cloneRef} className={buildClassName(className, 'clone', tiptapStyles.clone)} dir="auto" />
         </div>
       </div>
-      {captionLimit !== undefined && (
-        <div className="max-length-indicator" dir="auto">
-          {captionLimit}
+      {canShowLengthIndicator && (
+        <div
+          className={buildClassName('max-length-indicator', remainingLength < 0 && 'color-danger')}
+          dir="auto"
+        >
+          <AnimatedCounter text={remainingLength.toString()} />
         </div>
       )}
-      <TextFormatter
-        isOpen={isTextFormatterOpen}
-        anchorPosition={textFormatterAnchorPosition}
-        selectedRange={selectedRange}
-        setSelectedRange={setSelectedRange}
-        onClose={handleCloseTextFormatter}
-      />
+      {isMainInput && canRenderRichEditor && (
+        <RichEditorToolbar editor={editor} isEnabled={isRichInputExpanded} onOpenAiEditor={onOpenAiEditor} />
+      )}
+      {dateEditTarget?.type === 'date' && (
+        <CalendarModal
+          isOpen={isDateEditorOpen}
+          selectedAt={dateEditTarget.date * 1000}
+          withTimePicker
+          submitButtonLabel={lang('Save')}
+          onClose={handleCloseDateEditor}
+          onCloseAnimationEnd={handleDateEditorAnimationEnd}
+          onSubmit={handleDateMarkSubmit}
+        />
+      )}
+      {dateEditTarget?.type === 'formattedDate' && (
+        <FormattedDateModal
+          isOpen={isDateEditorOpen}
+          initialDate={dateEditTarget.date}
+          initialOptions={dateEditTarget.options}
+          onClose={handleCloseDateEditor}
+          onCloseAnimationEnd={handleDateEditorAnimationEnd}
+          onSubmit={handleFormattedDateSubmit}
+        />
+      )}
       {forcedPlaceholder && <span className="forced-placeholder">{renderText(forcedPlaceholder)}</span>}
     </div>
   );
@@ -644,7 +908,15 @@ export default memo(withGlobal<OwnProps>(
       messageSendKeyCombo,
       replyInfo: chatId && threadId ? selectDraft(global, chatId, threadId)?.replyInfo : undefined,
       isSelectModeActive: selectIsInSelectMode(global),
-      canPlayAnimatedEmojis: selectCanPlayAnimatedEmojis(global),
     };
   },
 )(MessageInput));
+
+function getRichInputLength(value: ApiInputRichMessage) {
+  const formattedValue = getRichInputAsFormatted(value);
+  if (formattedValue) {
+    return getUtf8Length(formattedValue.text);
+  }
+
+  return getRichMessageUsage(value).textLength;
+}

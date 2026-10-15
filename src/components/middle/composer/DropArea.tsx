@@ -1,9 +1,10 @@
-import { memo, useEffect, useRef } from '../../../lib/teact/teact';
+import { memo, useEffect } from '../../../lib/teact/teact';
 import { getActions } from '../../../global';
 
 import type { ApiMessage } from '../../../api/types';
 
 import { canReplaceMessageMedia } from '../../../global/helpers';
+import { revokeAttachmentUrls } from '../../../util/attachments';
 import buildClassName from '../../../util/buildClassName';
 import captureEscKeyListener from '../../../util/captureEscKeyListener';
 import buildAttachment from './helpers/buildAttachment';
@@ -22,7 +23,7 @@ import './DropArea.scss';
 export type OwnProps = {
   isOpen: boolean;
   withQuick?: boolean;
-  editingMessage?: ApiMessage | undefined;
+  editingMessage?: ApiMessage;
   onHide: NoneToVoidFunction;
   onFileSelect: (files: File[]) => void;
 };
@@ -33,16 +34,13 @@ export enum DropAreaState {
   QuickFile = 'quick_file',
 }
 
-const DROP_LEAVE_TIMEOUT_MS = 150;
-
 const DropArea = ({
   isOpen, withQuick, editingMessage, onHide, onFileSelect,
 }: OwnProps) => {
-  const lang = useLang();
   const { showNotification, updateAttachmentSettings } = getActions();
-  const hideTimeoutRef = useRef<number>();
   const prevWithQuick = usePreviousDeprecated(withQuick);
   const { shouldRender, transitionClassNames } = useShowTransitionDeprecated(isOpen);
+  const lang = useLang();
 
   useEffect(() => (isOpen ? captureEscKeyListener(onHide) : undefined), [isOpen, onHide]);
 
@@ -59,21 +57,7 @@ const DropArea = ({
       }
     }
 
-    if (editingMessage) {
-      if (files.length > 1) {
-        showNotification({ message: lang('MediaReplaceInvalidError', undefined, { pluralValue: files.length }) });
-        return;
-      }
-
-      if (files.length === 1) {
-        const newAttachment = await buildAttachment(files[0].name, files[0]);
-        const canReplace = editingMessage && newAttachment && canReplaceMessageMedia(editingMessage, newAttachment);
-        if (!canReplace) {
-          showNotification({ message: lang('MediaReplaceInvalidError', undefined, { pluralValue: files.length }) });
-          return;
-        }
-      }
-    }
+    if (!await validateReplacement(files)) return;
 
     onHide();
     updateAttachmentSettings({ shouldCompress: withQuick ? false : undefined });
@@ -85,20 +69,7 @@ const DropArea = ({
 
     if (dt.files && dt.files.length > 0) {
       const files = Array.from(dt.files);
-      if (editingMessage) {
-        if (files.length > 1) {
-          showNotification({ message: lang('MediaReplaceInvalidError', undefined, { pluralValue: files.length }) });
-          return;
-        }
-        if (files.length === 1) {
-          const newAttachment = await buildAttachment(files[0].name, files[0]);
-          const canReplace = editingMessage && newAttachment && canReplaceMessageMedia(editingMessage, newAttachment);
-          if (!canReplace) {
-            showNotification({ message: lang('MediaReplaceInvalidError', undefined, { pluralValue: files.length }) });
-            return;
-          }
-        }
-      }
+      if (!await validateReplacement(files)) return;
 
       onHide();
       updateAttachmentSettings({ shouldCompress: true });
@@ -106,28 +77,23 @@ const DropArea = ({
     }
   });
 
-  const handleDragLeave = useLastCallback((e: React.DragEvent<HTMLDivElement>) => {
-    e.stopPropagation();
+  async function validateReplacement(files: File[]) {
+    if (!editingMessage) return true;
 
-    const { target: fromTarget, relatedTarget: toTarget } = e;
-
-    // Esc button pressed during drag event
-    if (
-      (fromTarget as HTMLDivElement).matches('.DropTarget, .DropArea') && (
-        !toTarget || !(toTarget as HTMLDivElement).matches('.DropTarget, .DropArea')
-      )
-    ) {
-      hideTimeoutRef.current = window.setTimeout(() => {
-        onHide();
-      }, DROP_LEAVE_TIMEOUT_MS);
+    if (files.length !== 1) {
+      showNotification({ message: lang('MediaReplaceInvalidError', undefined, { pluralValue: files.length }) });
+      return false;
     }
-  });
 
-  const handleDragOver = () => {
-    if (hideTimeoutRef.current) {
-      window.clearTimeout(hideTimeoutRef.current);
+    const attachment = await buildAttachment(files[0].name, files[0]);
+    const canReplace = canReplaceMessageMedia(editingMessage, attachment);
+    revokeAttachmentUrls(attachment);
+    if (!canReplace) {
+      showNotification({ message: lang('MediaReplaceInvalidError', undefined, { pluralValue: files.length }) });
     }
-  };
+
+    return canReplace;
+  }
 
   if (!shouldRender) {
     return undefined;
@@ -142,13 +108,7 @@ const DropArea = ({
 
   return (
     <Portal containerSelector="#middle-column-portals">
-      <div
-        className={className}
-        onDragLeave={handleDragLeave}
-        onDragOver={handleDragOver}
-        onDrop={onHide}
-        onClick={onHide}
-      >
+      <div className={className} onClick={onHide}>
         <DropTarget onFileSelect={handleFilesDrop} isGeneric={!shouldRenderQuick} />
         {shouldRenderQuick && <DropTarget onFileSelect={handleQuickFilesDrop} isQuick />}
       </div>

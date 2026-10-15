@@ -4,6 +4,7 @@ import type {
   ApiChat, ApiMessage, ApiPeer, ApiPeerReaction,
   ApiPhoneCall, ApiUser,
 } from '../api/types';
+import type { GlobalState } from '../global/types';
 import { ApiMediaFormat } from '../api/types';
 
 import { APP_NAME, DEBUG, IS_TEST, SERVICE_NOTIFICATIONS_USER_ID } from '../config';
@@ -18,6 +19,7 @@ import {
   getIsChatSilent,
   getShouldIgnoreNotificationMute,
   getShouldShowMessagePreview,
+  mergeNotifySettings,
 } from '../global/helpers/notifications';
 import { getMessageSenderName } from '../global/helpers/peers';
 import {
@@ -201,6 +203,14 @@ export async function unsubscribe() {
   await unsubscribeFromPush(subscription);
 }
 
+export async function unsubscribeLocally() {
+  if (!checkIfPushSupported()) return;
+  const serviceWorkerRegistration = await navigator.serviceWorker.getRegistration();
+  if (!serviceWorkerRegistration) return;
+  const subscription = await serviceWorkerRegistration.pushManager.getSubscription();
+  await subscription?.unsubscribe();
+}
+
 // Load custom emoji from the api if it's not cached already
 async function loadCustomEmoji(id: string) {
   let global = getGlobal();
@@ -293,7 +303,9 @@ export async function subscribe() {
 
 function checkIfShouldNotify(chat: ApiChat, message: Partial<ApiMessage>) {
   const global = getGlobal();
-  const isChatMuted = getIsChatMuted(chat, selectNotifyDefaults(global), selectNotifyException(global, chat.id));
+  const notifyDefaults = selectNotifyDefaults(global);
+  const notifyException = getChatNotifyException(global, chat);
+  const isChatMuted = getIsChatMuted(chat, notifyDefaults, notifyException);
   const topic = selectTopicFromMessage(global, message as ApiMessage);
   const topicMutedUntil = topic?.notifySettings.mutedUntil;
   const isMuted = topicMutedUntil === undefined ? isChatMuted : topicMutedUntil > getServerTime();
@@ -333,10 +345,17 @@ function getNotificationContent(chat: ApiChat, message: ApiMessage, reaction?: A
   let body: string;
   if (
     !isScreenLocked
-    && getShouldShowMessagePreview(chat, selectNotifyDefaults(global), selectNotifyException(global, chat.id))
+    && getShouldShowMessagePreview(chat, selectNotifyDefaults(global), getChatNotifyException(global, chat))
   ) {
     const senderName = sender ? getMessageSenderName(getTranslationFn(), chat.id, sender) : undefined;
     let summary = jsxToHtml(<span><MessageSummary message={message} /></span>)[0].textContent || '';
+
+    // The chat list preview stays without the comment, as in the Android app
+    const { action } = message.content;
+
+    if (action?.type === 'gramTransfer' && action.comment) {
+      summary = `${summary}: ${action.comment}`;
+    }
 
     if (hasReaction) {
       const emoji = getReactionEmoji(reaction);
@@ -425,7 +444,7 @@ export async function notifyAboutMessage({
   const { hasWebNotifications } = selectSettingsKeys(global);
   if (!checkIfShouldNotify(chat, message)) return;
   const isChatSilent = getIsChatSilent(
-    chat, selectNotifyDefaults(getGlobal()), selectNotifyException(getGlobal(), chat.id),
+    chat, selectNotifyDefaults(global), getChatNotifyException(global, chat),
   );
   const topic = selectTopicFromMessage(global, message as ApiMessage);
   const isSilent = topic?.notifySettings.hasSound === undefined ? isChatSilent : !topic.notifySettings.hasSound;
@@ -519,6 +538,15 @@ export function closeMessageNotifications(payload: { chatId: string; lastReadInb
     type: 'closeMessageNotifications',
     payload,
   });
+}
+
+function getChatNotifyException(global: GlobalState, chat: ApiChat) {
+  const chatNotifyException = selectNotifyException(global, chat.id);
+  const communityNotifyException = chat.linkedCommunityId
+    ? selectNotifyException(global, chat.linkedCommunityId)
+    : undefined;
+
+  return mergeNotifySettings(communityNotifyException, chatNotifyException);
 }
 
 // Notify service worker that client is fully loaded

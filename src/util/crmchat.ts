@@ -147,7 +147,7 @@ async function callActionWhenAvailable<Action extends keyof ActionPayloads>(
 }
 
 window.addEventListener('message', (event) => {
-  const isLocalOrigin = process.env.NODE_ENV === 'development'
+  const isLocalOrigin = import.meta.env.DEV
     && (
       event.origin.startsWith('http://localhost')
       || event.origin.startsWith('http://127.0.0.1')

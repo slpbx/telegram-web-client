@@ -2,15 +2,14 @@ import type { ActionReturnType } from '../../types';
 import { ManagementProgress } from '../../../types';
 
 import {
-  CUSTOM_BG_CACHE_NAME,
+  IS_SCREEN_LOCKED_CACHE_KEY,
   LANG_CACHE_NAME,
-  LOCK_SCREEN_ANIMATION_DURATION_MS,
   MEDIA_CACHE_NAME,
   MEDIA_CACHE_NAME_AVATARS,
   MEDIA_PROGRESSIVE_CACHE_NAME,
 } from '../../../config';
 import { updateAppBadge } from '../../../util/appBadge';
-import { PASSCODE_IDB_STORE } from '../../../util/browser/idb';
+import { MAIN_IDB_STORE } from '../../../util/browser/idb';
 import { toCredentialRequestOptions } from '../../../util/browser/passkeys';
 import {
   IS_WEBAUTHN_SUPPORTED,
@@ -18,71 +17,108 @@ import {
 } from '../../../util/browser/windowEnvironment';
 import * as cacheApi from '../../../util/cacheApi';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
-import { ACCOUNT_SLOT, getAccountsInfo } from '../../../util/multiaccount';
+import {
+  ACCOUNT_SLOT, getAccountsInfo, getAccountSlotUrl, getFirstLoggedInAccountSlot,
+} from '../../../util/multiaccount';
 import { unsubscribe } from '../../../util/notifications';
-import { clearEncryptedSession, encryptSession, forgetPasscode } from '../../../util/passcode';
-import { parseInitialLocationHash, resetInitialLocationHash, resetLocationHash } from '../../../util/routing';
+import {
+  clearPasscodeStore, removeGlobalsVaultForSlot, removeWalletVaultSecrets, requestPasscodeStateLock,
+} from '../../../util/passcode';
+import { broadcastPasscodeReset } from '../../../util/passcode/channel';
+import {
+  consumeInvalidWebLogin, getPendingWebLogin, parseInitialLocationHash, resetInitialLocationHash, resetLocationHash,
+} from '../../../util/routing';
 import { pause } from '../../../util/schedulers';
 import {
+  checkSessionLocked,
+  clearAllStoredSessions,
   clearStoredSession,
+  hasStoredSession,
   loadStoredSession,
   storeSession,
 } from '../../../util/sessions';
+import { clearWallpaperBlobs } from '../../../util/wallpaperStorage';
+import { interruptWebLogin, rejectWebLogin, resolveWebLogin } from '../../../util/webLogin';
+import { webLoginHandoffPromise } from '../../../util/webLoginHandoff';
 import { forceWebsync } from '../../../util/websync';
 import {
-  callApi, callApiLocal, initApi, setShouldEnableDebugLog,
+  callApi, callApiLocal, closeApi, initApi, setShouldEnableDebugLog,
 } from '../../../api/gramjs';
-import {
-  removeGlobalFromCache, removeSharedStateFromCache, serializeGlobal, serializeShared,
-} from '../../cache';
+import { removeGlobalFromCache, removeSharedStateFromCache } from '../../cache';
 import {
   addActionHandler, getGlobal, setGlobal,
 } from '../../index';
 import {
-  clearGlobalForLockScreen, updateManagementProgress, updatePasscodeSettings,
+  updateManagementProgress,
 } from '../../reducers';
 import { updateAuth } from '../../reducers/auth';
+import { selectTabState } from '../../selectors';
 import { selectSharedSettings } from '../../selectors/sharedState';
-import { destroySharedStatePort } from '../../shared/sharedStateConnector';
+import { destroySharedStatePort, resetSharedStatePort } from '../../shared/sharedStateConnector';
+
+let resetStoragePromise: Promise<boolean> | undefined;
+let isInitializingApi = false;
+
+const API_DESTROY_TIMEOUT_MS = 3000;
 
 addActionHandler('initApi', async (global, actions): Promise<void> => {
-  const initialLocationHash = parseInitialLocationHash();
-  const {
-    shouldAllowHttpTransport,
-    shouldForceHttpTransport,
-    shouldDebugExportedSenders,
-    shouldCollectDebugLogs,
-    language,
-  } = selectSharedSettings(global);
+  if (isInitializingApi) return;
+  isInitializingApi = true;
+  try {
+    if (global.passcode.isScreenLocked || checkSessionLocked()) return;
+    if (!await webLoginHandoffPromise) rejectWebLogin();
+    if (consumeInvalidWebLogin()) rejectWebLogin(true);
+    interruptWebLogin();
+    if (getPendingWebLogin() && !await resolveWebLogin()) return;
+    global = getGlobal();
+    if (global.passcode.isScreenLocked || checkSessionLocked()
+      || !selectTabState(global, getCurrentTabId()).isMasterTab) return;
+    const request = getPendingWebLogin();
+    const token = hasStoredSession() ? undefined : request?.token;
+    // Clearing the token marks it as dispatched so `interruptWebLogin()` rejects interrupted logins and prevents replay
+    if (token) request!.token = undefined;
 
-  const hasTestParam = window.location.search.includes('test') || initialLocationHash?.tgWebAuthTest === '1';
+    const initialLocationHash = parseInitialLocationHash();
+    const {
+      shouldAllowHttpTransport,
+      shouldForceHttpTransport,
+      shouldDebugExportedSenders,
+      shouldCollectDebugLogs,
+      language,
+    } = selectSharedSettings(global);
 
-  const isTestServer = global.config?.isTestServer;
-  const accountsInfo = getAccountsInfo();
-  const accountIds = Object.values(accountsInfo)
-    .filter((info) => info.isTest === isTestServer)
-    .map(({ userId }) => userId)
-    .filter(Boolean);
+    const hasTestParam = request ? request.isTest : window.location.search.includes('test');
 
-  void initApi(actions.apiUpdate, {
-    userAgent: navigator.userAgent,
-    platform: PLATFORM_ENV,
-    sessionData: await loadStoredSession(),
-    isWebmSupported: IS_WEBM_SUPPORTED,
-    maxBufferSize: MAX_BUFFER_SIZE,
-    webAuthToken: initialLocationHash?.tgWebAuthToken,
-    dcId: initialLocationHash?.tgWebAuthDcId ? Number(initialLocationHash?.tgWebAuthDcId) : undefined,
-    mockScenario: initialLocationHash?.mockScenario,
-    shouldAllowHttpTransport,
-    shouldForceHttpTransport,
-    shouldDebugExportedSenders,
-    langCode: language,
-    isTestServerRequested: hasTestParam,
-    accountIds,
-    hasPasskeySupport: IS_WEBAUTHN_SUPPORTED,
-  });
+    const isTestServer = request?.isTest ?? global.config?.isTestServer ?? hasTestParam;
+    const accountsInfo = getAccountsInfo();
+    const accountIds = Object.values(accountsInfo)
+      .filter((info) => Boolean(info.isTest) === isTestServer)
+      .map(({ userId }) => userId)
+      .filter(Boolean);
 
-  void setShouldEnableDebugLog(Boolean(shouldCollectDebugLogs));
+    void initApi(actions.apiUpdate, {
+      userAgent: navigator.userAgent,
+      platform: PLATFORM_ENV,
+      sessionData: await loadStoredSession(),
+      isWebmSupported: IS_WEBM_SUPPORTED,
+      maxBufferSize: MAX_BUFFER_SIZE,
+      webAuthToken: token,
+      webAuthUserId: token ? request!.userId : undefined,
+      dcId: token ? request!.dcId : undefined,
+      mockScenario: initialLocationHash?.mockScenario,
+      shouldAllowHttpTransport,
+      shouldForceHttpTransport,
+      shouldDebugExportedSenders,
+      langCode: language,
+      isTestServerRequested: hasTestParam,
+      accountIds,
+      hasPasskeySupport: IS_WEBAUTHN_SUPPORTED,
+    });
+
+    void setShouldEnableDebugLog(Boolean(shouldCollectDebugLogs));
+  } finally {
+    isInitializingApi = false;
+  }
 });
 
 addActionHandler('setAuthPhoneNumber', (global, actions, payload): ActionReturnType => {
@@ -186,16 +222,16 @@ addActionHandler('goToAuthQrCode', (global): ActionReturnType => {
   });
 });
 
-addActionHandler('saveSession', (global, actions, payload): ActionReturnType => {
+addActionHandler('saveSession', async (global, actions, payload): Promise<void> => {
   if (global.passcode.isScreenLocked) {
     return;
   }
 
   const { sessionData } = payload;
   if (sessionData) {
-    storeSession(sessionData);
+    await storeSession(sessionData);
   } else {
-    clearStoredSession();
+    await clearStoredSession();
   }
 });
 
@@ -207,13 +243,20 @@ addActionHandler('signOut', async (global, actions, payload): Promise<void> => {
     resetInitialLocationHash();
     resetLocationHash();
     await unsubscribe();
-    await Promise.race([callApi('destroy'), pause(3000)]);
+    await Promise.race([callApi('destroy'), pause(API_DESTROY_TIMEOUT_MS)]);
     await forceWebsync(false);
   } catch (err) {
     // Do nothing
   }
 
   actions.reset();
+  await resetStorage();
+
+  const targetAccountSlot = getFirstLoggedInAccountSlot() || 1;
+  if (targetAccountSlot !== (ACCOUNT_SLOT || 1)) {
+    window.location.replace(getAccountSlotUrl(targetAccountSlot));
+    return;
+  }
 
   if (payload?.forceInitApi) {
     actions.initApi();
@@ -226,23 +269,22 @@ addActionHandler('requestChannelDifference', (global, actions, payload): ActionR
   void callApi('requestChannelDifference', chatId);
 });
 
-addActionHandler('reset', (global, actions): ActionReturnType => {
-  clearStoredSession(ACCOUNT_SLOT);
-  clearEncryptedSession();
-
+addActionHandler('reset', async (global, actions): Promise<void> => {
   void cacheApi.clear(MEDIA_CACHE_NAME);
   void cacheApi.clear(MEDIA_CACHE_NAME_AVATARS);
   void cacheApi.clear(MEDIA_PROGRESSIVE_CACHE_NAME);
-  void cacheApi.clear(CUSTOM_BG_CACHE_NAME);
 
-  removeGlobalFromCache();
-  destroySharedStatePort();
+  const hasAccounts = await resetStorage();
+  if (hasAccounts) {
+    destroySharedStatePort();
+  } else {
+    resetSharedStatePort();
+  }
 
-  // Check if there are any accounts left
-  const accounts = getAccountsInfo();
-  if (!Object.values(accounts).length) {
-    PASSCODE_IDB_STORE.clear();
-    removeSharedStateFromCache();
+  if (!hasAccounts) {
+    await clearPasscodeStore();
+    localStorage.removeItem(IS_SCREEN_LOCKED_CACHE_KEY);
+    await clearWallpaperBlobs();
   }
 
   const langCachePrefix = LANG_CACHE_NAME.replace(/\d+$/, '');
@@ -253,17 +295,48 @@ addActionHandler('reset', (global, actions): ActionReturnType => {
 
   updateAppBadge(0);
 
+  if (hasAccounts) {
+    return;
+  }
+
   actions.initShared({ force: true });
   Object.values(global.byTabId).forEach(({ id: otherTabId, isMasterTab }) => {
     actions.init({ tabId: otherTabId, isMasterTab });
   });
 });
 
+function resetStorage() {
+  if (resetStoragePromise) return resetStoragePromise;
+
+  const clearSessionPromise = clearStoredSession(ACCOUNT_SLOT);
+  const clearGlobalsVaultPromise = requestPasscodeStateLock(() => removeGlobalsVaultForSlot(ACCOUNT_SLOT));
+
+  resetStoragePromise = Promise.all([
+    clearSessionPromise,
+    clearGlobalsVaultPromise,
+    removeWalletVaultSecrets(ACCOUNT_SLOT),
+    removeGlobalFromCache(),
+  ]).then(async () => {
+    const hasAccounts = Boolean(Object.values(getAccountsInfo()).length);
+    if (!hasAccounts) await removeSharedStateFromCache();
+    return hasAccounts;
+  }).finally(() => {
+    resetStoragePromise = undefined;
+  });
+
+  return resetStoragePromise;
+}
+
 addActionHandler('disconnect', (): ActionReturnType => {
   void callApiLocal('disconnect');
 });
 
 addActionHandler('destroyConnection', (): ActionReturnType => {
+  if (getPendingWebLogin()) {
+    interruptWebLogin();
+    void closeApi(false);
+    return;
+  }
   void callApiLocal('destroy', true, true);
 });
 
@@ -299,37 +372,28 @@ addActionHandler('deleteDeviceToken', (global): ActionReturnType => {
   };
 });
 
-addActionHandler('lockScreen', async (global): Promise<void> => {
-  const sessionJson = JSON.stringify({ ...(await loadStoredSession()), userId: global.currentUserId });
-  const globalJson = serializeGlobal(global);
-  const sharedStateJson = serializeShared(global.sharedState);
-
-  await encryptSession(sessionJson, globalJson, sharedStateJson);
-  forgetPasscode();
-  clearStoredSession();
-  updateAppBadge(0);
-
-  global = getGlobal();
-  global = updatePasscodeSettings(
-    global,
-    {
-      isScreenLocked: true,
-      invalidAttemptsCount: 0,
-      timeoutUntil: undefined,
-    },
-  );
-  setGlobal(global);
-
-  setTimeout(() => {
-    global = getGlobal();
-    global = clearGlobalForLockScreen(global);
-    setGlobal(global);
-  }, LOCK_SCREEN_ANIMATION_DURATION_MS);
-
+addActionHandler('signOutAllAccounts', async (): Promise<void> => {
   try {
-    await unsubscribe();
-    await callApi('destroy', true);
+    await Promise.race([unsubscribe(), pause(API_DESTROY_TIMEOUT_MS)]);
+    await Promise.race([callApi('destroy'), pause(API_DESTROY_TIMEOUT_MS)]);
   } catch (err) {
     // Do nothing
   }
+
+  clearAllStoredSessions();
+  await clearPasscodeStore().catch(() => undefined);
+
+  try {
+    localStorage.clear();
+    await MAIN_IDB_STORE.clear();
+    if ('caches' in window) {
+      const cacheKeys = await caches.keys();
+      await Promise.all(cacheKeys.map((key) => caches.delete(key)));
+    }
+  } catch (err) {
+    // Do nothing
+  }
+
+  broadcastPasscodeReset();
+  window.location.reload();
 });

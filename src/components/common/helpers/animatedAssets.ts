@@ -17,6 +17,7 @@ import Flame from '../../../assets/tgs/general/Flame.tgs';
 import Fragment from '../../../assets/tgs/general/Fragment.tgs';
 import Mention from '../../../assets/tgs/general/Mention.tgs';
 import PartyPopper from '../../../assets/tgs/general/PartyPopper.tgs';
+import PlayPause from '../../../assets/tgs/general/PlayPause.tgs';
 import Invite from '../../../assets/tgs/invites/Invite.tgs';
 import JoinRequest from '../../../assets/tgs/invites/Requests.tgs';
 import LastSeen from '../../../assets/tgs/LastSeen.tgs';
@@ -41,25 +42,43 @@ import FoldersShare from '../../../assets/tgs/settings/FoldersShare.tgs';
 import HandStop from '../../../assets/tgs/settings/HandStop.tgs';
 import Lock from '../../../assets/tgs/settings/Lock.tgs';
 import Passkeys from '../../../assets/tgs/settings/Passkeys.tgs';
+import UtyanDisappear from '../../../assets/tgs/settings/UtyanDisappear.tgs';
 import StarReaction from '../../../assets/tgs/stars/StarReaction.tgs';
 import StarReactionEffect from '../../../assets/tgs/stars/StarReactionEffect.tgs';
 import Unlock from '../../../assets/tgs/Unlock.tgs';
+import BlueDiamond from '../../../assets/tgs/wallet/BlueDiamond.tgs';
+import Gram from '../../../assets/tgs/wallet/Gram.tgs';
 import DuckNothingFoundPreview from '../../../assets/tgs-previews/DuckNothingFound.svg';
 import WritingPreview from '../../../assets/tgs-previews/message/Writing.svg';
+import PausePreview from '../../../assets/tgs-previews/Pause.svg';
+import PlayPreview from '../../../assets/tgs-previews/Play.svg';
 import SearchPreview from '../../../assets/tgs-previews/Search.svg';
 import HandStopPreview from '../../../assets/tgs-previews/settings/HandStopPreview.png';
 import PasskeysPreview from '../../../assets/tgs-previews/settings/Passkeys.svg';
+import BlueDiamondPreview from '../../../assets/tgs-previews/wallet/BlueDiamond.svg';
+import BlueDiamond3dPreview from '../../../assets/tgs-previews/wallet/BlueDiamond3d.webp';
+import GramPreview from '../../../assets/tgs-previews/wallet/Gram.svg';
+import Gram3dPreview from '../../../assets/tgs-previews/wallet/Gram3d.webp';
 
 export const LOCAL_TGS_PREVIEW_URLS = {
   HandStop: HandStopPreview,
+  PlayPause: PlayPreview,
+  PlayPausePaused: PausePreview,
   BrokenGift: BrokenGiftPreview,
   DuckNothingFound: DuckNothingFoundPreview,
   Search: SearchPreview,
   Passkeys: PasskeysPreview,
   Writing: WritingPreview,
+  BlueDiamond: BlueDiamondPreview,
+  // The 3D model's first frame sits differently from the sticker's
+  BlueDiamond3d: BlueDiamond3dPreview,
+  Gram: GramPreview,
+  Gram3d: Gram3dPreview,
 };
 
 export const LOCAL_TGS_URLS = {
+  Gram,
+  BlueDiamond,
   MonkeyIdle,
   MonkeyTracking,
   MonkeyClose,
@@ -83,6 +102,7 @@ export const LOCAL_TGS_URLS = {
   Congratulations,
   Experimental,
   PartyPopper,
+  PlayPause,
   Flame,
   ReadTime,
   Unlock,
@@ -100,6 +120,7 @@ export const LOCAL_TGS_URLS = {
   Search,
   DuckNothingFound,
   Passkeys,
+  UtyanDisappear,
   DuckCake,
   HandStop,
   Writing,

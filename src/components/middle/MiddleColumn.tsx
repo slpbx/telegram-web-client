@@ -1,10 +1,10 @@
-import type React from '@teact';
 import type { ElementRef } from '@teact';
-import { memo, useEffect, useMemo, useRef, useState } from '@teact';
+import { memo, useEffect, useRef, useState } from '@teact';
 import { getActions, withGlobal } from '../../global';
 
-import type { ApiChat, ApiChatBannedRights, ApiInputMessageReplyInfo, ApiTopic } from '../../api/types';
+import type { ApiChat, ApiChatBannedRights, ApiInputDraftReplyInfo, ApiTopic } from '../../api/types';
 import type { ActiveEmojiInteraction, AnimationLevel, MessageListType, ThemeKey, ThreadId } from '../../types';
+import type { PaneState } from './hooks/useHeaderPane';
 import { MAIN_THREAD_ID } from '../../api/types';
 
 import {
@@ -29,6 +29,7 @@ import {
   isChatSuperGroup,
   isUserRightBanned,
 } from '../../global/helpers';
+import { getIsChatMuted } from '../../global/helpers/notifications';
 import {
   selectActionMessageBg,
   selectBot,
@@ -43,6 +44,8 @@ import {
   selectIsMonoforumAdmin,
   selectIsRightColumnShown,
   selectIsUserBlocked,
+  selectNotifyDefaults,
+  selectNotifyException,
   selectPeerPaidMessagesStars,
   selectPinnedIds,
   selectTabState,
@@ -58,14 +61,12 @@ import {
   IS_ANDROID, IS_IOS, IS_SAFARI, IS_TRANSLATION_SUPPORTED, MASK_IMAGE_DISABLED,
 } from '../../util/browser/windowEnvironment';
 import buildClassName from '../../util/buildClassName';
-import buildStyle from '../../util/buildStyle';
 import captureEscKeyListener from '../../util/captureEscKeyListener';
 import { waitForTransitionEnd } from '../../util/cssAnimationEndListeners';
 import { isUserId } from '../../util/entities/ids';
 import { resolveTransitionName } from '../../util/resolveTransitionName';
-import calculateMiddleFooterTransforms from './helpers/calculateMiddleFooterTransforms';
-import getHasMiddleFooter from './helpers/getHasMiddleFooter';
-import { syncMessageListBottomReserve } from './helpers/messageListReserves';
+import getHasMiddleFooter, { getHasFooterActionBar } from './helpers/getHasMiddleFooter';
+import { measureFooterContentHeight, syncMessageListBottomReserve } from './helpers/messageListReserves';
 
 import useAppLayout from '../../hooks/useAppLayout';
 import useDebouncedCallback from '../../hooks/useDebouncedCallback';
@@ -78,7 +79,6 @@ import usePrevDuringAnimation from '../../hooks/usePrevDuringAnimation';
 import usePreviousDeprecated from '../../hooks/usePreviousDeprecated';
 import { useResize } from '../../hooks/useResize';
 import useSyncEffect from '../../hooks/useSyncEffect';
-import useWindowSize from '../../hooks/window/useWindowSize';
 import usePinnedMessage from './hooks/usePinnedMessage';
 import useFluidBackgroundFilter from './message/hooks/useFluidBackgroundFilter';
 
@@ -86,17 +86,18 @@ import Composer from '../common/Composer';
 import PrivacySettingsNoticeModal from '../common/PrivacySettingsNoticeModal.async';
 import SeenByModal from '../common/SeenByModal.async';
 import UnpinAllMessagesModal from '../common/UnpinAllMessagesModal.async';
-import Button from '../ui/Button';
 import Transition from '../ui/Transition';
 import ChatLanguageModal from './ChatLanguageModal.async';
 import { DropAreaState } from './composer/DropArea';
 import EmojiInteractionAnimation from './EmojiInteractionAnimation.async';
 import FloatingActionButtons from './FloatingActionButtons';
+import FooterActionBar from './footer/FooterActionBar';
 import FrozenAccountPlaceholder from './FrozenAccountPlaceholder';
 import MessageList from './MessageList';
-import MessageSelectToolbar from './MessageSelectToolbar.async';
+import MessageSelectToolbar from './MessageSelectToolbar';
 import MiddleHeader from './MiddleHeader';
-import MiddleHeaderPanes from './MiddleHeaderPanes';
+import MiddleHeaderPanesIsland from './MiddleHeaderPanesIsland';
+import AudioPlayer from './panes/AudioPlayer';
 import PremiumRequiredPlaceholder from './PremiumRequiredPlaceholder';
 import ReactorListModal from './ReactorListModal.async';
 import MiddleSearch from './search/MiddleSearch.async';
@@ -106,6 +107,7 @@ import './MiddleColumn.scss';
 interface OwnProps {
   leftColumnRef: ElementRef<HTMLDivElement>;
   isMobile?: boolean;
+  onPlayerPaneStateChange: (state: PaneState) => void;
 }
 
 type StateProps = {
@@ -114,7 +116,7 @@ type StateProps = {
   isComments?: boolean;
   messageListType?: MessageListType;
   chat?: ApiChat;
-  draftReplyInfo?: ApiInputMessageReplyInfo;
+  draftReplyInfo?: ApiInputDraftReplyInfo;
   isPrivate?: boolean;
   isPinnedMessageList?: boolean;
   canPost?: boolean;
@@ -131,6 +133,7 @@ type StateProps = {
   isBackgroundBlurred?: boolean;
   leftColumnWidth?: number;
   hasActiveMiddleSearch?: boolean;
+  isRichInputExpanded?: boolean;
   isSelectModeActive?: boolean;
   isSeenByModalOpen: boolean;
   isPrivacySettingsNoticeModalOpen: boolean;
@@ -153,6 +156,10 @@ type StateProps = {
   pinnedIds?: number[];
   canUnpin?: boolean;
   canUnblock?: boolean;
+  isChannelMuteBar?: boolean;
+  isMuted?: boolean;
+  linkedMonoforumId?: string;
+  areGiftsAvailable?: boolean;
   isSavedDialog?: boolean;
   canShowOpenChatButton?: boolean;
   isContactRequirePremium?: boolean;
@@ -174,6 +181,7 @@ function isVideo(item: DataTransferItem) {
 
 const LAYER_ANIMATION_DURATION_MS = 450 + ANIMATION_END_DELAY;
 const KEYBOARD_SETTLE_DURATION = 400;
+const DROP_AREA_HIDE_TIMEOUT_MS = 150;
 
 function MiddleColumn({
   leftColumnRef,
@@ -182,6 +190,7 @@ function MiddleColumn({
   isComments,
   messageListType,
   isMobile,
+  onPlayerPaneStateChange,
   chat,
   draftReplyInfo,
   isPrivate,
@@ -200,6 +209,7 @@ function MiddleColumn({
   isBackgroundBlurred,
   leftColumnWidth,
   hasActiveMiddleSearch,
+  isRichInputExpanded,
   isSelectModeActive,
   isSeenByModalOpen,
   isPrivacySettingsNoticeModalOpen,
@@ -222,6 +232,10 @@ function MiddleColumn({
   pinnedIds,
   canUnpin,
   canUnblock,
+  isChannelMuteBar,
+  isMuted,
+  linkedMonoforumId,
+  areGiftsAvailable,
   isSavedDialog,
   canShowOpenChatButton,
   isContactRequirePremium,
@@ -239,16 +253,11 @@ function MiddleColumn({
     loadUser,
     loadPeerSettings,
     exitMessageSelectMode,
-    joinChannel,
-    sendBotCommand,
-    restartBot,
     loadFullChat,
     setLeftColumnWidth,
     resetLeftColumnWidth,
-    unblockUser,
   } = getActions();
 
-  const { width: windowWidth } = useWindowSize();
   const { isTablet, isDesktop } = useAppLayout();
 
   const oldLang = useOldLang();
@@ -283,6 +292,10 @@ function MiddleColumn({
   const renderingIsChannel = usePrevDuringAnimation(isChannel, closeAnimationDuration);
   const renderingShouldJoinToSend = usePrevDuringAnimation(shouldJoinToSend, closeAnimationDuration);
   const renderingShouldSendJoinRequest = usePrevDuringAnimation(shouldSendJoinRequest, closeAnimationDuration);
+  const renderingIsChannelMuteBar = usePrevDuringAnimation(isChannelMuteBar, closeAnimationDuration);
+  const renderingIsMuted = usePrevDuringAnimation(isMuted, closeAnimationDuration);
+  const renderingLinkedMonoforumId = usePrevDuringAnimation(linkedMonoforumId, closeAnimationDuration);
+  const renderingAreGiftsAvailable = usePrevDuringAnimation(areGiftsAvailable, closeAnimationDuration);
   const renderingHandleIntersectPinnedMessage = usePrevDuringAnimation(
     chatId ? handleIntersectPinnedMessage : undefined,
     closeAnimationDuration,
@@ -295,11 +308,17 @@ function MiddleColumn({
   );
 
   const middleColumnRef = useRef<HTMLDivElement>();
+  const dropAreaHideTimeoutRef = useRef<number>();
   const isViewportAnimatingRef = useRef(false);
   const getIsKeyboardAnimating = useLastCallback(() => isViewportAnimatingRef.current);
 
   const syncFooterSlide = useLastCallback((footer: HTMLElement) => {
     if (!footer.offsetParent) return;
+
+    const contentHeight = measureFooterContentHeight(footer);
+    requestMutation(() => {
+      footer.style.setProperty('--middle-footer-content-height', `${contentHeight}px`);
+    });
 
     const scroller = footer.parentElement?.querySelector<HTMLElement>('.MessageList');
     if (scroller) syncMessageListBottomReserve(scroller, getIsKeyboardAnimating());
@@ -328,7 +347,9 @@ function MiddleColumn({
     const observer = new ResizeObserver((entries) => {
       entries.forEach((entry) => syncFooterSlide(entry.target as HTMLElement));
     });
-    middleColumn.querySelectorAll<HTMLElement>('.middle-column-footer').forEach((footer) => observer.observe(footer));
+    middleColumn.querySelectorAll<HTMLElement>('.middle-column-footer').forEach((footer) => {
+      observer.observe(footer, { box: 'border-box' });
+    });
 
     return () => observer.disconnect();
   }, [currentTransitionKey, renderingChatId, renderingThreadId, updateFooterHeight, syncFooterSlide]);
@@ -420,6 +441,13 @@ function MiddleColumn({
   }), resetLeftColumnWidth, leftColumnWidth, '--left-column-width');
 
   const handleDragEnter = useLastCallback((e: React.DragEvent<HTMLDivElement>) => {
+    window.clearTimeout(dropAreaHideTimeoutRef.current);
+
+    if (isRichInputExpanded) {
+      setDropAreaState(DropAreaState.None);
+      return;
+    }
+
     const { items } = e.dataTransfer || {};
     // In Safari, the e.dataTransfer.items list may be empty during dragenter/dragover events,
     // preventing the ability to determine file types in advance. More details: https://bugs.webkit.org/show_bug.cgi?id=223517
@@ -436,16 +464,24 @@ function MiddleColumn({
     setDropAreaState(DropAreaState.None);
   });
 
+  const handleDragLeave = useLastCallback((e: React.DragEvent<HTMLDivElement>) => {
+    const { relatedTarget } = e;
+    if (relatedTarget instanceof Node && middleColumnRef.current!.contains(relatedTarget)) return;
+
+    window.clearTimeout(dropAreaHideTimeoutRef.current);
+    dropAreaHideTimeoutRef.current = window.setTimeout(handleHideDropArea, DROP_AREA_HIDE_TIMEOUT_MS);
+  });
+
+  const handleDragOver = useLastCallback(() => {
+    window.clearTimeout(dropAreaHideTimeoutRef.current);
+  });
+
   const handleOpenUnpinModal = useLastCallback(() => {
     setIsUnpinModalOpen(true);
   });
 
   const closeUnpinModal = useLastCallback(() => {
     setIsUnpinModalOpen(false);
-  });
-
-  const handleOpenChatFromSaved = useLastCallback(() => {
-    openChat({ id: String(threadId) });
   });
 
   const handleUnpinAllMessages = useLastCallback(() => {
@@ -456,22 +492,6 @@ function MiddleColumn({
 
   const handleTabletFocus = useLastCallback(() => {
     openChat({ id: chatId });
-  });
-
-  const handleSubscribeClick = useLastCallback(() => {
-    joinChannel({ chatId: chatId! });
-  });
-
-  const handleStartBot = useLastCallback(() => {
-    sendBotCommand({ command: '/start' });
-  });
-
-  const handleRestartBot = useLastCallback(() => {
-    restartBot({ chatId: chatId! });
-  });
-
-  const handleUnblock = useLastCallback(() => {
-    unblockUser({ userId: chatId! });
   });
 
   const className = buildClassName(
@@ -497,21 +517,6 @@ function MiddleColumn({
     || (isContactRequirePremium ? <PremiumRequiredPlaceholder userId={chatId!} /> : undefined)
     || (isAccountFrozen && freezeAppealChat?.id !== chatId ? <FrozenAccountPlaceholder /> : undefined);
 
-  // CSS Variables calculation doesn't work properly with transforms, so we calculate transform values in JS
-  const {
-    composerHiddenScale, toolbarHiddenScale,
-    composerTranslateX, toolbarTranslateX,
-    unpinHiddenScale, toolbarForUnpinHiddenScale,
-  } = useMemo(
-    () => calculateMiddleFooterTransforms(windowWidth, renderingCanPost),
-    [renderingCanPost, windowWidth],
-  );
-
-  const footerClassName = buildClassName(
-    'middle-column-footer',
-    !renderingCanPost && 'no-composer',
-  );
-
   useHistoryBack({
     isActive: isSelectModeActive,
     onBack: exitMessageSelectMode,
@@ -524,14 +529,22 @@ function MiddleColumn({
     !isPinnedMessageList && !isSavedDialog && !renderingCanPost && !renderingCanRestartBot && !renderingCanStartBot
     && !renderingCanSubscribe && composerRestrictionMessage,
   ) || (isAccountFrozen && freezeAppealChat?.id !== chatId);
-  const withMessageListBottomShift = Boolean(
-    renderingCanRestartBot || renderingCanSubscribe || renderingShouldSendJoinRequest || renderingCanStartBot
-    || (isPinnedMessageList && canUnpin) || canShowOpenChatButton || renderingCanUnblock,
-  );
+  const hasFooterActionBar = getHasFooterActionBar({
+    isPinnedMessageList,
+    canUnpin,
+    canShowOpenChatButton,
+    canSubscribe: renderingCanSubscribe,
+    shouldJoinToSend: renderingShouldJoinToSend,
+    shouldSendJoinRequest: renderingShouldSendJoinRequest,
+    canStartBot: renderingCanStartBot,
+    canRestartBot: renderingCanRestartBot,
+    canUnblock: renderingCanUnblock,
+    isChannelMuteBar: renderingIsChannelMuteBar,
+  });
+  const withMessageListBottomShift = hasFooterActionBar;
   const withExtraShift = Boolean(isMessagingDisabled || isSelectModeActive);
 
   const hasFooter = getHasMiddleFooter({
-    isMobile,
     canPost: renderingCanPost,
     withExtraShift,
     isPinnedMessageList,
@@ -543,7 +556,14 @@ function MiddleColumn({
     canStartBot: renderingCanStartBot,
     canRestartBot: renderingCanRestartBot,
     canUnblock: renderingCanUnblock,
+    isChannelMuteBar: renderingIsChannelMuteBar,
   });
+
+  const footerClassName = buildClassName(
+    'middle-column-footer',
+    !renderingCanPost && 'no-composer',
+    !hasFooter && 'no-content',
+  );
 
   useEffect(() => {
     updateFooterHeight();
@@ -557,15 +577,10 @@ function MiddleColumn({
       ref={middleColumnRef}
       id="MiddleColumn"
       className={className}
-      style={buildStyle(
-        `--composer-hidden-scale: ${composerHiddenScale}`,
-        `--toolbar-hidden-scale: ${toolbarHiddenScale}`,
-        `--unpin-hidden-scale: ${unpinHiddenScale}`,
-        `--toolbar-unpin-hidden-scale: ${toolbarForUnpinHiddenScale}`,
-        `--composer-translate-x: ${composerTranslateX}px`,
-        `--toolbar-translate-x: ${toolbarTranslateX}px`,
-      )}
       onClick={(isTablet && isLeftColumnShown) ? handleTabletFocus : undefined}
+      onDragLeave={handleDragLeave}
+      onDragOver={handleDragOver}
+      onDrop={handleHideDropArea}
     >
       {isDesktop && (
         <div
@@ -576,18 +591,14 @@ function MiddleColumn({
         />
       )}
       <div id="middle-column-portals" />
+      <AudioPlayer
+        isIsland
+        isHidden={hasActiveMiddleSearch || isRichInputExpanded || (isTablet && isLeftColumnShown)}
+        onPaneStateChange={onPlayerPaneStateChange}
+      />
       {Boolean(renderingChatId && renderingThreadId) && (
         <>
           <div className="messages-layout" onDragEnter={renderingCanPost ? handleDragEnter : undefined}>
-            <MiddleHeaderPanes
-              key={`${renderingChatId}-${renderingThreadId}-${renderingMessageListType}`}
-              chatId={renderingChatId!}
-              threadId={renderingThreadId!}
-              messageListType={renderingMessageListType!}
-              getCurrentPinnedIndex={getCurrentPinnedIndex}
-              getLoadingPinnedId={getLoadingPinnedId}
-              onFocusPinnedMessage={handleFocusPinnedMessage}
-            />
             <MiddleHeader
               chatId={renderingChatId!}
               threadId={renderingThreadId!}
@@ -596,6 +607,15 @@ function MiddleColumn({
               isMobile={isMobile}
               getCurrentPinnedIndex={getCurrentPinnedIndex}
               getLoadingPinnedId={getLoadingPinnedId}
+              onFocusPinnedMessage={handleFocusPinnedMessage}
+            />
+            <MiddleHeaderPanesIsland
+              chatId={renderingChatId!}
+              threadId={renderingThreadId!}
+              messageListType={renderingMessageListType!}
+              getCurrentPinnedIndex={getCurrentPinnedIndex}
+              getLoadingPinnedId={getLoadingPinnedId}
+              isChatClosing={!chatId}
               onFocusPinnedMessage={handleFocusPinnedMessage}
             />
             <Transition
@@ -629,10 +649,9 @@ function MiddleColumn({
               <div className={footerClassName}>
                 <FloatingActionButtons
                   withScrollDown={renderingIsScrollDownShown}
-                  canPost={renderingCanPost}
-                  withExtraShift={withExtraShift}
+                  isHidden={isRichInputExpanded}
                 />
-                {renderingCanPost && (
+                {renderingCanPost && !hasFooterActionBar && (
                   <Composer
                     type="messageList"
                     chatId={renderingChatId!}
@@ -647,34 +666,6 @@ function MiddleColumn({
                     inputId="message-input-text"
                   />
                 )}
-                {isPinnedMessageList && canUnpin && (
-                  <div className="middle-column-footer-button-container" dir={lang.isRtl ? 'rtl' : undefined}>
-                    <Button
-                      size="tiny"
-                      fluid
-                      color="secondary"
-                      className="composer-button unpin-all-button"
-                      noForcedUpperCase
-                      onClick={handleOpenUnpinModal}
-                      iconName="unpin"
-                    >
-                      <span>{oldLang('Chat.Pinned.UnpinAll', pinnedMessagesCount, 'i')}</span>
-                    </Button>
-                  </div>
-                )}
-                {canShowOpenChatButton && (
-                  <div className="middle-column-footer-button-container" dir={lang.isRtl ? 'rtl' : undefined}>
-                    <Button
-                      size="tiny"
-                      fluid
-                      color="secondary"
-                      className="composer-button open-chat-button"
-                      onClick={handleOpenChatFromSaved}
-                    >
-                      <span>{oldLang('SavedOpenChat')}</span>
-                    </Button>
-                  </div>
-                )}
                 {isMessagingDisabled && (
                   <div className={messagingDisabledClassName}>
                     <div className="messaging-disabled-inner">
@@ -684,72 +675,26 @@ function MiddleColumn({
                     </div>
                   </div>
                 )}
-                {(
-                  isMobile && (renderingCanSubscribe || (renderingShouldJoinToSend && !renderingShouldSendJoinRequest))
-                ) && (
-                  <div className="middle-column-footer-button-container" dir={lang.isRtl ? 'rtl' : undefined}>
-                    <Button
-                      size="tiny"
-                      fluid
-                      ripple
-                      className="composer-button join-subscribe-button"
-                      onClick={handleSubscribeClick}
-                    >
-                      {oldLang(renderingIsChannel ? 'ProfileJoinChannel' : 'ProfileJoinGroup')}
-                    </Button>
-                  </div>
-                )}
-                {isMobile && renderingShouldSendJoinRequest && (
-                  <div className="middle-column-footer-button-container" dir={lang.isRtl ? 'rtl' : undefined}>
-                    <Button
-                      size="tiny"
-                      fluid
-                      ripple
-                      className="composer-button join-subscribe-button"
-                      onClick={handleSubscribeClick}
-                    >
-                      {oldLang('ChannelJoinRequest')}
-                    </Button>
-                  </div>
-                )}
-                {isMobile && renderingCanStartBot && (
-                  <div className="middle-column-footer-button-container" dir={lang.isRtl ? 'rtl' : undefined}>
-                    <Button
-                      size="tiny"
-                      fluid
-                      ripple
-                      className="composer-button join-subscribe-button"
-                      onClick={handleStartBot}
-                    >
-                      {oldLang('BotStart')}
-                    </Button>
-                  </div>
-                )}
-                {isMobile && renderingCanRestartBot && (
-                  <div className="middle-column-footer-button-container" dir={lang.isRtl ? 'rtl' : undefined}>
-                    <Button
-                      size="tiny"
-                      fluid
-                      ripple
-                      className="composer-button join-subscribe-button"
-                      onClick={handleRestartBot}
-                    >
-                      {oldLang('BotRestart')}
-                    </Button>
-                  </div>
-                )}
-                {isMobile && renderingCanUnblock && (
-                  <div className="middle-column-footer-button-container" dir={lang.isRtl ? 'rtl' : undefined}>
-                    <Button
-                      size="tiny"
-                      fluid
-                      ripple
-                      className="composer-button join-subscribe-button"
-                      onClick={handleUnblock}
-                    >
-                      {oldLang('Unblock')}
-                    </Button>
-                  </div>
+                {!isMessagingDisabled && (
+                  <FooterActionBar
+                    chatId={renderingChatId!}
+                    isChannel={renderingIsChannel}
+                    canSubscribe={renderingCanSubscribe}
+                    shouldJoinToSend={renderingShouldJoinToSend}
+                    shouldSendJoinRequest={renderingShouldSendJoinRequest}
+                    canStartBot={renderingCanStartBot}
+                    canRestartBot={renderingCanRestartBot}
+                    canUnblock={renderingCanUnblock}
+                    isChannelMuteBar={renderingIsChannelMuteBar}
+                    isMuted={renderingIsMuted}
+                    linkedMonoforumId={renderingLinkedMonoforumId}
+                    areGiftsAvailable={renderingAreGiftsAvailable}
+                    canUnpinAll={Boolean(isPinnedMessageList && canUnpin)}
+                    pinnedMessagesCount={pinnedMessagesCount}
+                    canOpenSavedChat={canShowOpenChatButton}
+                    savedChatId={canShowOpenChatButton ? String(renderingThreadId) : undefined}
+                    onUnpinAll={handleOpenUnpinModal}
+                  />
                 )}
                 <MessageSelectToolbar
                   messageListType={renderingMessageListType}
@@ -799,7 +744,7 @@ export default memo(withGlobal<OwnProps>(
       messageLists, isLeftColumnShown, activeEmojiInteractions,
       seenByModal, reactorModal, shouldSkipHistoryAnimations,
       chatLanguageModal, privacySettingsNoticeModal,
-      uiReadyState,
+      uiReadyState, isRichInputExpanded,
     } = selectTabState(global);
     const currentMessageList = selectCurrentMessageList(global);
     const { leftColumnWidth } = global;
@@ -814,6 +759,7 @@ export default memo(withGlobal<OwnProps>(
       isRightColumnShown: selectIsRightColumnShown(global, isMobile),
       isBackgroundBlurred,
       hasActiveMiddleSearch: Boolean(selectCurrentMiddleSearch(global)),
+      isRichInputExpanded,
       isSelectModeActive: selectIsInSelectMode(global),
       isSeenByModalOpen: Boolean(seenByModal),
       isPrivacySettingsNoticeModalOpen: Boolean(privacySettingsNoticeModal),
@@ -851,8 +797,8 @@ export default memo(withGlobal<OwnProps>(
     const isMainThread = messageListType === 'thread' && threadId === MAIN_THREAD_ID;
     const isChannel = Boolean(chat && isChatChannel(chat));
     const canSubscribe = Boolean(
-      chat && isMainThread && (isChannel || isChatSuperGroup(chat)) && chat.isNotJoined && !chat.joinRequests
-      && !chat.isMonoforum,
+      chat && (isMainThread || chat.isForum) && (isChannel || isChatSuperGroup(chat)) && chat.isNotJoined
+      && !chat.joinRequests && !chat.isMonoforum,
     );
     const shouldJoinToSend = Boolean(chat?.isNotJoined && chat.isJoinToSend);
     const shouldSendJoinRequest = Boolean(chat?.isNotJoined && chat.isJoinRequest);
@@ -878,7 +824,7 @@ export default memo(withGlobal<OwnProps>(
 
     const canUnpin = chat && (
       isPrivate || (
-        chat?.isCreator || (!isChannel && !isUserRightBanned(chat, 'pinMessages'))
+        (!isChannel && !isUserRightBanned(chat, 'pinMessages'))
         || getHasAdminRight(chat, 'pinMessages')
       )
     );
@@ -892,6 +838,21 @@ export default memo(withGlobal<OwnProps>(
     const freezeAppealChat = botFreezeAppealId
       ? selectChat(global, botFreezeAppealId) : undefined;
 
+    const canPostFooter = !isPinnedMessageList
+      && (!chat || canPost)
+      && !isBotNotStarted
+      && !(shouldJoinToSend && chat?.isNotJoined)
+      && !shouldBlockSendInForum
+      && !shouldBlockSendInMonoforum
+      && !isSavedDialog
+      && (!isAccountFrozen || freezeAppealChat?.id === chatId);
+    const isMuted = chat
+      ? getIsChatMuted(chat, selectNotifyDefaults(global), selectNotifyException(global, chatId))
+      : undefined;
+    const linkedMonoforumId = chat?.linkedMonoforumId;
+    const areGiftsAvailable = chatFullInfo?.areStarGiftsAvailable;
+    const isChannelMuteBar = Boolean(isChannel && !chat?.isNotJoined && isMainThread && !canPostFooter);
+
     return {
       ...state,
       chatId,
@@ -902,15 +863,7 @@ export default memo(withGlobal<OwnProps>(
       isPrivate,
       arePeerSettingsLoaded: Boolean(userFullInfo?.settings),
       isComments: isMessageThread,
-      canPost:
-        !isPinnedMessageList
-        && (!chat || canPost)
-        && !isBotNotStarted
-        && !(shouldJoinToSend && chat?.isNotJoined)
-        && !shouldBlockSendInForum
-        && !shouldBlockSendInMonoforum
-        && !isSavedDialog
-        && (!isAccountFrozen || freezeAppealChat?.id === chatId),
+      canPost: canPostFooter,
       isPinnedMessageList,
       currentUserBannedRights: chat?.currentUserBannedRights,
       defaultBannedRights: chat?.defaultBannedRights,
@@ -926,6 +879,10 @@ export default memo(withGlobal<OwnProps>(
       pinnedIds,
       canUnpin,
       canUnblock,
+      isChannelMuteBar,
+      isMuted,
+      linkedMonoforumId,
+      areGiftsAvailable,
       isSavedDialog,
       canShowOpenChatButton,
       isContactRequirePremium,

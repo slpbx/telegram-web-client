@@ -1,52 +1,77 @@
-@use "../../styles/mixins";
+@property --message-list-mask-panes-height {
+  inherits: false;
+  initial-value: 0px;
+  syntax: "<length>";
+}
+
+@property --message-list-mask-player-height {
+  inherits: false;
+  initial-value: 0px;
+  syntax: "<length>";
+}
 
 .MessageList {
   --message-list-top-inset: 0px;
-  --message-list-min-reserve: 4.25rem;
-  --message-list-composer-gap: 0.5rem;
+  --message-list-min-reserve: var(--composer-min-bottom-reserve);
+  --message-list-composer-gap: var(--composer-top-gap);
   --message-list-base-reserve: calc(var(--message-list-min-reserve) + var(--message-list-composer-gap));
   --message-list-bottom-inset: var(--message-list-base-reserve);
   --message-list-fade-floor: rgba(0, 0, 0, 0.24);
   --message-list-top-fade-ramp: 1.5rem;
   --message-list-bottom-fade: var(--message-list-min-reserve);
+  --sticky-date-height: calc(1.25 * (var(--message-text-size, 1rem) - 0.0625rem) + 0.375rem);
+  --sticky-topic-top: calc(1.3125rem + var(--sticky-date-height) + var(--message-list-top-inset));
 
   container-type: size;
   overflow-x: hidden;
   overflow-y: scroll;
+
+  // Keep message scrolling inside the CRM iframe
+  overscroll-behavior: contain;
   flex: 1;
 
   width: 100%;
 
-  /* [CRMchat] Do not scroll parent window when scrolling message list */
-  overscroll-behavior: contain;
+  /* stylelint-disable plugin/no-low-performance-animation-properties */
+  transition:
+    bottom 150ms ease-out,
+    transform var(--layer-transition),
+    --message-list-mask-panes-height var(--middle-header-panes-transition, 0s),
+    --message-list-mask-player-height var(--mask-glide-transition);
+  /* stylelint-enable plugin/no-low-performance-animation-properties */
 
-  /* stylelint-disable-next-line plugin/no-low-performance-animation-properties */
-  transition: bottom 150ms ease-out, transform var(--layer-transition);
+  body.is-ios &,
+  body.is-macos & {
+    --sticky-date-height: calc(var(--message-text-size, 1rem) + 0.46875rem);
+  }
 
   body.no-page-transitions & {
     transition: none !important;
   }
 
   .messages-layout & {
-    --message-list-top-inset:
-      calc(
-        var(--middle-header-height) + var(--middle-panel-inline-padding) + var(--middle-header-panes-height)
-      );
+    --message-list-header-base: calc(var(--middle-header-height) + var(--middle-panel-inline-padding));
+    --message-list-top-stack: calc(var(--middle-header-player-height, 0px) + var(--message-list-header-base));
+    --message-list-top-inset: calc(var(--message-list-top-stack) + var(--middle-header-panes-height));
+    --message-list-mask-panes-height: var(--middle-header-panes-mask-height, var(--middle-header-panes-height));
+    --message-list-mask-player-height: var(--middle-header-player-height, 0px);
+    --message-list-mask-top-stack: calc(var(--message-list-header-base) + var(--message-list-mask-player-height));
+    --message-list-mask-top-inset: calc(var(--message-list-mask-top-stack) + var(--message-list-mask-panes-height));
 
     mask-image:
       linear-gradient(
         to bottom,
         var(--message-list-fade-floor) 0,
-        var(--message-list-fade-floor) calc(var(--message-list-top-inset) - var(--message-list-top-fade-ramp)),
+        var(--message-list-fade-floor) calc(var(--message-list-mask-top-inset) - var(--message-list-top-fade-ramp)),
         color-mix(in srgb, #000 8.6%, var(--message-list-fade-floor))
-          calc(var(--message-list-top-inset) - var(--message-list-top-fade-ramp) * 0.8),
+          calc(var(--message-list-mask-top-inset) - var(--message-list-top-fade-ramp) * 0.8),
         color-mix(in srgb, #000 33.4%, var(--message-list-fade-floor))
-          calc(var(--message-list-top-inset) - var(--message-list-top-fade-ramp) * 0.6),
+          calc(var(--message-list-mask-top-inset) - var(--message-list-top-fade-ramp) * 0.6),
         color-mix(in srgb, #000 66.6%, var(--message-list-fade-floor))
-          calc(var(--message-list-top-inset) - var(--message-list-top-fade-ramp) * 0.4),
+          calc(var(--message-list-mask-top-inset) - var(--message-list-top-fade-ramp) * 0.4),
         color-mix(in srgb, #000 91.4%, var(--message-list-fade-floor))
-          calc(var(--message-list-top-inset) - var(--message-list-top-fade-ramp) * 0.2),
-        #000 var(--message-list-top-inset),
+          calc(var(--message-list-mask-top-inset) - var(--message-list-top-fade-ramp) * 0.2),
+        #000 var(--message-list-mask-top-inset),
         #000 calc(100% - var(--message-list-bottom-fade)),
         color-mix(in srgb, #000 91.4%, var(--message-list-fade-floor))
           calc(100% - var(--message-list-bottom-fade) * 0.8),
@@ -78,6 +103,7 @@
   }
 
   &.with-bottom-snap {
+    scroll-padding-bottom: var(--message-list-bottom-inset);
     scroll-snap-type: y proximity;
   }
 
@@ -102,7 +128,13 @@
 
     .live-tail {
       overflow-anchor: none;
-      min-height: max(0rem, calc(100cqh - var(--message-list-top-inset) - var(--message-list-bottom-inset)));
+      min-height:
+        max(
+          0rem,
+          calc(
+            100cqh - var(--message-list-top-inset) - var(--middle-header-gap) - var(--message-list-bottom-inset)
+          )
+        );
 
       .message-list-item {
         animation: live-tail-message-mount 0.2s ease-out;
@@ -129,14 +161,6 @@
     padding-top: var(--message-list-top-inset);
   }
 
-  &.no-composer {
-    margin-bottom: 0;
-
-    .last-in-list {
-      margin-bottom: 1rem;
-    }
-  }
-
   &.select-mode-active,
   &.type-pinned,
   &.saved-dialog {
@@ -153,6 +177,10 @@
   &.no-footer {
     --message-list-bottom-inset: 0px;
     --message-list-bottom-fade: 0px;
+
+    .last-in-list {
+      margin-bottom: 1rem;
+    }
   }
 
   .Message,
@@ -193,7 +221,7 @@
       transition: none !important;
     }
 
-    &.is-just-added:not(.own) {
+    &.is-just-added {
       transform: none;
     }
 
@@ -238,7 +266,7 @@
     .Message,
     .ActionMessage {
       &::before {
-        @include mixins.action-message-bg;
+        background-color: var(--action-message-bg);
       }
 
       &.focused,
@@ -280,10 +308,12 @@
     > span {
       position: relative;
       z-index: 0;
+
       border-radius: var(--border-radius-messages);
+
       color: white;
 
-      @include mixins.action-message-bg;
+      background-color: var(--action-message-bg);
 
       body.is-ios &,
       body.is-macos & {
@@ -354,6 +384,177 @@
     top: calc(1rem + var(--message-list-top-inset));
   }
 
+  .topic-group {
+    display: flow-root;
+    padding-top: 0.25rem;
+    background:
+      repeating-linear-gradient(to right, var(--action-message-bg) 0 0.25rem, transparent 0.25rem 0.5rem)
+      0 0.9375rem / 100% 0.125rem no-repeat;
+  }
+
+  .sticky-topic {
+    pointer-events: none;
+    user-select: none;
+
+    z-index: calc(var(--z-sticky-date) + 1);
+    transform-origin: top;
+
+    display: flex;
+    justify-content: center;
+
+    margin-bottom: 0.5rem;
+
+    font-size: calc(var(--message-text-size, 1rem) - 0.0625rem);
+    font-weight: var(--font-weight-medium);
+    line-height: 1.25;
+
+    opacity: 1;
+
+    transition: opacity 0.3s ease;
+
+    body:not(.is-scrolling-messages) &.stuck {
+      opacity: 0;
+
+      .topic-pill {
+        pointer-events: none;
+      }
+    }
+
+    body.no-page-transitions & {
+      transition: none;
+    }
+
+    .topic-pill {
+      --custom-emoji-size: 1.25rem;
+
+      pointer-events: auto;
+      cursor: var(--custom-cursor, pointer);
+
+      position: relative;
+      z-index: 0;
+
+      display: inline-flex;
+      gap: 0.25rem;
+      align-items: center;
+
+      max-width: 80%;
+      height: 1.5rem;
+      padding: 0 0.375rem 0 0.25rem;
+      border: none;
+      border-radius: var(--border-radius-messages);
+
+      font: inherit;
+      color: white;
+
+      background-color: var(--action-message-bg);
+
+      transition: opacity 0.15s;
+
+      &:hover {
+        opacity: 0.85;
+      }
+
+      &:focus:not(:focus-visible) {
+        outline: none;
+      }
+    }
+
+    .topic-pill-icon {
+      flex-shrink: 0;
+      width: 1.25rem;
+      height: 1.25rem;
+      font-size: 1.25rem;
+
+      .topic-icon-letter {
+        font-family: inherit;
+      }
+    }
+
+    .topic-pill-title {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+
+      &:first-child {
+        margin-inline-start: 0.25rem;
+      }
+    }
+
+    .topic-pill-chevron {
+      flex-shrink: 0;
+      margin-inline-start: 0.125rem;
+      font-size: 0.625rem;
+      opacity: 0.75;
+    }
+  }
+
+  &.scrolled:not(.is-animating) .sticky-topic {
+    position: sticky;
+    top: var(--sticky-topic-top);
+  }
+
+  @supports (animation-timeline: view()) {
+    .topic-group {
+      --topic-separator-height: 2rem; // The pill with its bottom margin
+      --topic-next-gap: 0rem;
+      --topic-collapse-distance: 1.5625rem; // The pill plus its gap to the date, minus the next group padding
+
+      view-timeline: --topic-group block;
+      view-timeline-inset: var(--sticky-topic-top) auto;
+    }
+
+    .topic-group-before-date {
+      --topic-next-gap: calc(var(--sticky-date-height) + 2rem); // The date with its margins
+
+      @media (max-width: 600px) {
+        --topic-next-gap: calc(var(--sticky-date-height) + 1.25rem);
+      }
+    }
+
+    // The next group continues the topic, so its pill replaces this one in place
+    .topic-group-before-continuation {
+      --topic-collapse-distance: 0rem;
+    }
+
+    .topic-group-continuation {
+      --topic-separator-height: 0rem;
+
+      padding-top: 0;
+      background: none;
+
+      .sticky-topic {
+        height: 0;
+        margin-bottom: 0;
+      }
+
+      .topic-pill {
+        visibility: hidden;
+      }
+    }
+
+    // Hold the pill in place while the group bottom pushes it, and collapse it as the next pill approaches
+    &.scrolled:not(.is-animating) .sticky-topic {
+      animation-name: sticky-topic-hold, sticky-topic-collapse;
+      animation-duration: auto;
+      animation-timing-function: linear;
+      animation-fill-mode: forwards;
+      animation-timeline: --topic-group;
+      animation-range-start:
+        exit-crossing calc(100% - var(--topic-separator-height)),
+        exit-crossing calc(100% + var(--topic-next-gap) - var(--topic-collapse-distance));
+      animation-range-end: exit-crossing calc(100% + var(--topic-next-gap));
+      animation-composition: replace, add;
+    }
+
+    &.scrolled:not(.is-animating) .topic-group-continuation .topic-pill {
+      animation-name: sticky-topic-reveal;
+      animation-duration: auto;
+      animation-fill-mode: forwards;
+      animation-timeline: --topic-group;
+      animation-range: exit-crossing 0% exit-crossing 0%;
+    }
+  }
+
   &.is-animating .message-select-control {
     display: none !important;
   }
@@ -382,6 +583,10 @@
     top: -1rem; // Prevent overlapping with the sponsored message
   }
 
+  &:not(.no-footer) .SponsoredMessage {
+    margin-top: 0.125rem;
+  }
+
   @media (pointer: coarse) {
     user-select: none;
 
@@ -403,14 +608,20 @@
   @media (min-width: 1276px) {
     transform: translate3d(0, 0, 0);
     width: 100%;
-    transition: transform var(--layer-transition);
+    transition:
+      transform var(--layer-transition),
+      --message-list-mask-panes-height var(--middle-header-panes-transition, 0s),
+      --message-list-mask-player-height var(--mask-glide-transition);
 
     .messages-container {
       width: calc(100% - var(--right-column-width));
     }
 
     body.no-right-column-animations & {
-      transition: none;
+      /* stylelint-disable-next-line plugin/no-low-performance-animation-properties */
+      transition:
+        --message-list-mask-panes-height var(--middle-header-panes-transition, 0s),
+        --message-list-mask-player-height var(--mask-glide-transition);
     }
 
     #Main.right-column-open & {
@@ -427,7 +638,10 @@
   }
 
   @media (max-width: 600px) {
-    transition: transform var(--layer-transition);
+    transition:
+      transform var(--layer-transition),
+      --message-list-mask-panes-height var(--middle-header-panes-transition, 0s),
+      --message-list-mask-player-height var(--mask-glide-transition);
 
     body.enable-symbol-menu-transforms & {
       transform: translate3d(0, 0, 0);
@@ -442,4 +656,23 @@
 @keyframes live-tail-message-mount {
   from { transform: translateY(2rem); }
   to { transform: translateY(0); }
+}
+
+@keyframes sticky-topic-hold {
+  to {
+    transform: translateY(calc(var(--topic-separator-height) + var(--topic-next-gap)));
+  }
+}
+
+@keyframes sticky-topic-collapse {
+  to {
+    transform: scale(0);
+    filter: opacity(0);
+  }
+}
+
+@keyframes sticky-topic-reveal {
+  to {
+    visibility: visible;
+  }
 }

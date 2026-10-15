@@ -277,7 +277,7 @@ addActionHandler('connectToActivePhoneCall', async (global, actions): Promise<vo
 
   await callApi('createPhoneCallState', {
     isOutgoing: true,
-    shouldUseSctp: !phoneCall.customParameters?.network_signaling_nosctp,
+    shouldUseSctp: phoneCall.customParameters?.shouldUseSctp ?? true,
   });
 
   const gAHash = await callApi('requestPhoneCall', dhConfig);
@@ -289,21 +289,57 @@ addActionHandler('connectToActivePhoneCall', async (global, actions): Promise<vo
   }
 });
 
-addActionHandler('acceptCall', async (global): Promise<void> => {
+addActionHandler('acceptCall', async (global, actions): Promise<void> => {
   const { phoneCall } = global;
 
-  if (!phoneCall) return;
+  if (!phoneCall?.gAHash) return;
 
   const dhConfig = await callApi('fetchDhConfig');
   if (!dhConfig) return;
 
   await callApi('createPhoneCallState', {
     isOutgoing: false,
-    shouldUseSctp: !phoneCall.customParameters?.network_signaling_nosctp,
+    shouldUseSctp: phoneCall.customParameters?.shouldUseSctp ?? true,
   });
 
-  const gB = await callApi('acceptPhoneCall', dhConfig);
-  await callApi('acceptCall', { call: phoneCall, gB });
+  let gB;
+  try {
+    gB = await callApi('acceptPhoneCall', { ...dhConfig, gAHash: phoneCall.gAHash });
+  } catch (err) {
+    logPhoneCallDebug('Failed to accept phone call', {
+      callId: phoneCall.id,
+      error: summarizeError(err),
+    });
+    if ('hangUp' in actions) actions.hangUp({ tabId: getCurrentTabId() });
+    return;
+  }
+
+  global = getGlobal();
+  if (global.phoneCall?.id !== phoneCall.id) return;
+
+  global = {
+    ...global,
+    phoneCall: {
+      ...global.phoneCall,
+      isKeyExchangeOwner: true,
+    },
+  };
+  setGlobal(global);
+
+  const isAccepted = await callApi('acceptCall', { call: phoneCall, gB });
+  if (isAccepted) return;
+
+  global = getGlobal();
+  if (global.phoneCall?.id !== phoneCall.id) return;
+
+  global = {
+    ...global,
+    phoneCall: {
+      ...global.phoneCall,
+      isKeyExchangeOwner: undefined,
+    },
+  };
+  setGlobal(global);
 });
 
 addActionHandler('sendSignalingData', (global, actions, payload): ActionReturnType => {
@@ -335,7 +371,7 @@ addActionHandler('sendSignalingData', (global, actions, payload): ActionReturnTy
   })();
 });
 
-function logPhoneCallDebug(message: string, data: Record<string, unknown>) {
+function logPhoneCallDebug<Data extends object>(message: string, data: Data) {
   if (!DEBUG_CALLS) return;
 
   logDebugMessage('warn', `[PhoneCall] ${message}`, data);

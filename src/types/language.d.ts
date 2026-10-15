@@ -65,6 +65,7 @@ export interface LangPair {
   'PageContentEmbed': undefined;
   'ConversationDefaultRestrictedMedia': undefined;
   'AccDescrVoiceMessage': undefined;
+  'AccDescrVideoMessage': undefined;
   'BotSettings': undefined;
   'Privacy': undefined;
   'BotHelp': undefined;
@@ -73,6 +74,9 @@ export interface LangPair {
   'ProfileCopyPhone': undefined;
   'ContextCopySelected': undefined;
   'ContextCopyText': undefined;
+  'CopyAsText': undefined;
+  'CopyAsHtml': undefined;
+  'CopyAsMarkdown': undefined;
   'ContextArchiveCollapse': undefined;
   'ContextArchiveExpand': undefined;
   'ContextArchiveToMenu': undefined;
@@ -189,6 +193,7 @@ export interface LangPair {
   'VoipGroupEndChat': undefined;
   'VoipGroupEnd': undefined;
   'Cancel': undefined;
+  'Retry': undefined;
   'ThisIsYou': undefined;
   'VoipGroupMutedForMe': undefined;
   'WantsToSpeak': undefined;
@@ -222,6 +227,18 @@ export interface LangPair {
   'CallRateLabel': undefined;
   'CallRateComment': undefined;
   'Send': undefined;
+  'RequestPeerRequirements': undefined;
+  'RequestPeerReqPremium': undefined;
+  'RequestPeerReqNoPremium': undefined;
+  'RequestPeerReqPublicChannel': undefined;
+  'RequestPeerReqPrivateChannel': undefined;
+  'RequestPeerReqPublicGroup': undefined;
+  'RequestPeerReqPrivateGroup': undefined;
+  'RequestPeerReqForum': undefined;
+  'RequestPeerReqNoForum': undefined;
+  'RequestPeerReqOwnerChannel': undefined;
+  'RequestPeerReqOwnerGroup': undefined;
+  'RequestPeerReqBotMember': undefined;
   'SponsoredMessageInfo': undefined;
   'SponsoredMessageInfoDescription1': undefined;
   'SponsoredMessageInfoDescription2': undefined;
@@ -277,6 +294,7 @@ export interface LangPair {
   'ReportPeerReport': undefined;
   'ReportReasonDescription': undefined;
   'ReportButton': undefined;
+  'ReportChatMessagesRequired': undefined;
   'StickersRemoveFromFavorites': undefined;
   'StickersAddToFavorites': undefined;
   'ViewPackPreview': undefined;
@@ -411,10 +429,13 @@ export interface LangPair {
   'SettingsTimeFormat12': undefined;
   'SettingsTimeFormat24': undefined;
   'SettingsKeyboard': undefined;
+  'SettingsAutomaticTextReplacements': undefined;
+  'SettingsAutomaticTextReplacementsInfo': undefined;
   'SettingsTray': undefined;
   'SettingsOfflineNotificationUnsupported': undefined;
   'TextSize': undefined;
   'ChatBackground': undefined;
+  'ChatBackgroundColorThemes': undefined;
   'Theme': undefined;
   'AccDescrStickers': undefined;
   'DoubleTapSetting': undefined;
@@ -424,6 +445,7 @@ export interface LangPair {
   'SetColor': undefined;
   'ThemeResetToDefaults': undefined;
   'BackgroundBlurred': undefined;
+  'BackgroundPatternIntensity': undefined;
   'SettingsInformation': undefined;
   'General': undefined;
   'DataSettings': undefined;
@@ -455,7 +477,16 @@ export interface LangPair {
   'FilterEditFolders': undefined;
   'FilterMenuDelete': undefined;
   'FilterShare': undefined;
+  'AutoDeleteMessages': undefined;
+  'AutoDeleteSettingsInfo': undefined;
+  'SetAutoDeleteTimer': undefined;
+  'SetCustomTime': undefined;
+  'AutoDeletePopupTitle': undefined;
+  'AutoDeletePopupDescription': undefined;
+  'AutoDeleteNever': undefined;
   'AutoDeleteConfirm': undefined;
+  'ActionTTLYouDisabled': undefined;
+  'ActionTTLChannelDisabled': undefined;
   'LogOutTitle': undefined;
   'AccDescrGoBack': undefined;
   'SureLogout': undefined;
@@ -552,6 +583,7 @@ export interface LangPair {
   'AboutPremiumDescription': undefined;
   'AboutPremiumDescription2': undefined;
   'OpenUrlTitle': undefined;
+  'OpenUrlWarning': undefined;
   'OpenUrlConfirm': undefined;
   'BotAuthAppSubtitle': undefined;
   'BotAuthSiteSubtitle': undefined;
@@ -578,6 +610,8 @@ export interface LangPair {
   'MediaviewProfilePhoto': undefined;
   'AccActionPlay': undefined;
   'AttachAudio': undefined;
+  'AttachVideoMessage': undefined;
+  'PlayOnceVideoMessageTooltip': undefined;
   'NewContactAdd': undefined;
   'NewContactBlock': undefined;
   'ReportSpamAndLeave': undefined;
@@ -589,7 +623,11 @@ export interface LangPair {
   'CropperApply': undefined;
   'AttachmentMenuPhotoOrVideo': undefined;
   'AttachDocument': undefined;
+  'AttachmentMenuArticle': undefined;
+  'AttachmentSelectFromFiles': undefined;
   'Poll': undefined;
+  'VideoMessagePermissionDenied': undefined;
+  'VideoMessageRecordError': undefined;
   'SendMessageAsTitle': undefined;
   'Message': undefined;
   'RecentStickers': undefined;
@@ -630,7 +668,7 @@ export interface LangPair {
   'MenuStickers': undefined;
   'MenuAnimations': undefined;
   'MenuStars': undefined;
-  'MenuGram': undefined;
+  'GramEarnings': undefined;
   'MenuSendGift': undefined;
   'MenuTelegramFaq': undefined;
   'MenuPrivacyPolicy': undefined;
@@ -650,7 +688,6 @@ export interface LangPair {
   'SettingsPerformanceComposer': undefined;
   'SettingsPerformanceContextAnimation': undefined;
   'SettingsPerformanceContextBlur': undefined;
-  'SettingsPerformanceMessageBlur': undefined;
   'SettingsPerformanceRightColumn': undefined;
   'SettingsPerformanceThanos': undefined;
   'SettingsPerformanceTextStreaming': undefined;
@@ -680,6 +717,13 @@ export interface LangPair {
   'ErrorPasskeyUnknown': undefined;
   'ErrorUrlExpired': undefined;
   'ErrorUnspecified': undefined;
+  'EphemeralOnlyVisible': undefined;
+  'EphemeralContextMenuNotice': undefined;
+  'EphemeralReplyUnavailable': undefined;
+  'EphemeralRevert': undefined;
+  'EphemeralRevertDescription': undefined;
+  'EphemeralAnchoredNotice': undefined;
+  'EphemeralUpdated': undefined;
   'NoStickers': undefined;
   'ClearRecentEmoji': undefined;
   'Save': undefined;
@@ -687,6 +731,7 @@ export interface LangPair {
   'ConversationGreetingText': undefined;
   'ConversationDeleteManyMessages': undefined;
   'AreYouSureDeleteFewMessages': undefined;
+  'SavedOpenChat': undefined;
   'ProfileJoinChannel': undefined;
   'ProfileJoinGroup': undefined;
   'ChannelJoinRequest': undefined;
@@ -697,6 +742,7 @@ export interface LangPair {
   'AddContact': undefined;
   'Call': undefined;
   'VideoCall': undefined;
+  'ProfileSendAGift': undefined;
   'ChatsUnmute': undefined;
   'ChatsMute': undefined;
   'StartVoipChat': undefined;
@@ -755,6 +801,8 @@ export interface LangPair {
   'PremiumStickerTooltip': undefined;
   'ViewAction': undefined;
   'RichMessageMore': undefined;
+  'RichTextEditor': undefined;
+  'AriaComposerOpenRichInput': undefined;
   'RichTextMathPreview': undefined;
   'RichTextMapPreview': undefined;
   'Loading': undefined;
@@ -822,6 +870,7 @@ export interface LangPair {
   'PaymentShippingSaveInfo': undefined;
   'ChannelAddUsers': undefined;
   'GroupRemovedRemove': undefined;
+  'RemoveMember': undefined;
   'BoxRemove': undefined;
   'NoGIFsFound': undefined;
   'ChannelAddToChannel': undefined;
@@ -882,6 +931,8 @@ export interface LangPair {
   'EditAdminWhatCanDo': undefined;
   'EditAdminChangeChannelInfo': undefined;
   'EditAdminChangeGroupInfo': undefined;
+  'EditAdminManageLinkedChannels': undefined;
+  'EditAdminManageWelcomeMessages': undefined;
   'EditAdminPostMessages': undefined;
   'EditAdminEditMessages': undefined;
   'EditAdminDeleteMessages': undefined;
@@ -963,6 +1014,9 @@ export interface LangPair {
   'SaveLink': undefined;
   'CreateLink': undefined;
   'LinkCopied': undefined;
+  'QrCodeTitle': undefined;
+  'QrCodeCopy': undefined;
+  'QrCodeCopied': undefined;
   'NoOneJoined': undefined;
   'NoOneJoinedYet': undefined;
   'CopyLink': undefined;
@@ -1013,6 +1067,13 @@ export interface LangPair {
   'NewLink': undefined;
   'InviteLink': undefined;
   'SearchStickersHint': undefined;
+  'SearchStickers': undefined;
+  'StickerSearchResult': undefined;
+  'StickerSearchGlobalResult': undefined;
+  'NoStickersFound': undefined;
+  'TrendingStickers': undefined;
+  'TrendingPremiumStickers': undefined;
+  'AccDescrCloseTrendingStickers': undefined;
   'SearchGifsTitle': undefined;
   'ChannelStatsTitle': undefined;
   'GroupStatsTitle': undefined;
@@ -1051,6 +1112,14 @@ export interface LangPair {
   'AttachVideo': undefined;
   'AttachSticker': undefined;
   'AttachMusic': undefined;
+  'SearchMusic': undefined;
+  'AudioSearchProfile': undefined;
+  'AudioSearchChats': undefined;
+  'AudioSearchGlobal': undefined;
+  'ShowMore': undefined;
+  'NoAudioFiles': undefined;
+  'NoAudioFilesInfo': undefined;
+  'NoAudioFound': undefined;
   'AttachContact': undefined;
   'AttachStory': undefined;
   'AttachLocation': undefined;
@@ -1096,6 +1165,8 @@ export interface LangPair {
   'MessageRepeatPeriodMonthly': undefined;
   'MessageRepeatPeriodYearly': undefined;
   'MessageScheduledRepeatPremium': undefined;
+  'PremiumUnlockEmoji': undefined;
+  'PremiumUnlockStickers': undefined;
   'ChatListFilterErrorEmpty': undefined;
   'ChatListFilterErrorTitleEmpty': undefined;
   'FilterMuted': undefined;
@@ -1124,6 +1195,8 @@ export interface LangPair {
   'Emoji6': undefined;
   'Emoji7': undefined;
   'Emoji8': undefined;
+  'SearchEmoji': undefined;
+  'NoEmojiFound': undefined;
   'GroupInfoDeleteAndExit': undefined;
   'HidAccount': undefined;
   'ConversationViewBot': undefined;
@@ -1198,9 +1271,30 @@ export interface LangPair {
   'SettingsFolderCreate': undefined;
   'SettingsFoldersEmpty': undefined;
   'SettingsPasscodeSuccess': undefined;
-  'SettingsPasscodeEnabled': undefined;
   'SettingsPasscodeStart1': undefined;
   'SettingsPasscodeStart2': undefined;
+  'PasscodeTooManyAttempts': undefined;
+  'PasscodeUsePasskey': undefined;
+  'PasscodePasskeyTitle': undefined;
+  'PasscodePasskeyName': undefined;
+  'PasscodePasskeyEnable': undefined;
+  'PasscodePasskeyDescription': undefined;
+  'PasscodePasskeyError': undefined;
+  'PasscodePasskeyUnsupported': undefined;
+  'PasscodePasskeyRemovedChange': undefined;
+  'PasscodeLockScreenTitle': undefined;
+  'PasscodeKeepBackground': undefined;
+  'PasscodeKeepBackgroundInfo': undefined;
+  'PasscodeAutoLockTitle': undefined;
+  'PasscodeAutoLockDisabled': undefined;
+  'PasscodeAutoLock1Min': undefined;
+  'PasscodeAutoLock5Min': undefined;
+  'PasscodeAutoLock30Min': undefined;
+  'PasscodeAutoLock1Hour': undefined;
+  'PasscodeDataCorrupted': undefined;
+  'PasscodeLogOutAllAccounts': undefined;
+  'PasscodeLogOutAllConfirm': undefined;
+  'PasscodeForgotHelpLink': undefined;
   'CurrentPasswordPlaceholder': undefined;
   'ChangeYourProfilePicture': undefined;
   'AppInactiveOtherClientTitle': undefined;
@@ -1217,6 +1311,21 @@ export interface LangPair {
   'AudioPlayerPrevious': undefined;
   'AudioPlayerNext': undefined;
   'AudioPlayerClose': undefined;
+  'AudioAddToProfile': undefined;
+  'AudioRemoveFromProfile': undefined;
+  'AudioAddToSaved': undefined;
+  'AudioOpenPlaylist': undefined;
+  'AudioRepeatOff': undefined;
+  'AudioRepeatList': undefined;
+  'AudioRepeatSong': undefined;
+  'AudioPlaybackOrder': undefined;
+  'AudioShuffleList': undefined;
+  'AudioReverseOrder': undefined;
+  'AudioShowInChat': undefined;
+  'AudioVolume': undefined;
+  'AudioPlaybackRate': undefined;
+  'AudioSaveToMyProfileSaved': undefined;
+  'AudioSaveToMyProfileUnsaved': undefined;
   'DeleteForMeDescription': undefined;
   'DeleteForEveryoneDescription': undefined;
   'AriaSearchInChat': undefined;
@@ -1246,6 +1355,13 @@ export interface LangPair {
   'ComposerStoryPlaceholderLocked': undefined;
   'ComposerPlaceholderNoText': undefined;
   'AriaComposerCancelVoice': undefined;
+  'VoiceRecordMicError': undefined;
+  'AriaComposerPauseVoice': undefined;
+  'AriaComposerResumeVoice': undefined;
+  'AriaComposerPauseVideo': undefined;
+  'AriaComposerResumeVideo': undefined;
+  'AriaComposerPlayVoice': undefined;
+  'AriaComposerPausePlayback': undefined;
   'PreviewEditMessage': undefined;
   'FileDropZoneTitle': undefined;
   'FileDropZoneQuick': undefined;
@@ -1261,8 +1377,81 @@ export interface LangPair {
   'FormattingMonospaceAria': undefined;
   'FormattingUnderlineAria': undefined;
   'FormattingStrikethroughAria': undefined;
+  'FormattingMarkedAria': undefined;
+  'FormattingSubscriptAria': undefined;
+  'FormattingSuperscriptAria': undefined;
   'FormattingAddDateAria': undefined;
   'FormattingAddLinkAria': undefined;
+  'FormattingClearAria': undefined;
+  'RemoveRichFormattingTitle': undefined;
+  'RemoveRichFormattingText': undefined;
+  'RemoveRichFormatting': undefined;
+  'RichFormattingSubscribe': undefined;
+  'RichEditorBlockMenu': undefined;
+  'RichEditorBlockPlaceholder': undefined;
+  'RichEditorParagraph': undefined;
+  'RichEditorHeading': undefined;
+  'RichEditorFooter': undefined;
+  'RichEditorSubheading': undefined;
+  'RichEditorBlockquote': undefined;
+  'RichEditorPullquote': undefined;
+  'RichEditorPullquotePlaceholder': undefined;
+  'RichEditorQuoteCaptionPlaceholder': undefined;
+  'RichEditorDetails': undefined;
+  'RichEditorCodeBlock': undefined;
+  'RichEditorCodeLanguageAuto': undefined;
+  'RichEditorListMenu': undefined;
+  'RichEditorBulletList': undefined;
+  'RichEditorOrderedList': undefined;
+  'RichEditorChecklist': undefined;
+  'RichEditorListOptions': undefined;
+  'RichEditorListCheckmarks': undefined;
+  'RichEditorListNumberingType': undefined;
+  'RichEditorListNumberingDecimal': undefined;
+  'RichEditorListNumberingLowercaseLetters': undefined;
+  'RichEditorListNumberingUppercaseLetters': undefined;
+  'RichEditorListNumberingLowercaseRoman': undefined;
+  'RichEditorListNumberingUppercaseRoman': undefined;
+  'RichEditorListReverseOrder': undefined;
+  'RichEditorDivider': undefined;
+  'RichEditorTableMenu': undefined;
+  'RichEditorTable': undefined;
+  'RichEditorTableAlign': undefined;
+  'RichEditorTableAlignLeft': undefined;
+  'RichEditorTableAlignCenter': undefined;
+  'RichEditorTableAlignRight': undefined;
+  'RichEditorTableAlignTop': undefined;
+  'RichEditorTableAlignMiddle': undefined;
+  'RichEditorTableAlignBottom': undefined;
+  'RichEditorTableHighlight': undefined;
+  'RichEditorTableRemoveHighlight': undefined;
+  'RichEditorTableMergeCells': undefined;
+  'RichEditorTableSplitCell': undefined;
+  'RichEditorTableInsert': undefined;
+  'RichEditorTableInsertColumnLeft': undefined;
+  'RichEditorTableInsertColumnRight': undefined;
+  'RichEditorTableInsertRowAbove': undefined;
+  'RichEditorTableInsertRowBelow': undefined;
+  'RichEditorTableMove': undefined;
+  'RichEditorTableMoveLeft': undefined;
+  'RichEditorTableMoveRight': undefined;
+  'RichEditorTableMoveUp': undefined;
+  'RichEditorTableMoveDown': undefined;
+  'RichEditorTableDelete': undefined;
+  'RichEditorTableDeleteTable': undefined;
+  'RichEditorTableActionsAria': undefined;
+  'RichEditorTableResizeSelectionAria': undefined;
+  'RichEditorTableSelectRowAria': undefined;
+  'RichEditorTableSelectColumnAria': undefined;
+  'RichEditorTableSelectTableAria': undefined;
+  'RichEditorTableStriped': undefined;
+  'RichEditorTableBorderless': undefined;
+  'AriaComposerCloseRichInput': undefined;
+  'RichEditorFormula': undefined;
+  'RichEditorFormulaPrompt': undefined;
+  'RichEditorFormulaToBlock': undefined;
+  'RichEditorFormulaToInline': undefined;
+  'FormattingLinkUrl': undefined;
   'FormattingEnterUrl': undefined;
   'FormattedDateModalTitle': undefined;
   'FormattedDatePreview': undefined;
@@ -1290,6 +1479,8 @@ export interface LangPair {
   'NoSubscribersFound': undefined;
   'GroupManagementBanUserConfirm': undefined;
   'NoLinksFound': undefined;
+  'JoinRequestAcceptAll': undefined;
+  'JoinRequestDismissAll': undefined;
   'JoinRequestAcceptAllTitle': undefined;
   'JoinRequestAcceptAllDescription': undefined;
   'JoinRequestRejectAllTitle': undefined;
@@ -1317,6 +1508,7 @@ export interface LangPair {
   'MenuReportBug': undefined;
   'MenuBetaChangelog': undefined;
   'MenuSwitchToK': undefined;
+  'PasscodeSwitchToKInfo': undefined;
   'MenuInstallApp': undefined;
   'MenuMyProfile': undefined;
   'MenuSavedMessages': undefined;
@@ -1461,8 +1653,8 @@ export interface LangPair {
   'PopularApps': undefined;
   'SearchApps': undefined;
   'Apps': undefined;
-  'AreYouSureCloseMiniApps': undefined;
-  'CloseMiniApps': undefined;
+  'AreYouSureCloseBrowserTabs': undefined;
+  'CloseBrowserTabs': undefined;
   'DoNotAskAgain': undefined;
   'PaymentInfoDone': undefined;
   'DeleteMyAccount': undefined;
@@ -1480,6 +1672,9 @@ export interface LangPair {
   'PrivacyGifts': undefined;
   'PrivacyGiftsTitle': undefined;
   'PrivacyGiftsInfo': undefined;
+  'PrivacyMusic': undefined;
+  'PrivacyMusicTitle': undefined;
+  'PrivacyMusicInfo': undefined;
   'PrivacyAcceptedGiftTitle': undefined;
   'PrivacyAcceptedGiftInfo': undefined;
   'PrivacyValueBots': undefined;
@@ -1533,6 +1728,8 @@ export interface LangPair {
   'ProfileTabStories': undefined;
   'ProfileTabStoriesArchive': undefined;
   'ProfileTabGifts': undefined;
+  'Playlist': undefined;
+  'PlaylistYourTitle': undefined;
   'ProfileTabSubscribers': undefined;
   'ProfileTabMembers': undefined;
   'ProfileTabBotPreview': undefined;
@@ -1542,6 +1739,8 @@ export interface LangPair {
   'ProfileTabMusic': undefined;
   'ProfileTabVoice': undefined;
   'ProfileTabGifs': undefined;
+  'ProfileTabPolls': undefined;
+  'ProfilePollsEmpty': undefined;
   'ProfileTabSharedGroups': undefined;
   'ProfileTabSimilarChannels': undefined;
   'ProfileTabSimilarBots': undefined;
@@ -1642,6 +1841,10 @@ export interface LangPair {
   'BotAuthUnverifiedApp': undefined;
   'ActionGiftTextUnknown': undefined;
   'ActionGiftTextUnknownYou': undefined;
+  'ActionGramTransferTicker': undefined;
+  'ActionGramTransferSent': undefined;
+  'ActionGramTransferReceived': undefined;
+  'WalletUnknownUser': undefined;
   'ActionGiftUniqueSent': undefined;
   'ActionStarGiftUpgradedSelf': undefined;
   'ActionStarGiftTransferredSelf': undefined;
@@ -1688,6 +1891,18 @@ export interface LangPair {
   'ActionGiveawayResultTitle': undefined;
   'ActionGiftPremiumText': undefined;
   'ActionGiftStarsText': undefined;
+  'RichEditorTableCompact': undefined;
+  'BotDraftStop': undefined;
+  'CommunityOpenPanel': undefined;
+  'CommunityShowAsOneChat': undefined;
+  'CommunityShowAsOneChatHint': undefined;
+  'CommunityChatsYouAreIn': undefined;
+  'CommunityChatsYouCanView': undefined;
+  'CommunityChatsYouCanJoin': undefined;
+  'CommunitySearchChats': undefined;
+  'CommunityNoChatsFound': undefined;
+  'CommunityJoinChatConfirm': undefined;
+  'CommunityChatNotAccessible': undefined;
   'ActionHistoryCleared': undefined;
   'Refunded': undefined;
   'UniqueStatusBenefitsDescription': undefined;
@@ -1829,13 +2044,18 @@ export interface LangPair {
   'SubscribeToTelegramPremiumForAppendToDo': undefined;
   'ToDoListErrorChooseTitle': undefined;
   'ToDoListErrorChooseTasks': undefined;
+  'ToDoListTasksLimitReached': undefined;
+  'ToDoListTasksTitle': undefined;
   'PremiumPreviewTodo': undefined;
   'PremiumPreviewAiTools': undefined;
   'PremiumPreviewAiToolsDescription': undefined;
+  'PremiumPreviewRichFormatting': undefined;
+  'PremiumPreviewRichFormattingDescription': undefined;
   'NativeDownloadFailed': undefined;
   'DescriptionAboutGram': undefined;
   'ButtonTopUpViaFragment': undefined;
-  'GramModalHint': undefined;
+  'GramEarningsText': undefined;
+  'GramEarningsHint': undefined;
   'GramGiftReceived': undefined;
   'MediaSpoilerSensitive': undefined;
   'TextSensitiveModal': undefined;
@@ -2052,7 +2272,18 @@ export interface LangPair {
   'BirthdayInputYear': undefined;
   'BirthdayRemove': undefined;
   'BirthdayPrivacySuggestionLink': undefined;
+  'BirthdaySuggest': undefined;
+  'BirthdayAddToProfile': undefined;
+  'BirthdayHideYear': undefined;
   'SettingsBirthday': undefined;
+  'PersonalChannelLabel': undefined;
+  'PersonalChannelAdd': undefined;
+  'PersonalChannelAddHint': undefined;
+  'PersonalChannelTitle': undefined;
+  'PersonalChannelDescription': undefined;
+  'PersonalChannelPickerTitle': undefined;
+  'PersonalChannelNoChannels': undefined;
+  'PersonalChannelRemove': undefined;
   'BotReadTextFromClipboardTitle': undefined;
   'BotReadTextFromClipboardConfirm': undefined;
   'ChatInfoForumTopic': undefined;
@@ -2060,6 +2291,7 @@ export interface LangPair {
   'ChatTypePrivate': undefined;
   'ChatTypeGroup': undefined;
   'ChatTypeChannel': undefined;
+  'ChatTypeCommunity': undefined;
   'ChatTypeFallback': undefined;
   'ChatInfoNoMessages': undefined;
   'AttachmentMenuSendAsMedia': undefined;
@@ -2130,12 +2362,18 @@ export interface LangPair {
   'RankEditSave': undefined;
   'RankEditTextOwn': undefined;
   'MenuAddCaption': undefined;
+  'AudioForwardedToChat': undefined;
+  'AudioForwardedToSaved': undefined;
   'MenuCopyDate': undefined;
   'DateCopiedToast': undefined;
   'ReminderSetToast': undefined;
   'NoForwardsRequestReject': undefined;
   'NoForwardsRequestAccept': undefined;
   'AiMessageEditor': undefined;
+  'AiEditorPrompt': undefined;
+  'AiEditorRewritePlaceholder': undefined;
+  'AiEditorGeneratePlaceholder': undefined;
+  'AiEditorGenerate': undefined;
   'AiMessageEditorTranslate': undefined;
   'AiMessageEditorStyle': undefined;
   'AiMessageEditorFix': undefined;
@@ -2178,6 +2416,319 @@ export interface LangPair {
   'PollModalSettingsTitle': undefined;
   'PollModalAddNoMore': undefined;
   'PollDurationOther': undefined;
+  'AutoDeleteBadgeSeconds': undefined;
+  'AutoDeleteBadgeMinutes': undefined;
+  'AutoDeleteBadgeHours': undefined;
+  'AutoDeleteBadgeDays': undefined;
+  'AutoDeleteBadgeWeeks': undefined;
+  'AutoDeleteBadgeMonths': undefined;
+  'AutoDeleteBadgeYears': undefined;
+  'SettingsAccount': undefined;
+  'SettingsAccountDesc': undefined;
+  'SettingsGeneralDesc': undefined;
+  'SettingsNotificationsDesc': undefined;
+  'SettingsPrivacyDesc': undefined;
+  'SettingsDataDesc': undefined;
+  'SettingsFoldersDesc': undefined;
+  'SettingsPerformanceDesc': undefined;
+  'SettingsStickersDesc': undefined;
+  'SettingsSessionsDesc': undefined;
+  'WalletProvisioning': undefined;
+  'WalletUnavailable': undefined;
+  'WalletLoadError': undefined;
+  'WalletSendMoney': undefined;
+  'WalletTransactionUnsupportedPeer': undefined;
+  'WalletTitle': undefined;
+  'WalletMenuItem': undefined;
+  'WalletAddFunds': undefined;
+  'WalletSend': undefined;
+  'WalletCurrencyTicker': undefined;
+  'WalletShowAddress': undefined;
+  'WalletReceiveTitle': undefined;
+  'WalletReceiveCopyHint': undefined;
+  'WalletReceiveNetworkNote': undefined;
+  'WalletReceiveBuy': undefined;
+  'WalletBuyTitle': undefined;
+  'WalletBuyPayWith': undefined;
+  'WalletBuyCurrency': undefined;
+  'WalletBuyBuyWith': undefined;
+  'WalletBuyError': undefined;
+  'WalletBuyYouGet': undefined;
+  'WalletBuyFee': undefined;
+  'WalletBuyExtraFee': undefined;
+  'WalletBuyNetworkFee': undefined;
+  'WalletBuyTotal': undefined;
+  'WalletBuyUnavailable': undefined;
+  'WalletBuyContinue': undefined;
+  'WalletBuyMethodCard': undefined;
+  'WalletBuyMethodApplePay': undefined;
+  'WalletBuyMethodGooglePay': undefined;
+  'WalletBuyMethodPaypal': undefined;
+  'WalletBuyMethodVenmo': undefined;
+  'WalletBuyMethodAchBankTransfer': undefined;
+  'WalletBuyMethodSepaBankTransfer': undefined;
+  'WalletBuyMethodGbpBankTransfer': undefined;
+  'WalletBuyMethodOpenBanking': undefined;
+  'WalletBuyMethodPix': undefined;
+  'WalletBuyMethodWalletBalance': undefined;
+  'WalletBuyMethodCrossChain': undefined;
+  'WalletBuyMethodP2pExpress': undefined;
+  'WalletSendTitle': undefined;
+  'WalletSendRecipient': undefined;
+  'WalletSendRecent': undefined;
+  'WalletSendAmount': undefined;
+  'WalletSendFeeUnavailable': undefined;
+  'WalletNetworkFeesTitle': undefined;
+  'WalletSendMax': undefined;
+  'WalletSendComment': undefined;
+  'WalletPrivateCommentInfo': undefined;
+  'WalletPublicCommentInfo': undefined;
+  'WalletCommentTooLong': undefined;
+  'WalletCommentEncryptionUnavailable': undefined;
+  'WalletSendContinue': undefined;
+  'WalletFeatureInstantTitle': undefined;
+  'WalletFeatureInstantText': undefined;
+  'WalletFeatureNoFeesTitle': undefined;
+  'WalletFeatureNoFeesText': undefined;
+  'WalletFeatureVerifiedTitle': undefined;
+  'WalletFeatureVerifiedText': undefined;
+  'WalletTermsLink': undefined;
+  'WalletTransactionTitle': undefined;
+  'WalletTransactionSender': undefined;
+  'WalletTransactionRecipient': undefined;
+  'WalletTransactionDate': undefined;
+  'WalletTabTransactions': undefined;
+  'WalletTabCollectibles': undefined;
+  'WalletCollectibleTitle': undefined;
+  'WalletCollectibleSell': undefined;
+  'WalletCollectibleTransfer': undefined;
+  'WalletSendCollectibleTitle': undefined;
+  'WalletSendCollectibleSuccess': undefined;
+  'WalletCollectibleNotOwned': undefined;
+  'WalletCollectibleOnSale': undefined;
+  'WalletCollectibleNotReady': undefined;
+  'WalletCollectibleUnavailable': undefined;
+  'WalletNoCollectibles': undefined;
+  'WalletNoCollectiblesAction': undefined;
+  'WalletTransactionIncoming': undefined;
+  'WalletTransactionOutgoing': undefined;
+  'WalletTransactionDeposit': undefined;
+  'WalletTransactionTopUp': undefined;
+  'WalletTransactionTopUpCrypto': undefined;
+  'WalletTransactionWithdrawal': undefined;
+  'WalletTransactionSending': undefined;
+  'WalletTransactionFailed': undefined;
+  'WalletTransactionKeyChange': undefined;
+  'WalletTransactionIncomingCollectible': undefined;
+  'WalletTransactionOutgoingCollectible': undefined;
+  'WalletCollectibleGift': undefined;
+  'WalletCollectibleUsername': undefined;
+  'WalletCollectibleNumber': undefined;
+  'WalletCollectibleItemIn': undefined;
+  'WalletCollectibleItemOut': undefined;
+  'WalletTransactionComment': undefined;
+  'WalletCommentEncrypted': undefined;
+  'WalletTransactionDomain': undefined;
+  'WalletTransactionProvider': undefined;
+  'WalletTransactionAddress': undefined;
+  'WalletTransactionFee': undefined;
+  'WalletTransactionFeeFree': undefined;
+  'WalletTransactionOpenWallet': undefined;
+  'WalletTransactionNotFound': undefined;
+  'WalletSendSuccess': undefined;
+  'WalletSendSuccessGasless': undefined;
+  'WalletSendError': undefined;
+  'WalletExportError': undefined;
+  'WalletBackupDisabledError': undefined;
+  'WalletBackupFailedError': undefined;
+  'WalletPhraseOutdatedError': undefined;
+  'WalletRotationPendingError': undefined;
+  'WalletNoLocalSecretError': undefined;
+  'WalletPhraseNotKept': undefined;
+  'WalletReplaced': undefined;
+  'WalletCreatedTitle': undefined;
+  'WalletReplaceError': undefined;
+  'WalletProofInvalidError': undefined;
+  'WalletBackupPartsMissingError': undefined;
+  'WalletPasscodeTitle': undefined;
+  'WalletPasscodeInvalid': undefined;
+  'WalletDisableBackupTitle': undefined;
+  'WalletDisableBackupText': undefined;
+  'WalletDisableBackupRotateText': undefined;
+  'WalletUpdatePhrase': undefined;
+  'WalletUpdatePhraseHint': undefined;
+  'WalletDisableBackupConfirm': undefined;
+  'WalletReleaseKeyTitle': undefined;
+  'WalletReleaseKeyText': undefined;
+  'WalletReleaseKeyRemove': undefined;
+  'WalletLogoutWarning': undefined;
+  'WalletAppPasscodePlaceholder': undefined;
+  'WalletAppPasscodeDescription': undefined;
+  'PasscodeWalletKeyOtherAccounts': undefined;
+  'WalletWrongPhraseError': undefined;
+  'WalletEnableBackup': undefined;
+  'WalletDisableBackup': undefined;
+  'WalletBackupOffHint': undefined;
+  'WalletBackupHint': undefined;
+  'WalletBackupTitle': undefined;
+  'WalletExistingWaltBalance': undefined;
+  'WalletProtectBanner': undefined;
+  'WalletProtectAccountBanner': undefined;
+  'WalletBackupEnabledTitle': undefined;
+  'WalletBackupEnabledText': undefined;
+  'WalletEnterPhraseTitle': undefined;
+  'WalletEnterPhraseSubtitle': undefined;
+  'WalletPhrase12Words': undefined;
+  'WalletPhrase24Words': undefined;
+  'WalletPastePhrase': undefined;
+  'WalletPaste': undefined;
+  'WalletSessionTooFreshError': undefined;
+  'WalletDecryptError': undefined;
+  'WalletSendInvalidAddress': undefined;
+  'WalletSendDomainNotFound': undefined;
+  'WalletSendDomainLookupFailed': undefined;
+  'WalletLinkNoWallet': undefined;
+  'WalletSendWalletChanged': undefined;
+  'WalletSendInactiveAddress': undefined;
+  'WalletSendInsufficientFunds': undefined;
+  'WalletDepositFunds': undefined;
+  'WalletUnsupportedWallet': undefined;
+  'WalletRecoveryPhraseTitle': undefined;
+  'WalletSettingsTitle': undefined;
+  'WalletWhatIsWallet': undefined;
+  'WalletWhatIsGram': undefined;
+  'WalletViewInExplorer': undefined;
+  'WalletCopyAddress': undefined;
+  'WalletAddressNoLinkedAccount': undefined;
+  'WalletHowItWorksTitle': undefined;
+  'WalletHowItWorksSubtitle': undefined;
+  'WalletHowItWorksDone': undefined;
+  'WalletShowRecoveryPhrase': undefined;
+  'WalletRecoveryPhraseHint': undefined;
+  'WalletYourRecoveryPhrase': undefined;
+  'WalletRecoveryPhraseSubtitle': undefined;
+  'WalletPhraseInfoNeverShare': undefined;
+  'WalletPhraseInfoCanSteal': undefined;
+  'WalletPhraseInfoSupport': undefined;
+  'WalletDeleteWallet': undefined;
+  'WalletDeleteTitle': undefined;
+  'WalletDeleteText': undefined;
+  'WalletDeleteSave': undefined;
+  'WalletDeleteAnyway': undefined;
+  'WalletReplaceTitle': undefined;
+  'WalletReplaceCreate': undefined;
+  'WalletReplaceImport': undefined;
+  'WalletImportPhraseSubtitle': undefined;
+  'WalletImportOwnSubtitle': undefined;
+  'WalletSecretPhraseTitle': undefined;
+  'WalletSecretPhraseWhy': undefined;
+  'WalletSecretPhraseWhyText': undefined;
+  'WalletEnterSecretPhrase': undefined;
+  'WalletPhraseKeepError': undefined;
+  'WalletPhraseKept': undefined;
+  'WalletWrongPhraseTitle': undefined;
+  'WalletWrongPhraseText': undefined;
+  'WalletIntroTitle': undefined;
+  'WalletIntroYouCan': undefined;
+  'WalletIntroSendTitle': undefined;
+  'WalletIntroSendText': undefined;
+  'WalletIntroTradeTitle': undefined;
+  'WalletIntroTradeText': undefined;
+  'WalletIntroStoreTitle': undefined;
+  'WalletIntroStoreText': undefined;
+  'WalletRestored': undefined;
+  'WalletOtherWalletsTitle': undefined;
+  'WalletSavedImport': undefined;
+  'WalletConnectRetry': undefined;
+  'WalletKeyMismatchError': undefined;
+  'WalletSendPendingError': undefined;
+  'WalletSendGaslessUnavailable': undefined;
+  'WalletConnectBusyError': undefined;
+  'WalletOtherWalletsHint': undefined;
+  'WalletReplacedElsewhere': undefined;
+  'WalletPasscodeRequiredTitle': undefined;
+  'WalletPasscodeRequiredText': undefined;
+  'WalletPasscodeRequiredSetUp': undefined;
+  'WalletSwitchTitle': undefined;
+  'WalletSwitchKeep': undefined;
+  'WalletSwitchAnyway': undefined;
+  'WalletSwitchConfirm': undefined;
+  'WalletConnectedApps': undefined;
+  'WalletConnectActive': undefined;
+  'WalletConnectEmpty': undefined;
+  'WalletConnectApp': undefined;
+  'WalletConnectTitle': undefined;
+  'WalletConnect': undefined;
+  'WalletDisconnect': undefined;
+  'WalletConnectAccess': undefined;
+  'WalletDisconnectAll': undefined;
+  'WalletDisconnectAllTitle': undefined;
+  'WalletDisconnectAllText': undefined;
+  'WalletDisconnectAllConfirm': undefined;
+  'WalletConnectDisconnectedAll': undefined;
+  'WalletConnectAppAccess': undefined;
+  'WalletConnectProofAccess': undefined;
+  'WalletConnectPermissionInfo': undefined;
+  'WalletConnectRequest': undefined;
+  'WalletConnectScreenTitle': undefined;
+  'WalletConnectUnlock': undefined;
+  'WalletConnectTransfer': undefined;
+  'WalletConnectConfirmed': undefined;
+  'WalletConnectDeclined': undefined;
+  'WalletConnectExpired': undefined;
+  'WalletConnectInvalid': undefined;
+  'WalletConnectError': undefined;
+  'WalletConnectManifestError': undefined;
+  'WalletConnectSessionClosed': undefined;
+  'WalletConnectSessionChanged': undefined;
+  'WalletConnectRequestMissing': undefined;
+  'WalletConnectHandled': undefined;
+  'WalletConnectStale': undefined;
+  'WalletConnectUnavailable': undefined;
+  'WalletConnectUnsupported': undefined;
+  'WalletConnectContractData': undefined;
+  'WalletConnectSignData': undefined;
+  'WalletConnectSign': undefined;
+  'WalletConnectSignMessageNote': undefined;
+  'WalletConnectReviewSign': undefined;
+  'WalletConnectBinaryData': undefined;
+  'WalletConnectBlindSign': undefined;
+  'WalletConnectDataCopied': undefined;
+  'WalletConnectStateInit': undefined;
+  'WalletConnectFeeUnavailable': undefined;
+  'RichMediaCollage': undefined;
+  'RichMediaSlideshow': undefined;
+  'RichMediaRetry': undefined;
+  'RichMediaUploadFailed': undefined;
+  'WebLoginInvalid': undefined;
+  'RichButtons': undefined;
+  'RichButtonInline': undefined;
+  'RichButtonRow': undefined;
+  'RichButtonEdit': undefined;
+  'RichButtonAdd': undefined;
+  'RichButtonRemove': undefined;
+  'RichButtonEarlier': undefined;
+  'RichButtonLater': undefined;
+  'RichButtonAction': undefined;
+  'RichButtonUrl': undefined;
+  'RichButtonProfile': undefined;
+  'RichButtonCopy': undefined;
+  'RichButtonDisabled': undefined;
+  'RichButtonUserId': undefined;
+  'RichButtonSelectUser': undefined;
+  'RichButtonUnknownUser': undefined;
+  'RichButtonInvalidUrl': undefined;
+  'RichButtonStyle': undefined;
+  'RichButtonDefault': undefined;
+  'RichButtonPrimary': undefined;
+  'RichButtonDanger': undefined;
+  'RichButtonSuccess': undefined;
+  'RichButtonAlign': undefined;
+  'RichButtonStretch': undefined;
+  'RichButtonLeft': undefined;
+  'RichButtonCenter': undefined;
+  'RichButtonRight': undefined;
+  'RichEditorButtonCopyText': undefined;
 }
 
 export interface LangPairWithVariables<V = LangVariable> {
@@ -2296,6 +2847,26 @@ export interface LangPairWithVariables<V = LangVariable> {
   'CallEmojiKeyTooltip': {
     'user': V;
   };
+  'ActionRequestedPeer': {
+    'peer': V;
+    'bot': V;
+  };
+  'RequestPeerConfirm': {
+    'peer': V;
+    'bot': V;
+  };
+  'RequestPeerConfirmAddBot': {
+    'bot': V;
+    'peer': V;
+  };
+  'RequestPeerConfirmBotRights': {
+    'bot': V;
+    'peer': V;
+    'rights': V;
+  };
+  'RequestPeerReqAdminRights': {
+    'rights': V;
+  };
   'ConversationScheduleMessageSendToday': {
     'time': V;
   };
@@ -2323,6 +2894,32 @@ export interface LangPairWithVariables<V = LangVariable> {
   };
   'AutodownloadSizeLimitUpTo': {
     'limit': V;
+  };
+  'AutoDeleteSetInfo': {
+    'time': V;
+  };
+  'AutoDeleteIn': {
+    'time': V;
+  };
+  'AutoDeleteGlobalActionFromYou': {
+    'time': V;
+  };
+  'AutoDeleteGlobalAction': {
+    'from': V;
+    'time': V;
+  };
+  'ActionTTLYouChanged': {
+    'time': V;
+  };
+  'ActionTTLChanged': {
+    'from': V;
+    'time': V;
+  };
+  'ActionTTLDisabled': {
+    'from': V;
+  };
+  'ActionTTLChannelChanged': {
+    'time': V;
   };
   'WebAppAddToAttachmentText': {
     'bot': V;
@@ -2385,6 +2982,9 @@ export interface LangPairWithVariables<V = LangVariable> {
   'NoVoiceMessagesAllowed': {
     'user': V;
   };
+  'VideoMessagesRestrictedByPrivacy': {
+    'user': V;
+  };
   'PollSubscriberRestriction': {
     'channel': V;
   };
@@ -2402,6 +3002,15 @@ export interface LangPairWithVariables<V = LangVariable> {
   };
   'ErrorUnexpectedMessage': {
     'error': V;
+  };
+  'ErrorRichMessageTooDeep': {
+    'count': V;
+  };
+  'ErrorRichMessageTableTooWide': {
+    'count': V;
+  };
+  'EphemeralOnlyVisibleToBot': {
+    'bot': V;
   };
   'EditedDate': {
     'date': V;
@@ -2535,6 +3144,9 @@ export interface LangPairWithVariables<V = LangVariable> {
   'NewDiscussionChatTitle': {
     'name': V;
   };
+  'NoAudioFoundInfo2': {
+    'query': V;
+  };
   'AttachInvoice': {
     'description': V;
   };
@@ -2594,11 +3206,17 @@ export interface LangPairWithVariables<V = LangVariable> {
   'AtDateAgo': {
     'date': V;
   };
+  'PasscodeForgotHelp': {
+    'logOut': V;
+  };
   'MediaViewDownloading': {
     'count': V;
   };
   'ComposerPlaceholderTopic': {
     'topic': V;
+  };
+  'RichEditorHeadingLevel': {
+    'level': V;
   };
   'ChannelManagementLinkDiscussion': {
     'group': V;
@@ -2809,6 +3427,9 @@ export interface LangPairWithVariables<V = LangVariable> {
   'StarsAmount': {
     'amount': V;
   };
+  'StarsAmountIconLast': {
+    'amount': V;
+  };
   'SendPaidReaction': {
     'amount': V;
   };
@@ -2867,6 +3488,9 @@ export interface LangPairWithVariables<V = LangVariable> {
   };
   'FolderLinkNotificationUpdatedTitle': {
     'title': V;
+  };
+  'PlaylistTitle': {
+    'peer': V;
   };
   'LocationPermissionText': {
     'name': V;
@@ -3028,6 +3652,34 @@ export interface LangPairWithVariables<V = LangVariable> {
   };
   'ActionBotAllowedFromApp': {
     'app': V;
+  };
+  'ActionGramTransferText': {
+    'from': V;
+    'amount': V;
+    'worth': V;
+  };
+  'ActionGramTransferTextYou': {
+    'from': V;
+    'amount': V;
+    'worth': V;
+  };
+  'ActionGramTransferPreview': {
+    'from': V;
+    'amount': V;
+  };
+  'ActionGramTransferPreviewYou': {
+    'from': V;
+    'amount': V;
+  };
+  'ActionGramReceivedText': {
+    'amount': V;
+    'worth': V;
+  };
+  'ActionGramReceivedPreview': {
+    'amount': V;
+  };
+  'ActionGramTransferWorth': {
+    'fiat': V;
   };
   'ActionGiftTextCost': {
     'from': V;
@@ -3210,6 +3862,12 @@ export interface LangPairWithVariables<V = LangVariable> {
   'ActionSuggestedPhoto': {
     'user': V;
   };
+  'ActionSuggestedBirthdayYou': {
+    'user': V;
+  };
+  'ActionSuggestedBirthday': {
+    'user': V;
+  };
   'ActionTopicCreated': {
     'topic': V;
   };
@@ -3278,6 +3936,9 @@ export interface LangPairWithVariables<V = LangVariable> {
   'GramAmount': {
     'amount': V;
   };
+  'GramAmountIconLast': {
+    'amount': V;
+  };
   'ActionGiftCostCrypto': {
     'cryptoPrice': V;
     'price': V;
@@ -3291,6 +3952,17 @@ export interface LangPairWithVariables<V = LangVariable> {
   };
   'ActionMigratedTo': {
     'chat': V;
+  };
+  'ActionAddedToCommunity': {
+    'from': V;
+    'community': V;
+  };
+  'ActionJoinedViaCommunity': {
+    'from': V;
+    'community': V;
+  };
+  'ActionRemovedFromCommunity': {
+    'from': V;
   };
   'UniqueStatusWearTitle': {
     'gift': V;
@@ -3780,6 +4452,9 @@ export interface LangPairWithVariables<V = LangVariable> {
   'BirthdayPrivacySuggestion': {
     'link': V;
   };
+  'BirthdayTitleForPeer': {
+    'user': V;
+  };
   'BotReadTextFromClipboardDescription': {
     'bot': V;
   };
@@ -3863,13 +4538,105 @@ export interface LangPairWithVariables<V = LangVariable> {
   'UnofficialSecurityRisk': {
     'peer': V;
   };
+  'SettingsLanguageDesc': {
+    'language': V;
+  };
+  'WalletBuyAmountLabel': {
+    'currency': V;
+  };
+  'WalletBuyMinMax': {
+    'min': V;
+    'max': V;
+  };
+  'WalletSendAddressLinked': {
+    'name': V;
+  };
+  'WalletSendBalance': {
+    'amount': V;
+  };
+  'WalletSendNetworkFee': {
+    'amount': V;
+  };
+  'WalletSendMinAmount': {
+    'amount': V;
+  };
+  'WalletTermsNotice': {
+    'link': V;
+  };
+  'WalletCollectibleTraits': {
+    'model': V;
+    'backdrop': V;
+  };
+  'WalletTransactionsHidden': {
+    'amount': V;
+  };
+  'WalletDisableBackupFee': {
+    'amount': V;
+    'fiat': V;
+  };
+  'AreYouSureLogoutGrams': {
+    'amount': V;
+  };
+  'WalletSecretPhraseSubtitle': {
+    'why': V;
+  };
+  'WalletAlsoHaveOldWallets': {
+    'amount': V;
+  };
+  'WalletAlsoHaveEarnings': {
+    'amount': V;
+  };
+  'WalletIntroRate': {
+    'rate': V;
+  };
+  'WalletSwitchText': {
+    'address': V;
+  };
+  'WalletConnectSuccess': {
+    'name': V;
+  };
+  'WalletConnectDisconnected': {
+    'name': V;
+  };
+  'WalletConnectToApp': {
+    'name': V;
+  };
+  'WalletConnectRequestTitle': {
+    'name': V;
+  };
+  'WalletConnectRequestAppPending': {
+    'name': V;
+  };
+  'WalletConnectRequestAppProcessed': {
+    'name': V;
+  };
+  'WalletConnectRequestAppDeclined': {
+    'name': V;
+  };
+  'WalletConnectRequestAppExpired': {
+    'name': V;
+  };
+  'WalletConnectRemaining': {
+    'seconds': V;
+  };
+  'WalletConnectSignTitle': {
+    'name': V;
+  };
+  'WalletConnectFee': {
+    'amount': V;
+  };
 }
 
 export interface LangPairPlural {
+  'RequestPeerChooseUser': undefined;
+  'RequestPeerChooseBot': undefined;
+  'RequestPeerChooseGroup': undefined;
+  'RequestPeerChooseChannel': undefined;
   'DeleteForMeChatHint': undefined;
   'DeleteForEveryoneHint': undefined;
   'ReactionDeleted': undefined;
   'MediaReplaceInvalidError': undefined;
+  'FwdMessagesToSaved': undefined;
 }
 
 export interface LangPairPluralWithVariables<V = LangVariable> {
@@ -3878,6 +4645,9 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
     'count': V;
   };
   'Participants': {
+    'count': V;
+  };
+  'RequestPeerSelectLimit': {
     'count': V;
   };
   'OnlineCount': {
@@ -3926,6 +4696,12 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
     'count': V;
   };
   'ErrorMessageTooLong': {
+    'count': V;
+  };
+  'ErrorRichMessageTooManyBlocks': {
+    'count': V;
+  };
+  'ErrorRichMessageTooManyMedia': {
     'count': V;
   };
   'PinnedMessageTitle': {
@@ -4042,6 +4818,12 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
   'StickerPackAddStickerCount': {
     'count': V;
   };
+  'StickerPackRemoveEmojiCount': {
+    'count': V;
+  };
+  'StickerPackAddEmojiCount': {
+    'count': V;
+  };
   'ScheduleRepeatEveryMinutes': {
     'count': V;
   };
@@ -4070,6 +4852,12 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
     'count': V;
   };
   'PreviewForwardedMessage': {
+    'count': V;
+  };
+  'RichEditorTableDeleteRow': {
+    'count': V;
+  };
+  'RichEditorTableDeleteColumn': {
     'count': V;
   };
   'SearchMessagesFound': {
@@ -4131,8 +4919,8 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
   'StarsAmountText': {
     'amount': V;
   };
-  'MiniAppsMoreTabs': {
-    'botName': V;
+  'BrowserMoreTabs': {
+    'title': V;
     'count': V;
   };
   'PrizeCredits2': {
@@ -4221,6 +5009,12 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
   };
   'ActionBoostApply': {
     'from': V;
+    'count': V;
+  };
+  'CommunityChatsCount': {
+    'count': V;
+  };
+  'CommunityWithChats': {
     'count': V;
   };
   'ConfirmationModalPaymentForMessage': {
@@ -4381,6 +5175,19 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
     'count': V;
   };
   'PollModalAddMoreText': {
+    'count': V;
+  };
+  'WalletNetworkFeesInfo': {
+    'fee': V;
+    'count': V;
+  };
+  'WalletNetworkFeesInfoShort': {
+    'count': V;
+  };
+  'WalletConnectExpiresIn': {
+    'count': V;
+  };
+  'RichMediaSkippedFiles': {
     'count': V;
   };
 }

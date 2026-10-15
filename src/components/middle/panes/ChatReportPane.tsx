@@ -12,8 +12,8 @@ import { selectPeer } from '../../../global/selectors';
 import buildClassName from '../../../util/buildClassName';
 import { CAN_BLOCK_CONTACT, CAN_DELETE_CHAT } from '../../../util/crmchat';
 
-import useCurrentOrPrev from '../../../hooks/useCurrentOrPrev';
 import useFlag from '../../../hooks/useFlag';
+import useFrozenProps from '../../../hooks/useFrozenProps';
 import useLastCallback from '../../../hooks/useLastCallback';
 import useOldLang from '../../../hooks/useOldLang';
 import useHeaderPane, { type PaneState } from '../hooks/useHeaderPane';
@@ -56,7 +56,6 @@ const ChatReportPane: FC<OwnProps & StateProps> = ({
     openAddContactDialog,
     blockUser,
     reportSpam,
-    deleteChat,
     leaveChannel,
     deleteChatUser,
     deleteHistory,
@@ -69,61 +68,65 @@ const ChatReportPane: FC<OwnProps & StateProps> = ({
   const [shouldReportSpam, setShouldReportSpam] = useState<boolean>(true);
   const [shouldDeleteChat, setShouldDeleteChat] = useState<boolean>(true);
 
-  const renderingPeer = useCurrentOrPrev(peer);
+  const hasAnyButton = canAddContact || canBlockContact || canReportSpam;
+  const isRendering = Boolean(hasAnyButton && peer);
+
+  const {
+    chatId: renderingChatId,
+    peer: renderingPeer,
+    canAddContact: renderingCanAddContact,
+    canBlockContact: renderingCanBlockContact,
+    canReportSpam: renderingCanReportSpam,
+    isAutoArchived: renderingIsAutoArchived,
+  } = useFrozenProps({
+    chatId, peer, canAddContact, canBlockContact, canReportSpam, isAutoArchived,
+  }, !isRendering);
   const chat = renderingPeer && isApiPeerChat(renderingPeer) ? renderingPeer : undefined;
   const user = renderingPeer && isApiPeerUser(renderingPeer) ? renderingPeer : undefined;
   const isBasicGroup = chat && isChatBasicGroup(chat);
 
-  const renderingCanAddContact = useCurrentOrPrev(canAddContact);
-  const renderingCanBlockContact = useCurrentOrPrev(canBlockContact);
-  const renderingCanReportSpam = useCurrentOrPrev(canReportSpam);
-  const renderingIsAutoArchived = useCurrentOrPrev(isAutoArchived);
-
   const handleAddContact = useLastCallback(() => {
-    openAddContactDialog({ userId: chatId });
+    openAddContactDialog({ userId: renderingChatId });
     if (renderingIsAutoArchived) {
-      toggleChatArchived({ id: chatId });
+      toggleChatArchived({ id: renderingChatId });
     }
   });
 
   const handleConfirmBlock = useLastCallback(() => {
     closeBlockUserModal();
-    blockUser({ userId: chatId });
+    blockUser({ userId: renderingChatId });
     if (renderingCanReportSpam && shouldReportSpam) {
-      reportSpam({ chatId });
+      reportSpam({ chatId: renderingChatId });
     }
     if (shouldDeleteChat) {
-      deleteChat({ chatId });
+      deleteHistory({ chatId: renderingChatId, shouldDeleteForAll: false });
     }
   });
 
   const handleCloseReportPane = useLastCallback(() => {
-    hidePeerSettingsBar({ peerId: chatId });
+    hidePeerSettingsBar({ peerId: renderingChatId });
   });
 
   const handleChatReportSpam = useLastCallback(() => {
     closeBlockUserModal();
-    reportSpam({ chatId });
+    reportSpam({ chatId: renderingChatId });
     if (isBasicGroup) {
-      deleteChatUser({ chatId, userId: currentUserId! });
-      deleteHistory({ chatId, shouldDeleteForAll: false });
+      deleteChatUser({ chatId: renderingChatId, userId: currentUserId! });
+      deleteHistory({ chatId: renderingChatId, shouldDeleteForAll: false });
     } else {
-      leaveChannel({ chatId });
+      leaveChannel({ chatId: renderingChatId });
     }
   });
 
-  const hasAnyButton = canAddContact || canBlockContact || canReportSpam;
-
-  const isRendering = Boolean(hasAnyButton && peer);
-
   useEffect(() => {
-    if (!isRendering) {
-      closeBlockUserModal();
-    }
-  }, [isRendering]);
+    closeBlockUserModal();
+    setShouldReportSpam(true);
+    setShouldDeleteChat(true);
+  }, [chatId, isRendering, closeBlockUserModal]);
 
   const { ref, shouldRender } = useHeaderPane({
     isOpen: isRendering,
+    measureKey: chatId,
     onStateChange: onPaneStateChange,
   });
 
@@ -199,7 +202,7 @@ const ChatReportPane: FC<OwnProps & StateProps> = ({
             disabled={!CAN_DELETE_CHAT}
           />
         )}
-        {user && canReportSpam && (
+        {user && renderingCanReportSpam && (
           <Checkbox
             className="ChatReportPane--Checkbox dialog-checkbox"
             label={lang('ReportChat')}

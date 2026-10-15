@@ -1,5 +1,3 @@
-import type { FC } from '../../lib/teact/teact';
-import type React from '../../lib/teact/teact';
 import {
   memo, useEffect, useMemo, useRef, useState,
 } from '../../lib/teact/teact';
@@ -72,6 +70,7 @@ import Transition from '../ui/Transition';
 import MediaAreaOverlay from './mediaArea/MediaAreaOverlay';
 import StoryCaption from './StoryCaption';
 import StoryFooter from './StoryFooter';
+import StoryMusic from './StoryMusic';
 import StoryProgress from './StoryProgress';
 
 import styles from './StoryViewer.module.scss';
@@ -198,6 +197,7 @@ function Story({
   const isChannelStory = isChatStory && isChatChannel(peer as ApiChat);
   const isOut = isLoadedStory && story.isOut;
   const isUnsupportedStory = isLoadedStory && Object.keys(story.content).length === 0;
+  const music = isLoadedStory ? story.music : undefined;
 
   const canPinToProfile = useCurrentOrPrev(
     isOut ? !story.isInProfile : undefined,
@@ -561,8 +561,8 @@ function Story({
     });
   }, [oldLang, isDeletedStory]);
 
-  const MenuButton: FC<{ onTrigger: () => void; isOpen?: boolean }> = useMemo(() => {
-    return ({ onTrigger, isOpen }) => {
+  const MenuButton = useMemo(() => {
+    return ({ onTrigger, isOpen }: { onTrigger: () => void; isOpen?: boolean }) => {
       return (
         <Button
           round
@@ -599,11 +599,11 @@ function Story({
   function renderStoryPrivacyButton() {
     if (!isUserStory) return undefined;
 
-    let privacyIcon: IconName = 'channel-filled';
+    let privacyIcon: IconName = 'megaphone-filled';
     const gradient: Record<string, [string, string]> = {
-      'channel-filled': ['#50ABFF', '#007AFF'],
+      'megaphone-filled': ['#50ABFF', '#007AFF'],
       'user-filled': ['#C36EFF', '#8B60FA'],
-      'favorite-filled': ['#88D93A', '#30B73B'],
+      'star-regular-filled': ['#88D93A', '#30B73B'],
       'group-filled': ['#FFB743', '#F69A36'],
     };
 
@@ -612,13 +612,13 @@ function Story({
 
       switch (visibility) {
         case 'everybody':
-          privacyIcon = 'channel-filled';
+          privacyIcon = 'megaphone-filled';
           break;
         case 'contacts':
           privacyIcon = 'user-filled';
           break;
         case 'closeFriends':
-          privacyIcon = 'favorite-filled';
+          privacyIcon = 'star-regular-filled';
           break;
         case 'nobody':
           privacyIcon = 'group-filled';
@@ -629,7 +629,7 @@ function Story({
       }
 
       privacyIcon = story.isForCloseFriends
-        ? 'favorite-filled'
+        ? 'star-regular-filled'
         : (story.isForContacts ? 'user-filled' : 'group-filled');
     }
 
@@ -905,7 +905,17 @@ function Story({
           isExpanded={isCaptionExpanded}
           onExpand={expandCaption}
           onFold={foldCaption}
-          className={captionAppearanceAnimationClassNames}
+          className={buildClassName(captionAppearanceAnimationClassNames, music && styles.captionWithMusic)}
+        />
+      )}
+      {music && (
+        <StoryMusic
+          key={`music-${storyId}-${peerId}`}
+          audio={music}
+          isProtected={isLoadedStory && story.noForwards}
+          className={appearanceAnimationClassNames}
+          onMenuOpen={handleDropdownMenuOpen}
+          onMenuClose={handleDropdownMenuClose}
         />
       )}
       {shouldRenderComposer && (
@@ -954,7 +964,7 @@ export default memo(withGlobal<OwnProps>((global, {
     mapModal,
     reportModal,
     giftInfoModal,
-    isPaymentMessageConfirmDialogOpen,
+    paymentMessageConfirmDialogKey,
     storyStealthModal,
   } = tabState;
   const { isOpen: isPremiumModalOpen } = premiumModal || {};
@@ -962,7 +972,7 @@ export default memo(withGlobal<OwnProps>((global, {
   const story = selectPeerStory(global, peerId, storyId);
   const isLoadedStory = story && 'content' in story;
   const shouldForcePause = Boolean(
-    isPaymentMessageConfirmDialogOpen
+    paymentMessageConfirmDialogKey
     || viewModal || forwardedStoryId || tabState.reactionPicker?.storyId || reportModal || isPrivacyModalOpen
     || isPremiumModalOpen || isDeleteModalOpen || safeLinkModalUrl || isStealthModalOpen || mapModal || giftInfoModal,
   );

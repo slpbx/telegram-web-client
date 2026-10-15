@@ -2,7 +2,6 @@ import { useCallback, useRef } from '../lib/teact/teact';
 import { getActions } from '../global';
 
 import { IS_TEST } from '../config';
-import { requestMeasure } from '../lib/fasterdom/fasterdom';
 import { IS_IOS } from '../util/browser/windowEnvironment';
 import useEffectOnce from './useEffectOnce';
 import useLastCallback from './useLastCallback';
@@ -47,9 +46,6 @@ let historyState: HistoryRecord[];
 let historyCursor: number;
 // If we alter real history programmatically, the popstate event will be fired, which we don't need
 let isAlteringHistory = false;
-// Unfortunately Safari doesn't really like when there's 2+ consequent history operations in one frame, so we need
-// to delay them to the next raf
-let deferredHistoryOperations: HistoryOperation[] = [];
 let deferredPopstateOperations: HistoryOperationState[] = [];
 let isSafariGestureAnimation = false;
 let isHistoryInitialized = false;
@@ -84,43 +80,12 @@ if (IS_IOS) {
   window.addEventListener('popstate', handleTouchEnd);
 }
 
-function applyDeferredHistoryOperations() {
-  const goOperations = deferredHistoryOperations.filter((op) => op.type === 'go');
-  const stateOperations = deferredHistoryOperations.filter((op) => op.type !== 'go');
-  const goCount = goOperations.reduce((acc, op) => acc + op.delta, 0);
-
-  deferredHistoryOperations = [];
-
-  if (goCount) {
-    window.history.go(goCount);
-
-    // If we have some `state` operations after the `go` operations, we need to wait until the popstate event
-    // so the order of operations is correctly preserved
-    if (stateOperations.length) {
-      deferredPopstateOperations.push(...stateOperations);
-      return;
-    }
-  }
-
-  processStateOperations(stateOperations);
-}
-
 function processStateOperations(stateOperations: HistoryOperationState[]) {
   stateOperations.forEach((op) => window.history[op.type](op.data, '', op.hash));
 }
 
 function deferHistoryOperation(historyOperation: HistoryOperation) {
-  // [CRMchat] embedded in an iframe; an iframe's session history joins the
-  // parent's, so real pushState/replaceState/go would hijack the parent's
-  // back button. The in-memory virtual stack still tracks navigation.
-  return;
-  /*
-  if (!deferredHistoryOperations.length) {
-    requestMeasure(applyDeferredHistoryOperations);
-  }
-
-  deferredHistoryOperations.push(historyOperation);
-  */
+  // CRM owns browser navigation; the client only maintains its virtual history
 }
 
 // Resets history to the `root` state

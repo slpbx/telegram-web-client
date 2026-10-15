@@ -1,5 +1,14 @@
-import { IS_TEST, PRODUCTION_HOSTNAME } from '../../config';
+import {
+  IS_TEST, PRODUCTION_HOSTNAME, SVG_NAMESPACE, VIDEO_RECORDING_MIME_TYPE,
+} from '../../config';
+import { requestForcedReflow, requestMutation } from '../../lib/fasterdom/fasterdom.ts';
 import { IS_TAURI } from './globalEnvironment';
+
+const MIN_CHROMIUM_TUCK_VERSION = 149;
+const CHROMIUM_VERSION = Number(
+  navigator.userAgentData?.brands.find((data) => data.brand === 'Chromium')?.version
+  ?? navigator.userAgent.match(/Chrom(?:e|ium)\/(\d+)/)?.[1],
+);
 
 export function getPlatform() {
   const { userAgent, platform } = window.navigator;
@@ -62,6 +71,15 @@ export const IS_VOICE_RECORDING_SUPPORTED = Boolean(
     window.AudioContext || (window as any).webkitAudioContext
   ),
 );
+export const IS_VIDEO_RECORDING_SUPPORTED = Boolean(
+  window.navigator.mediaDevices && 'getUserMedia' in window.navigator.mediaDevices
+  && typeof MediaRecorder !== 'undefined'
+  && 'captureStream' in HTMLCanvasElement.prototype
+  // WebKit (Safari and all iOS browsers) canvas.captureStream produces invalid frames / can hang on stop
+  && !IS_SAFARI && !IS_IOS
+  && (MediaRecorder.isTypeSupported(VIDEO_RECORDING_MIME_TYPE)
+    || MediaRecorder.isTypeSupported('video/mp4')),
+);
 export const IS_EMOJI_SUPPORTED = PLATFORM_ENV && (IS_MAC_OS || IS_IOS) && isLastEmojiVersionSupported();
 
 export const IS_SERVICE_WORKER_SUPPORTED = 'serviceWorker' in navigator;
@@ -73,11 +91,16 @@ export const IS_CANVAS_FILTER_SUPPORTED = (
   !IS_TEST && 'filter' in (document.createElement('canvas').getContext('2d') || {})
 );
 export const IS_REQUEST_FULLSCREEN_SUPPORTED = 'requestFullscreen' in document.createElement('div');
-export const ARE_CALLS_SUPPORTED = !IS_FIREFOX;
+export const ARE_CALLS_SUPPORTED = true;
 
 export const IS_WAVE_TRANSFORM_SUPPORTED = !IS_MOBILE
   && !IS_FIREFOX // https://bugzilla.mozilla.org/show_bug.cgi?id=1961378
   && !IS_SAFARI; // https://bugs.webkit.org/show_bug.cgi?id=245510
+export const IS_TUCK_SUPPORTED = !IS_MOBILE && !IS_SAFARI
+  // Older Chromium resolves primitive percentages against the definition's viewport
+  // https://crbug.com/473562220
+  && (!IS_CHROMIUM || CHROMIUM_VERSION >= MIN_CHROMIUM_TUCK_VERSION);
+export const IS_SVG_CALC_SUPPORTED = checkSvgFilterCalcSupport();
 export const IS_SNAP_EFFECT_SUPPORTED = !IS_MOBILE
   && !IS_FIREFOX // https://bugzilla.mozilla.org/show_bug.cgi?id=1896504
   && !IS_SAFARI;
@@ -105,28 +128,36 @@ export const IS_OFFSET_PATH_SUPPORTED = CSS.supports('offset-rotate: 0deg');
 export const IS_BACKDROP_BLUR_SUPPORTED = CSS.supports('backdrop-filter: blur()')
   || CSS.supports('-webkit-backdrop-filter: blur()');
 export const IS_INSTALL_PROMPT_SUPPORTED = 'onbeforeinstallprompt' in window;
-export const IS_OPEN_IN_NEW_TAB_SUPPORTED = false && !(IS_PWA && IS_MOBILE);
+export const IS_OPEN_IN_NEW_TAB_SUPPORTED = false;
 export const IS_TRANSLATION_SUPPORTED = !IS_TEST;
 export const IS_TRANSLATION_DETECTOR_SUPPORTED = 'LanguageDetector' in window;
 export const IS_VIEW_TRANSITION_SUPPORTED = CSS.supports('view-transition-class: test')
   && !IS_FIREFOX; // https://bugzilla.mozilla.org/show_bug.cgi?id=1994547
 export const IS_WEBAUTHN_SUPPORTED = navigator.credentials && window.PublicKeyCredential
   && 'parseCreationOptionsFromJSON' in PublicKeyCredential;
+export const IS_WEBAUTHN_SIGNAL_API_SUPPORTED = IS_WEBAUTHN_SUPPORTED
+  && 'signalUnknownCredential' in PublicKeyCredential;
 
 export const MESSAGE_LIST_SENSITIVE_AREA = 750;
 
-export const SCROLLBAR_WIDTH = (() => {
+export function setScrollbarWidthProperty() {
   const el = document.createElement('div');
-  el.style.cssText = 'overflow:scroll; visibility:hidden; position:absolute;';
+  el.style.cssText = 'overflow-x: hidden; overflow-y: scroll; visibility:hidden; position:absolute;';
   el.classList.add('custom-scroll');
-  document.body.appendChild(el);
-  const width = el.offsetWidth - el.clientWidth;
-  el.remove();
 
-  document.documentElement.style.setProperty('--scrollbar-width', `${width}px`);
+  requestMutation(() => {
+    document.body.appendChild(el);
 
-  return width;
-})();
+    requestForcedReflow(() => {
+      const width = el.offsetWidth - el.clientWidth;
+
+      return () => {
+        document.documentElement.style.setProperty('--scrollbar-width', `${width}px`);
+        el.remove();
+      };
+    });
+  });
+}
 
 export const MAX_BUFFER_SIZE = (IS_MOBILE ? 512 : 2000) * 1024 ** 2; // 512 OR 2000 MB
 
@@ -144,6 +175,29 @@ function isLastEmojiVersionSupported() {
   document.body.removeChild(inlineEl);
 
   return Math.abs(newEmojiWidth - legacyEmojiWidth) < ALLOWABLE_CALCULATION_ERROR_SIZE;
+}
+
+function checkSvgFilterCalcSupport() {
+  const SVG_FILTER_CALC_TEST_VALUE = 'calc(100% - 1px)';
+
+  const svg = document.createElementNS(SVG_NAMESPACE, 'svg');
+  const filter = document.createElementNS(SVG_NAMESPACE, 'filter');
+  const testPrimitive = document.createElementNS(SVG_NAMESPACE, 'feFlood');
+
+  svg.setAttribute('width', '0');
+  svg.setAttribute('height', '0');
+  testPrimitive.setAttribute('y', SVG_FILTER_CALC_TEST_VALUE);
+  filter.appendChild(testPrimitive);
+  svg.appendChild(filter);
+
+  try {
+    document.body.appendChild(svg);
+    return testPrimitive.y.baseVal.valueAsString === SVG_FILTER_CALC_TEST_VALUE;
+  } catch {
+    return false;
+  } finally {
+    svg.remove();
+  }
 }
 
 export const IS_GEOLOCATION_SUPPORTED = 'geolocation' in navigator;

@@ -3,7 +3,8 @@ import type { UpdatePts } from '../../../api/gramjs/updates/UpdatePts';
 import type { AuthKey } from '../crypto/AuthKey';
 import type {
   Connection,
-  UpdateServerTimeOffset } from '../network';
+  UpdateServerTimeOffset,
+  UpdateSessionGap } from '../network';
 import type {
   PasswordResult,
   TmpPasswordResult,
@@ -15,6 +16,7 @@ import type { UploadFileParams } from './uploadFile';
 import Deferred from '../../../util/Deferred';
 import { concat } from '../../../util/encoding/buffer';
 import { toJSNumber } from '../../../util/numbers';
+import { getServerTimeOffset } from '../../../util/serverTime';
 import {
   FloodTestPhoneWaitError,
   FloodWaitError,
@@ -43,6 +45,7 @@ import { authFlow, checkAuthorization } from './auth';
 import { downloadFile } from './downloadFile';
 import { uploadFile } from './uploadFile';
 
+import { HttpStreamError } from '../extensions/HttpStream';
 import { generateRandomBigInt, sleep } from '../Helpers';
 import RequestState from '../network/RequestState';
 import Session from '../sessions/Abstract';
@@ -83,7 +86,8 @@ type TimeoutId = number;
 
 export type Update = (
     Api.TypeUpdate | Api.TypeUpdates
-    | UpdateServerTimeOffset | UpdateConnectionState | UpdatePts | LocalUpdatePremiumFloodWait
+    | UpdateServerTimeOffset | UpdateConnectionState | UpdateSessionGap
+    | UpdatePts | LocalUpdatePremiumFloodWait
 ) & { _entities?: (Api.TypeUser | Api.TypeChat)[] };
 type EventBuilder = {
   build: (update: Update) => Update;
@@ -296,6 +300,7 @@ class TelegramClient {
       this._sender = new MTProtoSender(this.session.getAuthKey(), {
         logger: this._log,
         dcId: this.session.dcId,
+        timeOffset: getServerTimeOffset(),
         retries: this._connectionRetries,
         retriesToFallback: this._connectionRetriesToFallback,
         shouldForceHttpTransport: this._shouldForceHttpTransport,
@@ -482,7 +487,10 @@ class TelegramClient {
     Object.values(this._exportedSenderPromises)
       .forEach((promises) => {
         Object.values(promises).forEach((promise) => {
-          promise?.then((sender) => sender?.disconnect());
+          void promise?.then((sender) => {
+            sender?.disconnect();
+            sender?.destroy();
+          }).catch(() => undefined);
         });
       });
 
@@ -547,29 +555,12 @@ class TelegramClient {
     }
     // eslint-disable-next-line no-console
     if (this._shouldDebugExportedSenders) console.log(`🧹 Cleanup idx=${index} dcId=${dcId}`);
-    const sender = await this._exportedSenderPromises[dcId][index];
+    const senderPromise = this._exportedSenderPromises[dcId][index];
     delete this._exportedSenderPromises[dcId][index];
     delete this._exportedSenderRefCounter[dcId][index];
+    const sender = await senderPromise?.catch(() => undefined);
     sender?.disconnect();
-  }
-
-  async _cleanupExportedSenders(dcId: number) {
-    const promises = Object.values(this._exportedSenderPromises[dcId]);
-    if (!promises.length) {
-      return;
-    }
-
-    if (this.session.dcId !== dcId) {
-      this.session.setAuthKey(undefined, dcId);
-    }
-
-    this._exportedSenderPromises[dcId] = {};
-    this._exportedSenderRefCounter[dcId] = {};
-
-    await Promise.all(promises.map(async (promise) => {
-      const sender = await promise;
-      sender?.disconnect();
-    }));
+    sender?.destroy();
   }
 
   async _connectSender(sender: MTProtoSender, dcId: number, index?: number, isPremium = false) {
@@ -582,10 +573,11 @@ class TelegramClient {
         await this._waitingForAuthKey[dcId];
 
         const authKey = this.session.getAuthKey(dcId);
+        const replacementKey = authKey?.getKey();
 
-        hasAuthKey = Boolean(sender.authKey?.getKey());
+        hasAuthKey = Boolean(replacementKey);
         if (hasAuthKey) {
-          await sender.authKey.setKey(authKey.getKey());
+          await sender.authKey.setKey(replacementKey);
         }
       } else {
         this._waitingForAuthKey[dcId] = new Promise((resolve) => {
@@ -594,9 +586,8 @@ class TelegramClient {
       }
     }
 
-    const dc = getDC(dcId, hasAuthKey);
-
     while (true) {
+      const dc = getDC(dcId, hasAuthKey);
       try {
         await sender.connect(new this._connection({
           ip: dc.ipAddress,
@@ -628,6 +619,9 @@ class TelegramClient {
             await sender.send(req);
             sender._authenticated = true;
           });
+        } else {
+          // Heads the queue, so later requests go out initialized; awaiting it would make its failure the connection's
+          void sender.send(this._initWith(new Api.help.GetConfig()))?.catch(() => undefined);
         }
 
         sender._dcId = dcId;
@@ -645,6 +639,30 @@ class TelegramClient {
 
         return sender;
       } catch (err: any) {
+        if (err instanceof HttpStreamError && err.status === 404 && this.session.dcId !== dcId) {
+          const pendingAuthKey = this._waitingForAuthKey[dcId];
+          if (pendingAuthKey && !firstConnectResolver) {
+            await pendingAuthKey;
+            const authKey = this.session.getAuthKey(dcId);
+            const replacementKey = authKey?.getKey();
+            if (replacementKey && authKey !== sender.authKey) {
+              await sender.authKey.setKey(replacementKey);
+            }
+            hasAuthKey = Boolean(sender.authKey.getKey());
+          } else if (sender.authKey.getKey()) {
+            if (!firstConnectResolver) {
+              this._waitingForAuthKey[dcId] = new Promise((resolve) => {
+                firstConnectResolver = resolve;
+              });
+            }
+
+            await sender.authKey.setKey(undefined);
+            this.session.setAuthKey(undefined, dcId);
+            sender._authenticated = false;
+            hasAuthKey = false;
+          }
+        }
+
         if (this._shouldDebugExportedSenders) {
           // eslint-disable-next-line no-console
           console.error(`☠️ ERROR! idx=${index} dcId=${dcId} ${err.message}`);
@@ -652,13 +670,30 @@ class TelegramClient {
         // eslint-disable-next-line no-console
         console.error(err);
 
+        // A refusal does not go away on a retry, unlike a dropped connection or a server failure
+        if (err instanceof RPCError && !(err instanceof ServerError || err instanceof TimedOutError)) {
+          sender.disconnect();
+
+          if (firstConnectResolver) {
+            firstConnectResolver();
+            delete this._waitingForAuthKey[dcId];
+          }
+          throw err;
+        }
+
         await sleep(1000);
         sender.disconnect();
+        if (err instanceof HttpStreamError && err.status === 404 && this.session.dcId === dcId && hasAuthKey) {
+          throw err;
+        }
       }
     }
   }
 
   releaseExportedSender(sender: MTProtoSender) {
+    // Discarded senders no longer own references in the pool
+    if (sender.userDisconnected) return;
+
     const dcId = sender._dcId;
     const index = sender._senderIndex;
 
@@ -674,6 +709,7 @@ class TelegramClient {
         // eslint-disable-next-line no-console
         if (this._shouldDebugExportedSenders) console.log(`[CC] [idx=${index} dcId=${dcId}] 🚪 Release`);
         sender.disconnect();
+        sender.destroy();
         this._exportedSenderReleaseTimeouts[dcId][index] = undefined;
         this._exportedSenderPromises[dcId][index] = undefined;
       }, EXPORTED_SENDER_RELEASE_TIMEOUT);
@@ -682,13 +718,14 @@ class TelegramClient {
 
   async _borrowExportedSender(
     dcId: number, shouldReconnect?: boolean, existingSender?: MTProtoSender, index?: number, isPremium?: boolean,
+    abortSignal?: AbortSignal,
   ): Promise<MTProtoSender> {
+    if (abortSignal?.aborted) throw new Error('Request aborted');
+
     const i = index || 0;
 
-    let shouldAnnounceLayer = false;
     if (!this._exportedSenderPromises[dcId]) {
       this._exportedSenderPromises[dcId] = {};
-      shouldAnnounceLayer = true;
     }
     if (!this._exportedSenderRefCounter[dcId]) this._exportedSenderRefCounter[dcId] = {};
 
@@ -707,23 +744,49 @@ class TelegramClient {
       );
     }
 
+    const senderPromise = this._exportedSenderPromises[dcId][i];
+    const handleAbort = () => {
+      // Another attempt may already have replaced this connection
+      if (this._exportedSenderPromises[dcId]?.[i] !== senderPromise) return;
+      void this._cleanupExportedSender(dcId, i);
+    };
+    abortSignal?.addEventListener('abort', handleAbort, { once: true });
+
     let sender;
     try {
-      sender = await this._exportedSenderPromises[dcId][i];
+      sender = await senderPromise;
+      if (abortSignal?.aborted) throw new Error('Request aborted');
+
+      // A retired connection must not acquire references in its replacement's pool entry
+      if (this._exportedSenderPromises[dcId]?.[i] !== senderPromise) {
+        return this._borrowExportedSender(dcId, false, undefined, i, isPremium, abortSignal);
+      }
 
       if (!sender?.isConnected()) {
         if (sender?.isConnecting) {
           await sleep(EXPORTED_SENDER_RECONNECT_TIMEOUT);
-          return this._borrowExportedSender(dcId, false, sender, i, isPremium);
+          return this._borrowExportedSender(dcId, false, undefined, i, isPremium, abortSignal);
         } else {
-          return this._borrowExportedSender(dcId, true, sender, i, isPremium);
+          return this._borrowExportedSender(dcId, true, sender, i, isPremium, abortSignal);
         }
       }
     } catch (err) {
+      if (abortSignal?.aborted) throw err;
+
       // eslint-disable-next-line no-console
       console.error(err);
 
-      return this._borrowExportedSender(dcId, true, undefined, i, isPremium);
+      const shouldReplace = this._exportedSenderPromises[dcId]?.[i] === senderPromise;
+
+      // A refused sender fails the request instead of reconnecting endlessly; the next borrower starts a fresh one
+      if (err instanceof RPCError) {
+        if (shouldReplace) this._exportedSenderPromises[dcId][i] = undefined;
+        throw err;
+      }
+
+      return this._borrowExportedSender(dcId, shouldReplace, undefined, i, isPremium, abortSignal);
+    } finally {
+      abortSignal?.removeEventListener('abort', handleAbort);
     }
 
     this._exportedSenderRefCounter[dcId][i] += 1;
@@ -731,11 +794,6 @@ class TelegramClient {
     if (this._exportedSenderReleaseTimeouts[dcId][i]) {
       clearTimeout(this._exportedSenderReleaseTimeouts[dcId][i]);
       this._exportedSenderReleaseTimeouts[dcId][i] = undefined;
-    }
-
-    if (shouldAnnounceLayer) {
-      // Dummy request to let DC know about our API layer
-      sender.send(this._initWith(new Api.help.GetConfig()));
     }
 
     return sender;
@@ -746,6 +804,7 @@ class TelegramClient {
       logger: this._log,
       dcId,
       senderIndex: index,
+      timeOffset: getServerTimeOffset(),
       retries: this._connectionRetries,
       retriesToFallback: this._connectionRetriesToFallback,
       delay: this._retryDelay,
@@ -763,9 +822,9 @@ class TelegramClient {
     });
   }
 
-  getSender(dcId: number, index?: number, isPremium?: boolean) {
+  getSender(dcId: number, index?: number, isPremium?: boolean, abortSignal?: AbortSignal) {
     return dcId
-      ? this._borrowExportedSender(dcId, undefined, undefined, index, isPremium)
+      ? this._borrowExportedSender(dcId, undefined, undefined, index, isPremium, abortSignal)
       : Promise.resolve(this._sender!);
   }
 
@@ -1038,9 +1097,8 @@ class TelegramClient {
           limit: WEBDOCUMENT_REQUEST_PART_SIZE,
         });
 
-        const sender = await this._borrowExportedSender(
-          this._config?.webfileDcId || DEFAULT_WEBDOCUMENT_DC_ID,
-        );
+        const sender = await this._borrowExportedSender(await this.getWebfileDcId());
+
         if (!sender) {
           throw new Error('Failed to obtain sender');
         }
@@ -1058,9 +1116,9 @@ class TelegramClient {
       }
       return concat(...buff);
     } catch (err: unknown) {
-      // the file is no longer saved in telegram's cache.
+      // Nothing is returned, so an empty file is not cached and the next request tries again
       if (err instanceof RPCError && err.errorMessage === 'WEBFILE_NOT_AVAILABLE') {
-        return new Uint8Array(0);
+        return undefined;
       } else {
         throw err;
       }
@@ -1102,9 +1160,8 @@ class TelegramClient {
 
         let sender: MTProtoSender | undefined;
         try {
-          sender = await this._borrowExportedSender(
-            this._config?.webfileDcId || DEFAULT_WEBDOCUMENT_DC_ID,
-          );
+          sender = await this._borrowExportedSender(await this.getWebfileDcId());
+
           if (!sender) {
             throw new Error('Failed to obtain sender');
           }
@@ -1274,6 +1331,13 @@ class TelegramClient {
     if (!this._config) {
       this._config = await this.invoke(new Api.help.GetConfig());
     }
+  }
+
+  // The DC that serves web documents and the Toncenter API proxy
+  async getWebfileDcId() {
+    await this.loadConfig();
+
+    return this._config?.webfileDcId || DEFAULT_WEBDOCUMENT_DC_ID;
   }
 
   async start(authParams: UserAuthParams, onConnected?: NoneToVoidFunction) {

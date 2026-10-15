@@ -1,4 +1,3 @@
-import type { FC } from '../../lib/teact/teact';
 import {
   memo, useEffect, useMemo, useState,
 } from '../../lib/teact/teact';
@@ -29,9 +28,12 @@ import {
   selectBot,
   selectCanGift,
   selectCanManage,
+  selectCanManageAutoDelete,
+  selectCanSendMoneyToUser,
   selectCanTranslateChat,
   selectChat,
   selectChatFullInfo,
+  selectChatHistoryTtl,
   selectCurrentMessageList,
   selectIsChatRestricted,
   selectIsChatWithSelf,
@@ -47,6 +49,7 @@ import {
 import { CAN_ACCESS_CHANNEL_SETTINGS, CAN_BLOCK_CONTACT, CAN_DELETE_CHAT } from '../../util/crmchat';
 import { isUserId } from '../../util/entities/ids';
 import { disableScrolling } from '../../util/scrollLock';
+import { buildAutoDeletePeriodOptions, DEFAULT_AUTO_DELETE_PERIODS } from '../common/helpers/autoDeletePeriods';
 
 import useAppLayout from '../../hooks/useAppLayout';
 import useFlag from '../../hooks/useFlag';
@@ -57,10 +60,13 @@ import usePrevDuringAnimation from '../../hooks/usePrevDuringAnimation';
 import useShowTransitionDeprecated from '../../hooks/useShowTransitionDeprecated';
 
 import DeleteChatModal from '../common/DeleteChatModal';
+import AutoDeleteOutlinedIcon from '../common/icons/AutoDeleteOutlinedIcon';
+import Icon from '../common/icons/Icon';
 import MuteChatModal from '../left/MuteChatModal.async';
 import Menu from '../ui/Menu';
 import MenuItem from '../ui/MenuItem';
 import MenuSeparator from '../ui/MenuSeparator';
+import NestedMenuItem from '../ui/NestedMenuItem';
 import Portal from '../ui/Portal';
 
 import './HeaderMenuContainer.scss';
@@ -80,10 +86,8 @@ export type OwnProps = {
   chatId: string;
   threadId: ThreadId;
   isOpen: boolean;
-  withExtraActions: boolean;
   anchor: IAnchorPosition;
   isChannel?: boolean;
-  canStartBot?: boolean;
   canSubscribe?: boolean;
   canSearch?: boolean;
   canCall?: boolean;
@@ -99,7 +103,6 @@ export type OwnProps = {
   pendingJoinRequests?: number;
   canTranslate?: boolean;
   channelMonoforumId?: string;
-  onSubscribeChannel: () => void;
   onSearchClick: () => void;
   onAsMessagesClick: () => void;
   onClose: () => void;
@@ -121,6 +124,7 @@ type StateProps = {
   canDeleteChat?: boolean;
   canReportChat?: boolean;
   canGift?: boolean;
+  canSendMoney?: boolean;
   canCreateTopic?: boolean;
   canEditTopic?: boolean;
   hasLinkedChat?: boolean;
@@ -136,17 +140,19 @@ type StateProps = {
   isAccountFrozen?: boolean;
   noForwardsMyEnabled?: boolean;
   noForwardsPeerEnabled?: boolean;
+  canManageAutoDelete?: boolean;
+  historyTtl?: number;
 };
 
 const CLOSE_MENU_ANIMATION_DURATION = 200;
 
-const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
+const HeaderMenuContainer = ({
   chatId,
   threadId,
   isOpen,
-  withExtraActions,
   anchor,
   isChannel,
+  canSubscribe,
   botCommands,
   botPrivacyPolicyUrl,
   withForumActions,
@@ -155,8 +161,6 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
   isBotForum,
   isForumAsMessages,
   isChatInfoShown,
-  canStartBot,
-  canSubscribe,
   canReportChat,
   canSearch,
   canCall,
@@ -173,6 +177,7 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
   isMuted,
   canDeleteChat,
   canGift,
+  canSendMoney,
   hasLinkedChat,
   canAddContact,
   canCreateTopic,
@@ -189,14 +194,15 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
   isAccountFrozen,
   noForwardsMyEnabled,
   noForwardsPeerEnabled,
+  canManageAutoDelete,
+  historyTtl,
   channelMonoforumId,
   onJoinRequestsClick,
-  onSubscribeChannel,
   onSearchClick,
   onAsMessagesClick,
   onClose,
   onCloseAnimationEnd,
-}) => {
+}: OwnProps & StateProps) => {
   const {
     updateChatMutedState,
     enterMessageSelectMode,
@@ -204,6 +210,7 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
     restartBot,
     requestMasterAndJoinGroupCall,
     createGroupCall,
+    joinChannel,
     openLinkedChat,
     openAddContactDialog,
     openFrozenAccountModal,
@@ -227,6 +234,9 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
     showNotification,
     toggleNoForwards,
     openDisableSharingAboutModal,
+    setChatHistoryTtl,
+    openAutoDeleteTimerModal,
+    openWalletTransferLink,
   } = getActions();
 
   const oldLang = useOldLang();
@@ -292,14 +302,6 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
   const closeDeleteModal = useLastCallback(() => {
     setIsDeleteModalOpen(false);
     onClose();
-  });
-
-  const handleStartBot = useLastCallback(() => {
-    if (isAccountFrozen) {
-      openFrozenAccountModal();
-    } else {
-      sendBotCommand({ command: '/start' });
-    }
   });
 
   const handleRestartBot = useLastCallback(() => {
@@ -401,20 +403,16 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
     closeMenu();
   });
 
+  const handleSendMoneyClick = useLastCallback(() => {
+    openWalletTransferLink({ userId: chatId, shouldCloseAfterSend: true });
+    closeMenu();
+  });
+
   const handleAddContactClick = useLastCallback(() => {
     if (isAccountFrozen) {
       openFrozenAccountModal();
     } else {
       openAddContactDialog({ userId: chatId });
-    }
-    closeMenu();
-  });
-
-  const handleSubscribe = useLastCallback(() => {
-    if (isAccountFrozen) {
-      openFrozenAccountModal();
-    } else {
-      onSubscribeChannel();
     }
     closeMenu();
   });
@@ -518,6 +516,33 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
     openDisableSharingAboutModal({ userId: chatId });
   });
 
+  const handleSubscribe = useLastCallback(() => {
+    if (isAccountFrozen) {
+      openFrozenAccountModal();
+    } else {
+      joinChannel({ chatId });
+    }
+    closeMenu();
+  });
+
+  const handleAutoDeletePeriodSelect = useLastCallback((e: React.SyntheticEvent, period?: number) => {
+    if (isAccountFrozen) {
+      openFrozenAccountModal();
+    } else if (period !== (historyTtl ?? 0)) {
+      setChatHistoryTtl({ chatId, period: period! });
+    }
+    closeMenu();
+  });
+
+  const handleSetCustomAutoDeleteTime = useLastCallback(() => {
+    if (isAccountFrozen) {
+      openFrozenAccountModal();
+    } else {
+      openAutoDeleteTimerModal({ chatId });
+    }
+    closeMenu();
+  });
+
   const handleSendChannelMessage = useLastCallback(() => {
     openChat({ id: channelMonoforumId });
     closeMenu();
@@ -525,13 +550,23 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
 
   useEffect(disableScrolling, []);
 
+  const autoDeleteOptions = useMemo(() => {
+    if (!canManageAutoDelete) return undefined;
+
+    return buildAutoDeletePeriodOptions(lang, DEFAULT_AUTO_DELETE_PERIODS, historyTtl, lang('AutoDeleteNever'));
+  }, [canManageAutoDelete, historyTtl, lang]);
+
   const botButtons = useMemo(() => {
-    const commandButtons = botCommands?.map(({ command }) => {
+    const commandButtons = botCommands?.map((botCommand) => {
+      const { command } = botCommand;
       const cmd = BOT_BUTTONS[command];
       if (!cmd) return undefined;
 
       const handleClick = () => {
-        sendBotCommand({ command: `/${command}` });
+        sendBotCommand({
+          command: `/${command}`,
+          botId: botCommand.botId,
+        });
         closeMenu();
       };
 
@@ -542,7 +577,16 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
 
           onClick={handleClick}
         >
-          {oldLang(cmd.label)}
+          <span className="ephemeral-command-label">
+            {oldLang(cmd.label)}
+            {botCommand.isEphemeral && (
+              <Icon
+                name="eye-outline"
+                className="ephemeral-command-icon"
+                ariaLabel={lang('EphemeralOnlyVisible')}
+              />
+            )}
+          </span>
         </MenuItem>
       );
     });
@@ -567,7 +611,7 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
     );
 
     return [...commandButtons || [], privacyButton].filter(Boolean);
-  }, [botCommands, oldLang, botPrivacyPolicyUrl, isBot]);
+  }, [botCommands, oldLang, lang, botPrivacyPolicyUrl, isBot]);
 
   const deleteTitle = useMemo(() => {
     if (!chat) return undefined;
@@ -612,13 +656,21 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
           {withForumActions && canCreateTopic && (
             <>
               <MenuItem
-                icon="comments"
+                icon="message"
                 onClick={handleCreateTopicClick}
               >
                 {oldLang('lng_forum_create_topic')}
               </MenuItem>
               <MenuSeparator />
             </>
+          )}
+          {canSubscribe && (
+            <MenuItem
+              icon={isChannel ? 'channel' : 'group'}
+              onClick={handleSubscribe}
+            >
+              {oldLang(isChannel ? 'ProfileJoinChannel' : 'ProfileJoinGroup')}
+            </MenuItem>
           )}
           {channelMonoforumId && (
             <MenuItem
@@ -677,22 +729,6 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
               {oldLang('lng_forum_view_as_messages')}
             </MenuItem>
           )}
-          {withExtraActions && canStartBot && (
-            <MenuItem
-              icon="bots"
-              onClick={handleStartBot}
-            >
-              {oldLang('BotStart')}
-            </MenuItem>
-          )}
-          {withExtraActions && canSubscribe && (
-            <MenuItem
-              icon={isChannel ? 'channel' : 'group'}
-              onClick={handleSubscribe}
-            >
-              {oldLang(isChannel ? 'ProfileJoinChannel' : 'ProfileJoinGroup')}
-            </MenuItem>
-          )}
           {canShowBoostModal && !canViewBoosts && (
             <MenuItem
               icon="boost-outline"
@@ -743,6 +779,36 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
               </MenuItem>
             )
           )}
+          {autoDeleteOptions && (
+            <NestedMenuItem
+              customIcon={<AutoDeleteOutlinedIcon period={historyTtl ?? 0} />}
+              submenu={(
+                <>
+                  {autoDeleteOptions.map(({ label, value }) => {
+                    const period = Number(value);
+                    return (
+                      <MenuItem
+                        key={value}
+                        icon={period === (historyTtl ?? 0) ? 'check' : 'placeholder'}
+                        clickArg={period}
+                        onClick={handleAutoDeletePeriodSelect}
+                      >
+                        {label}
+                      </MenuItem>
+                    );
+                  })}
+                  <MenuItem
+                    icon="tools"
+                    onClick={handleSetCustomAutoDeleteTime}
+                  >
+                    {lang('SetCustomTime')}
+                  </MenuItem>
+                </>
+              )}
+            >
+              {lang('AutoDeletePopupTitle')}
+            </NestedMenuItem>
+          )}
           {(canEnterVoiceChat || canCreateVoiceChat) && (
             <MenuItem
               icon="voice-chat"
@@ -753,7 +819,7 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
           )}
           {hasLinkedChat && (
             <MenuItem
-              icon={isChannel ? 'comments' : 'channel'}
+              icon={isChannel ? 'message' : 'channel'}
               onClick={handleLinkedChatClick}
             >
               {oldLang(isChannel ? 'ViewDiscussion' : 'lng_profile_view_channel')}
@@ -814,6 +880,14 @@ const HeaderMenuContainer: FC<OwnProps & StateProps> = ({
               onClick={handleGiftClick}
             >
               {oldLang('ProfileSendAGift')}
+            </MenuItem>
+          )}
+          {canSendMoney && (
+            <MenuItem
+              icon="gram-outline"
+              onClick={handleSendMoneyClick}
+            >
+              {lang('WalletSendMoney')}
             </MenuItem>
           )}
           {isBot && (
@@ -910,7 +984,7 @@ export default memo(withGlobal<OwnProps>(
     const topic = selectTopic(global, chatId, threadId);
     // Disable manual creation for bot forums
     const canCreateTopic = chat.isForum && !chat.isBotForum && (
-      chat.isCreator || !isUserRightBanned(chat, 'manageTopics') || getHasAdminRight(chat, 'manageTopics')
+      !isUserRightBanned(chat, 'manageTopics') || getHasAdminRight(chat, 'manageTopics')
     );
     const canEditTopic = topic && getCanManageTopic(chat, topic);
     const canManage = selectCanManage(global, chatId);
@@ -921,6 +995,7 @@ export default memo(withGlobal<OwnProps>(
     const savedDialog = isSavedDialog ? selectChat(global, String(threadId)) : undefined;
     const isAccountFrozen = selectIsCurrentUserFrozen(global);
     const chatInfo = selectTabState(global).chatInfo;
+    const canManageAutoDelete = isMainThread && !isSavedDialog && selectCanManageAutoDelete(global, chatId);
 
     return {
       chat,
@@ -934,6 +1009,7 @@ export default memo(withGlobal<OwnProps>(
       canDeleteChat: getCanDeleteChat(chat),
       canReportChat,
       canGift,
+      canSendMoney: selectCanSendMoneyToUser(global, chatId),
       hasLinkedChat: Boolean(chatFullInfo?.linkedChatId),
       botCommands: chatBot ? userFullInfo?.botInfo?.commands : undefined,
       botPrivacyPolicyUrl: chatBot ? userFullInfo?.botInfo?.privacyPolicyUrl : undefined,
@@ -951,6 +1027,8 @@ export default memo(withGlobal<OwnProps>(
       isAccountFrozen,
       noForwardsMyEnabled: userFullInfo?.noForwardsMyEnabled,
       noForwardsPeerEnabled: userFullInfo?.noForwardsPeerEnabled,
+      canManageAutoDelete,
+      historyTtl: canManageAutoDelete ? selectChatHistoryTtl(global, chatId) : undefined,
     };
   },
 )(HeaderMenuContainer));

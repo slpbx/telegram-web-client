@@ -65,9 +65,26 @@
     }
   }
 
-  &.forum {
+  &.forum,
+  &.community {
     --color-chat-username: var(--color-text);
 
+    .ListItem-button {
+      padding-top: 0.3125rem;
+      padding-bottom: 0.3125rem;
+    }
+
+    .info-row {
+      line-height: 1.375;
+    }
+
+    .info.has-tags .subtitle {
+      height: unset;
+      line-height: inherit;
+    }
+  }
+
+  &.forum {
     &::before {
       content: '';
 
@@ -91,28 +108,28 @@
       }
     }
 
-    .ListItem-button {
-      padding-top: 0.3125rem;
-      padding-bottom: 0.3125rem;
-    }
-
     .status {
       background-color: var(--background-color);
-    }
-
-    .info-row {
-      line-height: 1.375;
-    }
-
-    .info.has-tags .subtitle {
-      height: unset;
-      line-height: inherit;
     }
 
     @media (max-width: 600px) {
       &::before {
         left: 0;
       }
+    }
+  }
+
+  // The community avatar draws a stack of chats reaching past its left edge, which
+  // `.ListItem-button` would clip. Let it through and move the clipping onto the
+  // ripple itself, so the ripple stays inside the rounded button as before.
+  &.community {
+    .ListItem-button {
+      overflow: visible;
+    }
+
+    .ripple-container {
+      overflow: hidden;
+      border-radius: inherit;
     }
   }
 
@@ -142,6 +159,33 @@
 
     position: relative;
     flex-shrink: 0;
+  }
+
+  .avatar-community-chevron {
+    cursor: var(--custom-cursor, pointer);
+
+    position: absolute;
+    z-index: var(--z-badge);
+    right: 0.375rem;
+    bottom: -0.125rem;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 50%;
+
+    color: var(--color-text-secondary);
+
+    background-color: var(--color-background-compact-menu);
+    backdrop-filter: blur(0.625rem);
+    box-shadow: 0 0 0.125rem rgb(0 0 0 / 15%), 0 0 0.625rem rgb(0 0 0 / 10%);
+
+    .icon {
+      font-size: 0.875rem;
+    }
   }
 
   .avatar-badge-wrapper {
@@ -341,6 +385,126 @@
     }
   }
 
+  .crmchat-badges {
+
+    --badge-none: hsl(240 4.8% 91%);
+    --badge-none-foreground: hsl(240 5.9% 10%);
+    --badge-gray: #f1f1ef;
+    --badge-gray-foreground: #787774;
+    --badge-brown: #f3eeee;
+    --badge-brown-foreground: #976d57;
+    --badge-orange: #f8ecdf;
+    --badge-orange-foreground: #cc782f;
+    --badge-yellow: #faf3dd;
+    --badge-yellow-foreground: #c29343;
+    --badge-green: #eef3ed;
+    --badge-green-foreground: #548164;
+    --badge-blue: #e9f3f7;
+    --badge-blue-foreground: #487ca5;
+    --badge-purple: #f6f3f8;
+    --badge-purple-foreground: #8a67ab;
+    --badge-pink: #f9f2f5;
+    --badge-pink-foreground: #b35488;
+    --badge-red: #faecec;
+    --badge-red-foreground: #c4554d;
+
+    scrollbar-width: none;
+
+    overflow-x: scroll;
+    display: flex;
+    gap: 0.125rem;
+    align-items: center;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
+
+    & > span {
+      font-size: 10px;
+      color: var(--color-text-secondary);
+    }
+
+    & > div {
+      display: flex;
+      gap: 2px;
+      align-items: center;
+
+      padding: 0px 4px;
+      border-radius: 0.25rem;
+
+      font-size: 12px;
+      color: var(--badge-none-foreground);
+
+      background-color: var(--badge-none);
+    }
+
+    .theme-dark & {
+      --badge-none: hsl(0 0% 18.9%);
+      --badge-none-foreground: hsl(0 0% 98%);
+      --badge-gray: #252525;
+      --badge-gray-foreground: #9b9b9b;
+      --badge-brown: #2e2724;
+      --badge-brown-foreground: #a27763;
+      --badge-orange: #36291f;
+      --badge-orange-foreground: #cb7b37;
+      --badge-yellow: #372e20;
+      --badge-yellow-foreground: #c19138;
+      --badge-green: #242b26;
+      --badge-green-foreground: #4f9768;
+      --badge-blue: #1f282d;
+      --badge-blue-foreground: #447acb;
+      --badge-purple: #2a2430;
+      --badge-purple-foreground: #865dbb;
+      --badge-pink: #2e2328;
+      --badge-pink-foreground: #ba4a78;
+      --badge-red: #332523;
+      --badge-red-foreground: #be524b;
+    }
+
+    & > div.amount {
+      border: 1px solid var(--badge-none);
+      color: inherit;
+      background-color: transparent;
+    }
+
+    & > div.gray {
+      color: var(--badge-gray-foreground);
+      background-color: var(--badge-gray);
+    }
+    & > div.brown {
+      color: var(--badge-brown-foreground);
+      background-color: var(--badge-brown);
+    }
+    & > div.orange {
+      color: var(--badge-orange-foreground);
+      background-color: var(--badge-orange);
+    }
+    & > div.yellow {
+      color: var(--badge-yellow-foreground);
+      background-color: var(--badge-yellow);
+    }
+    & > div.green {
+      color: var(--badge-green-foreground);
+      background-color: var(--badge-green);
+    }
+    & > div.blue {
+      color: var(--badge-blue-foreground);
+      background-color: var(--badge-blue);
+    }
+    & > div.purple {
+      color: var(--badge-purple-foreground);
+      background-color: var(--badge-purple);
+    }
+    & > div.pink {
+      color: var(--badge-pink-foreground);
+      background-color: var(--badge-pink);
+    }
+    & > div.red {
+      color: var(--badge-red-foreground);
+      background-color: var(--badge-red);
+    }
+  }
+
   // Super specific selector to override the same in `ListItem`
   @media (min-width: 600px) {
     &:not(.has-ripple):not(.is-static),
@@ -410,6 +574,10 @@
         color: var(--color-white) !important;
       }
 
+      .avatar-community-chevron {
+        color: var(--color-primary);
+      }
+
       .monoforum-badge {
         color: var(--color-chat-active);
         background-color: #fff;
@@ -425,123 +593,6 @@
   @media (max-width: 600px) {
     .ListItem-button {
       border-radius: 0 !important;
-    }
-  }
-
-  .crmchat-badges {
-    display: flex;
-    align-items: center;
-    gap: 0.125rem;
-
-    overflow-x: scroll;
-    scrollbar-width: none;
-
-    &::-webkit-scrollbar {
-      display: none;
-    }
-
-    & > span {
-      color: var(--color-text-secondary);
-      font-size: 10px;
-    }
-
-    & > div {
-      display: flex;
-      align-items: center;
-      gap: 2px;
-
-      background-color: var(--badge-none);
-      color: var(--badge-none-foreground);
-      border-radius: 0.25rem;
-      padding: 0px 4px;
-      font-size: 12px;
-    }
-
-    --badge-none: hsl(240 4.8% 91%);
-    --badge-none-foreground: hsl(240 5.9% 10%);
-    --badge-gray: #f1f1ef;
-    --badge-gray-foreground: #787774;
-    --badge-brown: #f3eeee;
-    --badge-brown-foreground: #976d57;
-    --badge-orange: #f8ecdf;
-    --badge-orange-foreground: #cc782f;
-    --badge-yellow: #faf3dd;
-    --badge-yellow-foreground: #c29343;
-    --badge-green: #eef3ed;
-    --badge-green-foreground: #548164;
-    --badge-blue: #e9f3f7;
-    --badge-blue-foreground: #487ca5;
-    --badge-purple: #f6f3f8;
-    --badge-purple-foreground: #8a67ab;
-    --badge-pink: #f9f2f5;
-    --badge-pink-foreground: #b35488;
-    --badge-red: #faecec;
-    --badge-red-foreground: #c4554d;
-
-    .theme-dark & {
-      --badge-none: hsl(0 0% 18.9%);
-      --badge-none-foreground: hsl(0 0% 98%);
-      --badge-gray: #252525;
-      --badge-gray-foreground: #9b9b9b;
-      --badge-brown: #2e2724;
-      --badge-brown-foreground: #a27763;
-      --badge-orange: #36291f;
-      --badge-orange-foreground: #cb7b37;
-      --badge-yellow: #372e20;
-      --badge-yellow-foreground: #c19138;
-      --badge-green: #242b26;
-      --badge-green-foreground: #4f9768;
-      --badge-blue: #1f282d;
-      --badge-blue-foreground: #447acb;
-      --badge-purple: #2a2430;
-      --badge-purple-foreground: #865dbb;
-      --badge-pink: #2e2328;
-      --badge-pink-foreground: #ba4a78;
-      --badge-red: #332523;
-      --badge-red-foreground: #be524b;
-    }
-
-    & > div.amount {
-      border: 1px solid var(--badge-none);
-      background-color: transparent;
-      color: inherit;
-    }
-
-    & > div.gray {
-      background-color: var(--badge-gray);
-      color: var(--badge-gray-foreground);
-    }
-    & > div.brown {
-      background-color: var(--badge-brown);
-      color: var(--badge-brown-foreground);
-    }
-    & > div.orange {
-      background-color: var(--badge-orange);
-      color: var(--badge-orange-foreground);
-    }
-    & > div.yellow {
-      background-color: var(--badge-yellow);
-      color: var(--badge-yellow-foreground);
-    }
-    & > div.green { 
-      background-color: var(--badge-green);
-      color: var(--badge-green-foreground);
-    }
-    & > div.blue {
-      background-color: var(--badge-blue);  
-      color: var(--badge-blue-foreground);
-    }
-    & > div.purple {
-      background-color: var(--badge-purple);
-      color: var(--badge-purple-foreground);     
-    }
-    & > div.pink {
-      background-color: var(--badge-pink);
-      color: var(--badge-pink-foreground);
-    }
-    & > div.red {
-      background-color: var(--badge-red);
-      color: var(--badge-red-foreground);
     }
   }
 }

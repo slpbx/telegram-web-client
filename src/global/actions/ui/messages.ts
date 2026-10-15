@@ -1,7 +1,6 @@
-import type { ApiMessage } from '../../../api/types';
+import type { ClipboardTextFormat, MessageCopyRequest } from '../../../types/messageCopy';
 import type {
   ActionReturnType,
-  GlobalState,
 } from '../../types';
 import { MAIN_THREAD_ID } from '../../../api/types';
 import { type ActiveDownloads, FocusDirection } from '../../../types';
@@ -12,26 +11,23 @@ import {
   SERVICE_NOTIFICATIONS_USER_ID,
 } from '../../../config';
 import { cancelScrollBlockingAnimation, isAnimatingScroll } from '../../../util/animateScroll';
+import { areDeepEqual } from '../../../util/areDeepEqual';
+import { getState as getPlaybackState, stop as stopPlayback } from '../../../util/audioPlayback/playbackController';
 import { IS_TOUCH_ENV } from '../../../util/browser/windowEnvironment';
-import { copyHtmlToClipboard } from '../../../util/clipboard';
+import { copyTextToClipboardFromPromise } from '../../../util/clipboard';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
-import { compact, findLast } from '../../../util/iteratees';
-import { getTranslationFn } from '../../../util/localization';
-import parseHtmlAsFormattedText from '../../../util/parseHtmlAsFormattedText';
-import { getServerTime } from '../../../util/serverTime';
-import versionNotification from '../../../versionNotification.txt?raw';
+import { compact } from '../../../util/iteratees';
+import { clearMediaSession } from '../../../util/mediaSession';
+import { Bundles, loadBundle } from '../../../util/moduleLoader';
 import {
   getMediaFilename,
   getMediaFormat,
   getMediaHash,
-  getMessageStatefulContent,
-  isChatChannel,
 } from '../../helpers';
-import { getMessageSummaryText } from '../../helpers/messageSummary';
 import { addTabStateResetterAction } from '../../helpers/meta';
-import { getPeerTitle } from '../../helpers/peers';
-import { renderMessageSummaryHtml } from '../../helpers/renderMessageSummaryHtml';
-import { addActionHandler, getGlobal, setGlobal } from '../../index';
+import {
+  addActionHandler, getActions, getGlobal, setGlobal,
+} from '../../index';
 import {
   addActiveMediaDownload,
   cancelMessageMediaDownload,
@@ -41,16 +37,17 @@ import {
   updateChatMessage,
   updateFocusedMessage,
 } from '../../reducers';
+import { pushPlayedTrack } from '../../reducers/audioPlayer';
 import { updateTabState } from '../../reducers/tabs';
 import { replaceTabThreadParam, replaceThreadLocalStateParam, updateThreadReadState } from '../../reducers/threads';
 import {
   selectAllowedMessageActionsSlow,
   selectCanForwardMessage,
+  selectCanForwardMessages,
   selectChat,
   selectChatLastMessageId,
   selectChatMessage,
   selectChatMessages,
-  selectChatScheduledMessages,
   selectCurrentChat,
   selectCurrentMessageList,
   selectForwardedMessageIdsByGroupId,
@@ -59,10 +56,10 @@ import {
   selectMessageIdsByGroupId,
   selectRequestedChatTranslationLanguage,
   selectRequestedMessageTranslationLanguage,
-  selectSender,
   selectTabState,
   selectViewportIds,
 } from '../../selectors';
+import { makeMessageTrackKeyFrom, selectCurrentPlaylistKey } from '../../selectors/audioPlayer';
 import { selectMessageDownloadableMedia } from '../../selectors/media';
 import { selectDraft, selectReplyStack, selectThreadInfo } from '../../selectors/threads';
 import { getPeerStarsForMessage } from '../api/messages';
@@ -72,7 +69,6 @@ import { getIsMobile } from '../../../hooks/useAppLayout';
 const FOCUS_DURATION = 1500;
 const FOCUS_NO_HIGHLIGHT_DURATION = SCROLL_MAX_DURATION + ANIMATION_END_DELAY;
 const POLL_RESULT_OPEN_DELAY_MS = 450;
-const VERSION_NOTIFICATION_DURATION = 1000 * 60 * 60 * 24 * 7; // 7 days
 const SERVICE_NOTIFICATIONS_MAX_AMOUNT = 1e3;
 
 let blurTimeout: number | undefined;
@@ -89,6 +85,10 @@ addActionHandler('setScrollOffset', (global, actions, payload): ActionReturnType
 
 addActionHandler('setEditingId', (global, actions, payload): ActionReturnType => {
   const { messageId, tabId = getCurrentTabId() } = payload;
+  if (messageId !== undefined && selectTabState(global, tabId).richMediaUploadBlockingCount) {
+    return;
+  }
+
   const currentMessageList = selectCurrentMessageList(global, tabId);
   if (!currentMessageList) {
     return undefined;
@@ -112,12 +112,12 @@ addActionHandler('markTypingDraftDone', (global, actions, payload): ActionReturn
 
 addActionHandler('setEditingDraft', (global, actions, payload): ActionReturnType => {
   const {
-    text, chatId, threadId, type,
+    draft, chatId, threadId, type,
   } = payload;
 
   const paramName = type === 'scheduled' ? 'editingScheduledDraft' : 'editingDraft';
 
-  return replaceThreadLocalStateParam(global, chatId, threadId, paramName, text);
+  return replaceThreadLocalStateParam(global, chatId, threadId, paramName, draft);
 });
 
 addActionHandler('editLastMessage', (global, actions, payload): ActionReturnType => {
@@ -133,7 +133,7 @@ addActionHandler('editLastMessage', (global, actions, payload): ActionReturnType
     return undefined;
   }
 
-  const lastOwnEditableMessageId = findLast(viewportIds, (id) => {
+  const lastOwnEditableMessageId = viewportIds.findLast((id) => {
     return Boolean(chatMessages[id] && selectAllowedMessageActionsSlow(global, chatMessages[id], threadId).canEdit);
   });
 
@@ -141,7 +141,8 @@ addActionHandler('editLastMessage', (global, actions, payload): ActionReturnType
     return undefined;
   }
 
-  return replaceThreadLocalStateParam(global, chatId, threadId, 'editingId', lastOwnEditableMessageId);
+  actions.startEditingMessage({ messageId: lastOwnEditableMessageId, tabId });
+  return undefined;
 });
 
 addActionHandler('replyToNextMessage', (global, actions, payload): ActionReturnType => {
@@ -158,6 +159,8 @@ addActionHandler('replyToNextMessage', (global, actions, payload): ActionReturnT
   }
 
   const replyInfo = selectDraft(global, chatId, threadId)?.replyInfo;
+  if (replyInfo?.type === 'ephemeral') return;
+
   const isLatest = selectIsViewportNewest(global, chatId, threadId, tabId);
 
   let messageId: number | undefined;
@@ -191,25 +194,60 @@ addActionHandler('replyToNextMessage', (global, actions, payload): ActionReturnT
 
 addActionHandler('openAudioPlayer', (global, actions, payload): ActionReturnType => {
   const {
-    chatId, threadId, messageId, origin, playbackRate, isMuted, timestamp,
+    item, source, playbackRate, isMuted, timestamp,
     tabId = getCurrentTabId(),
   } = payload;
 
   const tabState = selectTabState(global, tabId);
-  return updateTabState(global, {
+
+  const effectiveSource = source ?? tabState.audioPlayer.source;
+  const hasSourceChanged = !areDeepEqual(tabState.audioPlayer.source, effectiveSource);
+
+  if (global.audioPlayer.orderMode === 'shuffle' && (hasSourceChanged || !tabState.audioPlayer.shuffle)) {
+    actions.loadShufflePlaylist({ tabId });
+  }
+
+  if (effectiveSource?.type === 'chat' && item?.type === 'message') {
+    actions.searchChatMediaMessages({
+      chatId: effectiveSource.chatId,
+      threadId: effectiveSource.threadId,
+      mediaType: effectiveSource.mediaType,
+      currentMediaMessageId: item.messageId,
+      tabId,
+    });
+  }
+
+  if (effectiveSource?.type === 'richMessage') {
+    const { chatId, messageId } = effectiveSource;
+    if (selectChatMessage(global, chatId, messageId)?.content.richMessage?.isPart) {
+      actions.loadRichMessage({ chatId, messageId });
+    }
+  }
+
+  global = updateTabState(global, {
     audioPlayer: {
-      chatId,
-      threadId,
-      messageId,
+      ...selectTabState(global, tabId).audioPlayer,
+      activeItem: item,
       timestamp,
-      origin: origin ?? tabState.audioPlayer.origin,
+      source: effectiveSource,
       playbackRate: playbackRate || tabState.audioPlayer.playbackRate || global.audioPlayer.lastPlaybackRate,
       isPlaybackRateActive: (tabState.audioPlayer.isPlaybackRateActive === undefined
         ? global.audioPlayer.isLastPlaybackRateActive
         : tabState.audioPlayer.isPlaybackRateActive),
       isMuted: isMuted || tabState.audioPlayer.isMuted,
+      shuffle: hasSourceChanged ? undefined : selectTabState(global, tabId).audioPlayer.shuffle,
+      pendingStep: undefined,
     },
   }, tabId);
+
+  if (global.audioPlayer.orderMode === 'shuffle' && !hasSourceChanged && tabState.audioPlayer.shuffle) {
+    const playedKey = selectCurrentPlaylistKey(global, tabId);
+    if (playedKey !== undefined) {
+      global = pushPlayedTrack(global, playedKey, tabId);
+    }
+  }
+
+  return global;
 });
 
 addActionHandler('setAudioPlayerVolume', (global, actions, payload): ActionReturnType => {
@@ -269,28 +307,23 @@ addActionHandler('setAudioPlayerMuted', (global, actions, payload): ActionReturn
   }, tabId);
 });
 
-addActionHandler('setAudioPlayerOrigin', (global, actions, payload): ActionReturnType => {
-  const {
-    origin, tabId = getCurrentTabId(),
-  } = payload;
-
-  return updateTabState(global, {
-    audioPlayer: {
-      ...selectTabState(global, tabId).audioPlayer,
-      origin,
-    },
-  }, tabId);
-});
-
 addActionHandler('closeAudioPlayer', (global, actions, payload): ActionReturnType => {
   const { tabId = getCurrentTabId() } = payload || {};
   const tabState = selectTabState(global, tabId);
+
+  if (tabId === getCurrentTabId()) {
+    stopPlayback();
+    clearMediaSession();
+  }
+
   return updateTabState(global, {
     audioPlayer: {
       playbackRate: tabState.audioPlayer.playbackRate,
       isPlaybackRateActive: tabState.audioPlayer.isPlaybackRateActive,
       isMuted: tabState.audioPlayer.isMuted,
+      source: tabState.audioPlayer.source,
     },
+    isAudioPlaylistModalOpen: undefined,
   }, tabId);
 });
 
@@ -535,6 +568,31 @@ addActionHandler('setShouldPreventComposerAnimation', (global, actions, payload)
   }, tabId);
 });
 
+addActionHandler('setIsRichInputExpanded', (global, actions, payload): ActionReturnType => {
+  const { isRichInputExpanded, tabId = getCurrentTabId() } = payload;
+  return updateTabState(global, {
+    isRichInputExpanded,
+  }, tabId);
+});
+
+addActionHandler('requestRichInputMedia', (global, actions, payload): ActionReturnType => {
+  const { tabId = getCurrentTabId(), ...request } = payload;
+  return updateTabState(global, {
+    requestedRichInputMedia: request,
+  }, tabId);
+});
+
+addTabStateResetterAction('resetRichInputMediaRequest', 'requestedRichInputMedia');
+
+addActionHandler('changeRichMediaUploadBlocking', (global, actions, payload): ActionReturnType => {
+  const { delta, tabId = getCurrentTabId() } = payload;
+  const currentCount = selectTabState(global, tabId).richMediaUploadBlockingCount || 0;
+  const nextCount = Math.max(currentCount + delta, 0);
+  return updateTabState(global, {
+    richMediaUploadBlockingCount: nextCount || undefined,
+  }, tabId);
+});
+
 addActionHandler('openReplyMenu', (global, actions, payload): ActionReturnType => {
   const {
     fromChatId, messageId, quoteText, quoteOffset, tabId = getCurrentTabId(),
@@ -552,17 +610,24 @@ addActionHandler('openReplyMenu', (global, actions, payload): ActionReturnType =
 
 addActionHandler('openForwardMenu', (global, actions, payload): ActionReturnType => {
   const {
-    fromChatId, messageIds, storyId, groupedId, withMyScore, tabId = getCurrentTabId(),
+    fromChatId, messageIds, storyId, audioItem, groupedId, withMyScore, tabId = getCurrentTabId(),
   } = payload;
   let groupedMessageIds;
   if (groupedId) {
     groupedMessageIds = selectMessageIdsByGroupId(global, fromChatId, groupedId);
   }
+  const resolvedMessageIds = groupedMessageIds || messageIds;
+  if (resolvedMessageIds && !selectCanForwardMessages(global, fromChatId, resolvedMessageIds)) return;
+  if (audioItem?.type === 'message' && !selectCanForwardMessages(global, audioItem.chatId, [audioItem.messageId])) {
+    return;
+  }
+
   return updateTabState(global, {
     forwardMessages: {
       fromChatId,
-      messageIds: groupedMessageIds || messageIds,
+      messageIds: resolvedMessageIds,
       storyId,
+      audioItem,
       withMyScore,
     },
     isShareMessageModalShown: true,
@@ -604,6 +669,13 @@ addActionHandler('setForwardNoCaptions', (global, actions, payload): ActionRetur
       noAuthors: noCaptions, // On other clients `noAuthors` updates together with `noCaptions`
     },
   }, tabId);
+});
+
+addActionHandler('clearAudioPendingSend', (global, actions, payload): ActionReturnType => {
+  const { tabId = getCurrentTabId() } = payload || {};
+  const { audioPendingSend, ...forwardMessages } = selectTabState(global, tabId).forwardMessages;
+
+  return updateTabState(global, { forwardMessages }, tabId);
 });
 
 addActionHandler('exitForwardMode', (global, actions, payload): ActionReturnType => {
@@ -761,6 +833,8 @@ addActionHandler('openPollModal', (global, actions, payload): ActionReturnType =
     isQuiz,
     tabId = getCurrentTabId(),
   } = payload;
+  const replyInfo = selectDraft(global, chatId, threadId ?? MAIN_THREAD_ID)?.replyInfo;
+  if (replyInfo?.type === 'ephemeral') return;
 
   return updateTabState(global, {
     pollModal: {
@@ -775,53 +849,28 @@ addTabStateResetterAction('closePollModal', 'pollModal');
 
 addActionHandler('openTodoListModal', (global, actions, payload): ActionReturnType => {
   const {
-    chatId, messageId, forNewTask, tabId = getCurrentTabId(),
+    chatId, messageId, forNewTask, initialCheckList, tabId = getCurrentTabId(),
   } = payload;
+  const currentMessageList = selectCurrentMessageList(global, tabId);
+  if (!messageId && currentMessageList?.chatId === chatId) {
+    const replyInfo = selectDraft(global, chatId, currentMessageList.threadId)?.replyInfo;
+    if (replyInfo?.type === 'ephemeral') return;
+  }
 
   return updateTabState(global, {
     todoListModal: {
       chatId,
       messageId,
       forNewTask,
+      initialCheckList,
     },
   }, tabId);
 });
 
 addTabStateResetterAction('closeTodoListModal', 'todoListModal');
 
-addActionHandler('checkVersionNotification', (global, actions): ActionReturnType => {
-  /** [crmchat] Disable version notification */
-  return;
-  /*
-  if (CHANGELOG_DATETIME && Date.now() > CHANGELOG_DATETIME + VERSION_NOTIFICATION_DURATION) {
-    return;
-  }
-
-  const currentVersion = APP_VERSION.split('.').slice(0, 2).join('.');
-  const { serviceNotifications } = global;
-
-  if (serviceNotifications.find(({ version }) => version === currentVersion)) {
-    return;
-  }
-
-  const message: Omit<ApiMessage, 'id'> = {
-    chatId: SERVICE_NOTIFICATIONS_USER_ID,
-    date: getServerTime(),
-    content: {
-      text: parseHtmlAsFormattedText(versionNotification, true),
-    },
-    isOutgoing: false,
-  };
-
-  actions.createServiceNotification({
-    message: message as ApiMessage,
-    version: currentVersion,
-  });
-  */
-});
-
 addActionHandler('createServiceNotification', (global, actions, payload): ActionReturnType => {
-  const { message, version } = payload;
+  const { message } = payload;
   const { serviceNotifications } = global;
 
   const maxId = Math.max(
@@ -838,7 +887,6 @@ addActionHandler('createServiceNotification', (global, actions, payload): Action
   const serviceNotification = {
     id,
     message,
-    version,
     isUnread: true,
   };
 
@@ -927,35 +975,39 @@ addActionHandler('closeChatLanguageModal', (global, actions, payload): ActionRet
   }, tabId);
 });
 
-addActionHandler('openInstantView', (global, actions, payload): ActionReturnType => {
-  const { webPageId, tabId = getCurrentTabId() } = payload;
+addActionHandler('copySelectedMessages', (global, actions, payload): ActionReturnType => {
+  const { shouldNotify, tabId = getCurrentTabId() } = payload || {};
+  const tabState = selectTabState(global, tabId);
+  const selectedMessages = tabState.selectedMessages;
+  const messageList = selectCurrentMessageList(global, tabId);
+  if (!selectedMessages?.messageIds.length || !messageList || messageList.chatId !== selectedMessages.chatId) {
+    if (shouldNotify) actions.showNotification({ message: { key: 'GeneralError' }, tabId });
+    return;
+  }
 
-  return updateTabState(global, {
-    instantViewModal: { webPageId },
+  const { chatId, messageIds } = selectedMessages;
+  copyTextForMessages({
+    request: {
+      type: 'messages',
+      chatId,
+      threadId: messageList.threadId,
+      messageListType: messageList.type,
+      messageIds,
+      withSenderHeaders: true,
+    },
+    shouldNotify,
   }, tabId);
 });
 
-addTabStateResetterAction('closeInstantView', 'instantViewModal');
-
-addActionHandler('copySelectedMessages', (global, actions, payload): ActionReturnType => {
-  const { tabId = getCurrentTabId() } = payload || {};
-  const tabState = selectTabState(global, tabId);
-  if (!tabState.selectedMessages) {
-    return;
-  }
-
-  const { chatId, messageIds } = tabState.selectedMessages;
-  copyTextForMessages(global, chatId, messageIds);
-});
-
 addActionHandler('copyMessagesByIds', (global, actions, payload): ActionReturnType => {
-  const { messageIds, tabId = getCurrentTabId() } = payload;
-  const chat = selectCurrentChat(global, tabId);
-  if (!messageIds || messageIds.length === 0 || !chat) {
+  const { tabId = getCurrentTabId() } = payload;
+  const { request } = payload;
+  if (request.type === 'messages' && !request.messageIds.length) {
+    if (payload.shouldNotify) actions.showNotification({ message: { key: 'GeneralError' }, tabId });
     return;
   }
 
-  copyTextForMessages(global, chat.id, messageIds);
+  copyTextForMessages(payload, tabId);
 });
 
 addActionHandler('openOneTimeMediaModal', (global, actions, payload): ActionReturnType => {
@@ -970,6 +1022,16 @@ addActionHandler('openOneTimeMediaModal', (global, actions, payload): ActionRetu
 
 addActionHandler('closeOneTimeMediaModal', (global, actions, payload): ActionReturnType => {
   const { tabId = getCurrentTabId() } = payload || {};
+
+  const { oneTimeMediaModal } = selectTabState(global, tabId);
+  if (
+    tabId === getCurrentTabId() && oneTimeMediaModal
+    && getPlaybackState().trackKey === makeMessageTrackKeyFrom(oneTimeMediaModal.message)
+  ) {
+    stopPlayback();
+    clearMediaSession();
+  }
+
   global = updateTabState(global, {
     oneTimeMediaModal: undefined,
   }, tabId);
@@ -1072,39 +1134,30 @@ addActionHandler('closeSuggestedPostApprovalModal', (global, actions, payload): 
   }, tabId);
 });
 
-function copyTextForMessages(global: GlobalState, chatId: string, messageIds: number[]) {
-  const { type: messageListType, threadId } = selectCurrentMessageList(global) || {};
-  const lang = getTranslationFn();
+function copyTextForMessages(
+  payload: { request: MessageCopyRequest; shouldNotify?: boolean; textFormat?: ClipboardTextFormat },
+  tabId: number,
+) {
+  const { showNotification } = getActions();
+  const { request, shouldNotify, textFormat } = payload;
+  const messageList = {
+    chatId: request.chatId,
+    threadId: request.threadId,
+    type: request.messageListType,
+  };
 
-  const chat = selectChat(global, chatId);
+  const contentPromise = loadBundle(Bundles.Editor).then((bundle) => bundle.buildMessageCopyContent(
+    messageList,
+    request,
+    tabId,
+  ));
 
-  const chatMessages = messageListType === 'scheduled'
-    ? selectChatScheduledMessages(global, chatId)
-    : selectChatMessages(global, chatId);
-
-  if (!chat || !chatMessages || !threadId) return;
-
-  const messages = messageIds
-    .map((id) => chatMessages[id])
-    .filter((message) => selectAllowedMessageActionsSlow(global, message, threadId).canCopy)
-    .sort((message1, message2) => message1.id - message2.id);
-
-  const resultHtml: string[] = [];
-  const resultText: string[] = [];
-
-  messages.forEach((message) => {
-    const sender = isChatChannel(chat) ? chat : selectSender(global, message);
-    const senderTitle = `> ${sender ? getPeerTitle(lang, sender) : message.forwardInfo?.hiddenUserName || ''}:`;
-    const statefulContent = getMessageStatefulContent(global, message);
-
-    resultHtml.push(senderTitle);
-    resultHtml.push(`${renderMessageSummaryHtml(lang, message)}\n`);
-
-    resultText.push(senderTitle);
-    resultText.push(`${getMessageSummaryText(lang, message, statefulContent, false, 0, true)}\n`);
-  });
-
-  copyHtmlToClipboard(resultHtml.join('\n'), resultText.join('\n'));
+  void copyTextToClipboardFromPromise(
+    contentPromise,
+    shouldNotify ? () => showNotification({ message: { key: 'TextCopied' }, tabId }) : undefined,
+    shouldNotify ? () => showNotification({ message: { key: 'GeneralError' }, tabId }) : undefined,
+    textFormat,
+  );
 }
 
 addActionHandler('openDeleteMessageModal', (global, actions, payload): ActionReturnType => {

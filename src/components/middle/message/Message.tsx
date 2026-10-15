@@ -45,12 +45,13 @@ import type {
 } from '../../../types';
 import type { Signal } from '../../../util/signals';
 import { MAIN_THREAD_ID } from '../../../api/types';
-import { AudioOrigin } from '../../../types';
 
 import { EMOJI_STATUS_LOOP_LIMIT, MESSAGE_APPEARANCE_DELAY } from '../../../config';
 import {
   areReactionsEmpty,
+  extractMessageText,
   getAllowedAttachmentOptions,
+  getCanReplyToEphemeralMessage,
   getIsDownloading,
   getMainUsername,
   getMessageContent,
@@ -68,18 +69,20 @@ import {
   isChatPublic,
   isGeoLiveExpired,
   isMessageLocal,
+  isMessageLocalOnly,
   isMessageTranslatable,
   isOwnMessage,
   isReplyToMessage,
   isSystemBot,
 } from '../../../global/helpers';
 import { getPeerFullTitle, getPeerTitle } from '../../../global/helpers/peers';
-import { getMessageReplyInfo, getStoryReplyInfo } from '../../../global/helpers/replies';
+import { getEphemeralReplyInfo, getMessageReplyInfo, getStoryReplyInfo } from '../../../global/helpers/replies';
 import {
   selectActiveDownloads,
   selectAnimatedEmoji,
   selectCanAutoLoadMedia,
   selectCanAutoPlayMedia,
+  selectCanForwardMessage,
   selectCanReplyToMessage,
   selectChat,
   selectChatFullInfo,
@@ -87,9 +90,9 @@ import {
   selectChatTranslations,
   selectCurrentMiddleSearch,
   selectDefaultReaction,
+  selectEphemeralOutgoingStatus,
   selectForwardedSender,
   selectFullWebPageFromMessage,
-  selectIsChatProtected,
   selectIsChatRestricted,
   selectIsChatWithBot,
   selectIsChatWithSelf,
@@ -138,13 +141,11 @@ import { parseTranslationCacheKey } from '../../../util/keys/translationKey';
 import { getServerTime } from '../../../util/serverTime';
 import stopEvent from '../../../util/stopEvent';
 import { isElementInViewport } from '../../../util/visibility/isElementInViewport';
-import { calculateDimensionsForMessageMedia, getStickerDimensions, REM } from '../../common/helpers/mediaDimensions';
+import { getStickerDimensions, REM } from '../../common/helpers/mediaDimensions';
 import renderText from '../../common/helpers/renderText';
 import { getCustomEmojiSize } from '../composer/helpers/customEmoji';
 import { buildContentClassName } from './helpers/buildContentClassName';
-import { calculateAlbumLayout } from './helpers/calculateAlbumLayout';
 import getSingularPaidMedia from './helpers/getSingularPaidMedia';
-import { calculateMediaDimensions, getMinMediaWidth, getMinMediaWidthWithText } from './helpers/mediaDimensions';
 
 import useAppLayout from '../../../hooks/useAppLayout';
 import useContextMenuHandlers from '../../../hooks/useContextMenuHandlers';
@@ -169,6 +170,7 @@ import useOuterHandlers from './hooks/useOuterHandlers';
 
 import Audio from '../../common/Audio';
 import Avatar from '../../common/Avatar';
+import BadgeButton from '../../common/BadgeButton';
 import CustomEmoji from '../../common/CustomEmoji';
 import Document from '../../common/Document';
 import DotAnimation from '../../common/DotAnimation';
@@ -183,7 +185,6 @@ import PeerColorWrapper from '../../common/PeerColorWrapper';
 import RankBadge from '../../common/RankBadge';
 import ReactionStaticEmoji from '../../common/reactions/ReactionStaticEmoji';
 import Sparkles from '../../common/Sparkles';
-import TopicChip from '../../common/TopicChip';
 import { animateSnap } from '../../main/visualEffects/SnapEffectContainer';
 import Button from '../../ui/Button';
 import ConfirmDialog from '../../ui/ConfirmDialog';
@@ -261,6 +262,7 @@ type StateProps = {
   canShowSender: boolean;
   originSender?: ApiPeer;
   botSender?: ApiUser;
+  ephemeralBot?: ApiUser;
   shouldHideReply?: boolean;
   replyMessage?: ApiMessage;
   replyMessageSender?: ApiPeer;
@@ -273,7 +275,7 @@ type StateProps = {
   uploadProgress?: number;
   isInDocumentGroup: boolean;
   isProtected?: boolean;
-  isChatProtected?: boolean;
+  canForward?: boolean;
   isFocused?: boolean;
   focusDirection?: FocusDirection;
   focusedQuote?: string;
@@ -318,7 +320,6 @@ type StateProps = {
   isPremium: boolean;
   senderChatMember?: ApiChatMember;
   messageTopic?: ApiTopic;
-  hasTopicChip?: boolean;
   chatTranslations?: ChatTranslatedMessages;
   areTranslationsEnabled?: boolean;
   shouldDetectChatLanguage?: boolean;
@@ -365,8 +366,8 @@ type QuickReactionPosition =
 
 const NBSP = '\u00A0';
 const QUICK_REACTION_SIZE = 1.75 * REM;
-const EXTRA_SPACE_FOR_REACTIONS = 2.25 * REM;
 const MAX_REASON_LENGTH = 200;
+const MIN_MESSAGE_LENGTH_FOR_WIDE_MEDIA = 40;
 
 const Message = ({
   message,
@@ -392,6 +393,7 @@ const Message = ({
   canShowSender,
   originSender,
   botSender,
+  ephemeralBot,
   isThreadTop,
   shouldHideReply,
   replyMessage,
@@ -406,7 +408,7 @@ const Message = ({
   isInDocumentGroup,
   isLoadingComments,
   isProtected,
-  isChatProtected,
+  canForward,
   isFocused,
   focusDirection,
   focusedQuote,
@@ -450,7 +452,6 @@ const Message = ({
   memoFirstUnreadIdRef,
   senderChatMember,
   messageTopic,
-  hasTopicChip,
   chatTranslations,
   areTranslationsEnabled,
   shouldDetectChatLanguage,
@@ -517,6 +518,8 @@ const Message = ({
     isTypingDraft, previousLocalId, fromRank,
   } = message;
 
+  const isLocalOnly = isMessageLocalOnly(message);
+
   const [isTranscriptionHidden, setIsTranscriptionHidden] = useState(false);
   const [isPlayingSnapAnimation, setIsPlayingSnapAnimation] = useState(false);
   const [isPlayingDeleteAnimation, setIsPlayingDeleteAnimation] = useState(false);
@@ -527,12 +530,13 @@ const Message = ({
   const [declineReason, setDeclineReason] = useState('');
   const { isMobile, isTouchScreen } = useAppLayout();
 
-  useOnIntersect(bottomMarkerRef, isTypingDraft ? undefined : observeIntersectionForBottom);
+  useOnIntersect(bottomMarkerRef, isTypingDraft || isLocalOnly ? undefined : observeIntersectionForBottom);
 
   const {
     isContextMenuOpen,
     contextMenuAnchor,
     contextMenuTarget,
+    isContextMenuAltKeyPressed,
     handleBeforeContextMenu,
     handleContextMenu: onContextMenu,
     handleContextMenuClose,
@@ -551,7 +555,7 @@ const Message = ({
     }
   }, [isContextMenuOpen, disableContextMenuHint]);
 
-  const noAppearanceAnimation = appearanceOrder <= 0;
+  const noAppearanceAnimation = appearanceOrder <= 0 || message.shouldSkipTypingAnimation;
   const [isShown, markShown] = useFlag(noAppearanceAnimation);
   useEffect(() => {
     if (noAppearanceAnimation) {
@@ -565,7 +569,7 @@ const Message = ({
   useShowTransition({
     ref,
     isOpen: isShown || isJustAdded,
-    noMountTransition: noAppearanceAnimation && !isJustAdded,
+    noMountTransition: message.shouldSkipTypingAnimation || (noAppearanceAnimation && !isJustAdded),
     className: false,
   });
 
@@ -578,13 +582,18 @@ const Message = ({
   const isLocal = isMessageLocal(message);
   const isOwn = isOwnMessage(message);
   const isScheduled = messageListType === 'scheduled' || message.isScheduled;
+  const messageReplyInfo = getMessageReplyInfo(message) || getEphemeralReplyInfo(message);
+  const isEphemeralReply = messageReplyInfo?.type === 'ephemeral';
+  const storyReplyInfo = getStoryReplyInfo(message);
   const readMetricsMessage = album?.mainMessage || message;
   const canReportReadMetrics = messageListType === 'thread'
     && threadId === MAIN_THREAD_ID
     && !isQuickPreview
     && !isLocal
+    && !isLocalOnly
     && readMetricsMessage.viewsCount !== undefined;
-  const hasMessageReply = isReplyToMessage(message) && !shouldHideReply;
+  const hasMessageReply = isReplyToMessage(message) && !shouldHideReply
+    && (!isEphemeralReply || Boolean(replyMessage));
 
   useMessageReadMetrics({
     messageRef: ref,
@@ -605,9 +614,6 @@ const Message = ({
     action, game, storyData, giveaway,
     giveawayResults, todo, dice,
   } = getMessageContent(message);
-
-  const messageReplyInfo = getMessageReplyInfo(message);
-  const storyReplyInfo = getStoryReplyInfo(message);
 
   const withVoiceTranscription = Boolean(!isTranscriptionHidden && (isTranscriptionError || transcribedText));
 
@@ -642,8 +648,6 @@ const Message = ({
     && !isInDocumentGroupNotLast
     && !isStoryMention
   );
-  const canForward = isChannel && !isScheduled && message.isForwardingAllowed
-    && !isChatProtected;
   const canFocus = Boolean(isPinnedList
     || (forwardInfo
       && (forwardInfo.isChannelPost || isChatWithSelf || isRepliesChat || isAnonymousForwards)
@@ -653,11 +657,12 @@ const Message = ({
   const hasFactCheck = Boolean(factCheck?.text);
 
   const hasForwardedCustomShape = asForwarded && isCustomShape;
-  const hasSubheader = hasTopicChip || hasMessageReply || hasStoryReply || hasForwardedCustomShape
+  const hasSubheader = message.isEphemeral
+    || hasMessageReply || hasStoryReply || hasForwardedCustomShape
     || Boolean(isShowingSummary && summary?.text);
 
   const selectMessage = useLastCallback((e?: React.MouseEvent<HTMLDivElement, MouseEvent>, groupedId?: string) => {
-    if (isAccountFrozen) return;
+    if (isAccountFrozen || message.isEphemeral) return;
     toggleMessageSelection({
       messageId,
       groupedId,
@@ -704,6 +709,7 @@ const Message = ({
     quickReactionRef,
     isInDocumentGroupNotLast,
     getIsMessageListReady,
+    message.isEphemeral,
   );
 
   const {
@@ -727,7 +733,6 @@ const Message = ({
     handleFocus,
     handleFocusForwarded,
     handleDocumentGroupSelectAll,
-    handleTopicChipClick,
     handleStoryClick,
   } = useInnerHandlers({
     lang: oldLang,
@@ -744,7 +749,6 @@ const Message = ({
     senderPeer,
     botSender,
     guestFromSender,
-    messageTopic,
     isTranslatingChat: Boolean(requestedChatTranslationLanguage),
     story: replyStory && 'content' in replyStory ? replyStory : undefined,
     isReplyPrivate,
@@ -793,14 +797,20 @@ const Message = ({
   useEffect(() => {
     const element = ref.current;
     const isPartialAlbumDelete = message.isInAlbum && album?.messages.some((msg) => !msg.isDeleting);
-    if (message.isDeleting && element && !isPartialAlbumDelete) {
-      if (animateSnap(element)) {
-        setIsPlayingSnapAnimation(true);
-      } else {
-        setIsPlayingDeleteAnimation(true);
-      }
+    if (!element || isPartialAlbumDelete) return;
+
+    if (!message.isDeleting) {
+      setIsPlayingSnapAnimation(false);
+      setIsPlayingDeleteAnimation(false);
+      return;
     }
-  // eslint-disable-next-line react-hooks-static-deps/exhaustive-deps -- Only start animation on `isDeleting` change
+
+    if (animateSnap(element)) {
+      setIsPlayingSnapAnimation(true);
+    } else {
+      setIsPlayingDeleteAnimation(true);
+    }
+  // eslint-disable-next-line react-hooks-static-deps/exhaustive-deps -- Synchronize animation on `isDeleting` changes
   }, [message.isDeleting]);
 
   const textMessage = album?.hasMultipleCaptions ? undefined : (album?.captionMessage || message);
@@ -811,7 +821,7 @@ const Message = ({
     'Message message-list-item',
     isFirstInGroup && 'first-in-group',
     isProtected && 'hide-on-print',
-    isProtected && !hasTextContent ? 'is-protected' : 'allow-selection',
+    isProtected ? 'is-protected' : 'allow-selection',
     isLastInGroup && 'last-in-group',
     isFirstInDocumentGroup && 'first-in-document-group',
     isLastInDocumentGroup && 'last-in-document-group',
@@ -842,7 +852,8 @@ const Message = ({
   const text = textMessage && getMessageContent(textMessage).text;
   const isInvertedMedia = Boolean(message.isInvertedMedia);
 
-  const { replyToMsgId, replyToPeerId } = messageReplyInfo || {};
+  const replyToMsgId = messageReplyInfo?.replyToMsgId;
+  const replyToPeerId = messageReplyInfo?.type === 'message' ? messageReplyInfo.replyToPeerId : undefined;
   const { peerId: storyReplyPeerId, storyId: storyReplyId } = storyReplyInfo || {};
 
   useEffect(() => {
@@ -861,8 +872,9 @@ const Message = ({
     }
   }, [dice, memoFirstUnreadIdRef, messageId, isLocal]);
 
+  const textForLanguageDetection = useMemo(() => textMessage && extractMessageText(textMessage)?.text, [textMessage]);
   const detectedLanguage = useTextLanguage(
-    text?.text,
+    textForLanguageDetection,
     !(areTranslationsEnabled && shouldDetectChatLanguage) || isTypingDraft,
     getIsMessageListReady,
   );
@@ -876,13 +888,14 @@ const Message = ({
   const translationLanguageForHook = parsedManualTranslation?.languageCode || requestedChatTranslationLanguage;
   const translationToneForHook = parsedManualTranslation?.tone || requestedTranslationTone;
 
-  const { isPending: isTranslationPending, translatedText } = useMessageTranslation(
+  const { isPending: isTranslationPending, translatedText, translatedRichMessage } = useMessageTranslation(
     chatTranslations, chatId, shouldTranslate ? messageId : undefined, translationLanguageForHook,
     translationToneForHook,
   );
   const isSummaryPending = Boolean(summary?.isPending);
   const isNewTextPending = isTranslationPending || isSummaryPending;
   const previousTranslatedText = usePreviousDeprecated(translatedText, Boolean(shouldTranslate));
+  const previousTranslatedRichMessage = usePreviousDeprecated(translatedRichMessage, Boolean(shouldTranslate));
 
   useEffectWithPrevDeps(([prevIsShowingSummary]) => {
     if (summary?.text || (prevIsShowingSummary && !isShowingSummary)) {
@@ -890,7 +903,9 @@ const Message = ({
     }
   }, [isShowingSummary, summary?.text]);
 
-  const currentTranslatedText = translatedText || previousTranslatedText;
+  const currentTranslatedText = shouldTranslate ? translatedText || previousTranslatedText : undefined;
+  const currentTranslatedRichMessage = shouldTranslate
+    ? translatedRichMessage || (isTranslationPending !== false ? previousTranslatedRichMessage : undefined) : undefined;
 
   const phoneCall = action?.type === 'phoneCall' ? action : undefined;
 
@@ -904,7 +919,8 @@ const Message = ({
   const withCommentButton = (commentsThreadInfo || isLocalWithCommentButton)
     && !isInDocumentGroupNotLast && messageListType === 'thread'
     && !noComments;
-  const withQuickReactionButton = !isTouchScreen && !phoneCall && !isInSelectMode && defaultReaction
+  const withQuickReactionButton = !message.isEphemeral
+    && !isTouchScreen && !phoneCall && !isInSelectMode && defaultReaction
     && !isInDocumentGroupNotLast && !isStoryMention && !hasTtl && !isAccountFrozen;
 
   const hasOutsideReactions = !withVoiceTranscription && hasReactions
@@ -919,7 +935,11 @@ const Message = ({
     theme,
   });
 
-  const contentClassName = buildContentClassName(message, album, {
+  const hasWideMedia = Boolean(
+    (photo || video || isAlbum || invoice?.extendedMedia || invoice?.photo)
+    && ((text?.text.length || 0) > MIN_MESSAGE_LENGTH_FOR_WIDE_MEDIA || isMediaWithCommentButton),
+  );
+  const contentClassName = buildClassName(buildContentClassName(message, album, {
     poll,
     webPage,
     hasSubheader,
@@ -937,7 +957,7 @@ const Message = ({
     withVoiceTranscription,
     peerColorClass,
     hasOutsideReactions,
-  });
+  }), hasWideMedia && 'with-wide-media');
 
   const withAppendix = contentClassName.includes('has-appendix');
   const emojiSize = getCustomEmojiSize(text?.emojiOnlyCount);
@@ -980,7 +1000,7 @@ const Message = ({
     replyToMsgId,
     replyMessage,
     message.id,
-    shouldHideReply || isReplyPrivate,
+    shouldHideReply || isReplyPrivate || isEphemeralReply,
   );
 
   useEnsureStory(
@@ -1008,7 +1028,7 @@ const Message = ({
     || undefined;
 
   useEffect(() => {
-    if (isTypingDraft) {
+    if (isTypingDraft || isLocalOnly) {
       return;
     }
 
@@ -1053,6 +1073,7 @@ const Message = ({
     isQuickPreview,
     isOwn,
     isTypingDraft,
+    isLocalOnly,
     markMessageListRead,
     messageId,
     memoFirstUnreadIdRef,
@@ -1062,80 +1083,22 @@ const Message = ({
     message.wasTypingDraft,
   ]);
 
-  const albumLayout = useMemo(() => {
-    return isAlbum
-      ? calculateAlbumLayout(isOwn, Boolean(noAvatars), album, isMobile)
-      : undefined;
-  }, [isAlbum, isOwn, noAvatars, album, isMobile]);
-
   const extraPadding = asForwarded && !isCustomShape ? 28 : 0;
 
   const sizeCalculations = useMemo(() => {
-    let calculatedWidth;
-    let contentWidth: number | undefined;
     let style = '';
-    let reactionsMaxWidth;
 
-    if (!isAlbum && (photo || video || invoice?.extendedMedia)) {
-      let width: number | undefined;
-      if (photo || video) {
-        const media = (photo || video);
-        if (media && !isRoundVideo) {
-          width = calculateMediaDimensions({
-            media,
-            isOwn,
-            asForwarded,
-            noAvatars,
-            isMobile,
-          }).width;
-        }
-      } else if (invoice?.extendedMedia && (
-        invoice.extendedMedia.width && invoice.extendedMedia.height
-      )) {
-        const { width: previewWidth, height: previewHeight } = invoice.extendedMedia;
-        width = calculateDimensionsForMessageMedia({
-          width: previewWidth,
-          height: previewHeight,
-          fromOwnMessage: isOwn,
-          asForwarded,
-          noAvatars,
-          isMobile,
-        }).width;
-      }
-
-      if (width) {
-        if (width < getMinMediaWidthWithText(isMobile)) {
-          contentWidth = width;
-        }
-        calculatedWidth = Math.max(getMinMediaWidth(text?.text, isMobile, isMediaWithCommentButton), width);
-      }
-    } else if (albumLayout) {
-      const minWidth = getMinMediaWidth(text?.text, isMobile, isMediaWithCommentButton);
-      calculatedWidth = Math.max(minWidth, albumLayout.containerStyle.width);
-    }
-
-    if (calculatedWidth) {
-      style = `width: ${calculatedWidth}px`;
-      reactionsMaxWidth = calculatedWidth + EXTRA_SPACE_FOR_REACTIONS;
-    } else if (sticker && !hasSubheader) {
+    if (sticker && !hasSubheader) {
       const { width } = getStickerDimensions(sticker, isMobile);
       style = `width: ${width + extraPadding}px`;
-      reactionsMaxWidth = width + EXTRA_SPACE_FOR_REACTIONS;
     }
 
-    return {
-      contentWidth, style, reactionsMaxWidth,
-    };
+    return style;
   }, [
-    albumLayout, asForwarded, extraPadding, hasSubheader, invoice?.extendedMedia, isAlbum, isMediaWithCommentButton,
-    isMobile, isOwn, noAvatars, photo, sticker, text?.text, video, isRoundVideo,
+    extraPadding, hasSubheader, isMobile, sticker,
   ]);
 
-  const {
-    contentWidth, style: sizeStyles, reactionsMaxWidth,
-  } = sizeCalculations;
-
-  const contentStyle = buildStyle(peerColorStyle, sizeStyles);
+  const contentStyle = buildStyle(peerColorStyle, sizeCalculations);
 
   const handleTypingAnimationEnd = useLastCallback(() => {
     if (!isTypingDraft || !previousLocalId) {
@@ -1152,10 +1115,12 @@ const Message = ({
       return (
         <MessageRichText
           message={textMessage}
+          forcedRichMessage={requestedTranslationLanguage ? currentTranslatedRichMessage : undefined}
           isOwn={isOwn}
           noAvatars={noAvatars}
           canAutoLoadMedia={canAutoLoadMedia}
           isProtected={isProtected}
+          noPlaylist={isScheduled}
           theme={theme}
           observeIntersectionForLoading={observeIntersectionForLoading}
           observeIntersectionForPlaying={observeIntersectionForPlaying}
@@ -1184,6 +1149,7 @@ const Message = ({
         maxTimestamp={maxTimestamp}
         threadId={threadId}
         shouldAnimateTyping={isTypingDraft}
+        noInitialTypingAnimation={message.shouldSkipTypingAnimation}
         canAnimateTextStreaming={canAnimateTextStreaming}
         onTypingAnimationEnd={handleTypingAnimationEnd}
       />
@@ -1246,7 +1212,7 @@ const Message = ({
           withQuickReactionButton && quickReactionPosition === 'in-meta' ? renderQuickReactionButton : undefined
         }
         availableReactions={availableReactions}
-        isTranslated={Boolean(requestedTranslationLanguage ? currentTranslatedText : undefined)}
+        isTranslated={Boolean(requestedTranslationLanguage && (currentTranslatedText || currentTranslatedRichMessage))}
         effectEmoji={effect?.emoticon}
         onClick={handleMetaClick}
         onEffectClick={handleEffectClick}
@@ -1290,18 +1256,31 @@ const Message = ({
       outgoingStatus && 'with-outgoing-icon',
     );
     const shouldReadMedia = !hasTtl || !isOwn || isChatWithSelf;
+    let ephemeralBotName: string | undefined;
+    if (isLocalOnly && message.isOutgoing) {
+      if (!ephemeralBot) {
+        ephemeralBotName = lang('Bot');
+      } else if (ephemeralBot.hasUsername) {
+        ephemeralBotName = `@${getMainUsername(ephemeralBot)}`;
+      } else {
+        ephemeralBotName = getPeerFullTitle(oldLang, ephemeralBot);
+      }
+    }
 
     return (
       <div className={className} onDoubleClick={handleContentDoubleClick} dir="auto">
         {!asForwarded && shouldRenderSenderName() && renderSenderName()}
         {hasSubheader && (
           <div className="message-subheader">
-            {hasTopicChip && (
-              <TopicChip
-                topic={messageTopic}
-                onClick={handleTopicChipClick}
-                className="message-topic"
-              />
+            {message.isEphemeral && (
+              <BadgeButton className="ephemeral-header">
+                <Icon name="eye-outline" />
+                <span dir="auto">
+                  {message.isOutgoing && isLocalOnly
+                    ? lang('EphemeralOnlyVisibleToBot', { bot: ephemeralBotName! })
+                    : lang('EphemeralOnlyVisible')}
+                </span>
+              </BadgeButton>
             )}
             {hasForwardedCustomShape && (
               <div className="forward-custom-shape-subheader">
@@ -1326,7 +1305,7 @@ const Message = ({
                 requestedChatTranslationTone={requestedTranslationTone}
                 observeIntersectionForLoading={observeIntersectionForLoading}
                 observeIntersectionForPlaying={observeIntersectionForPlaying}
-                onClick={handleReplyClick}
+                onClick={message.isEphemeral ? undefined : handleReplyClick}
               />
             )}
             {hasStoryReply && (
@@ -1429,7 +1408,9 @@ const Message = ({
           <Audio
             theme={theme}
             message={message}
-            origin={AudioOrigin.Inline}
+            variant="inline"
+            threadId={threadId}
+            noPlaylist={isScheduled}
             uploadProgress={uploadProgress}
             isSelectable={isInDocumentGroup}
             isSelected={isSelected}
@@ -1556,7 +1537,6 @@ const Message = ({
             isInSelectMode={isInSelectMode}
             isSelected={isSelected}
             theme={theme}
-            forcedWidth={contentWidth}
           />
         )}
         {location && (
@@ -1630,7 +1610,6 @@ const Message = ({
         noAvatars={noAvatars}
         canAutoLoad={canAutoLoadMedia}
         canAutoPlay={canAutoPlayMedia}
-        asForwarded={asForwarded}
         isDownloading={isDownloading}
         isProtected={isProtected}
         theme={theme}
@@ -1654,7 +1633,6 @@ const Message = ({
         {isAlbum && observeIntersectionForLoading && (
           <Album
             album={album}
-            albumLayout={albumLayout!}
             observeIntersection={observeIntersectionForLoading}
             isOwn={isOwn}
             isProtected={isProtected}
@@ -1664,20 +1642,16 @@ const Message = ({
         )}
         {!isAlbum && photo && (
           <Photo
-            messageText={text?.text}
             photo={photo}
             isOwn={isOwn}
             observeIntersection={observeIntersectionForLoading}
-            noAvatars={noAvatars}
             canAutoLoad={canAutoLoadMedia}
             uploadProgress={uploadProgress}
             shouldAffectAppendix={hasCustomAppendix}
             isDownloading={isDownloading}
             isProtected={isProtected}
-            asForwarded={asForwarded}
             theme={theme}
             isMediaNsfw={isMediaNsfw}
-            forcedWidth={contentWidth}
             onClick={handlePhotoMediaClick}
             onCancelUpload={handleCancelUpload}
           />
@@ -1685,17 +1659,13 @@ const Message = ({
         {!isAlbum && video && !isRoundVideo && (
           <Video
             video={video}
-            isOwn={isOwn}
             observeIntersectionForLoading={observeIntersectionForLoading}
             observeIntersectionForPlaying={observeIntersectionForPlaying}
-            forcedWidth={contentWidth}
-            noAvatars={noAvatars}
             canAutoLoad={canAutoLoadMedia}
             canAutoPlay={canAutoPlayMedia}
             uploadProgress={uploadProgress}
             isDownloading={isDownloading}
             isProtected={isProtected}
-            asForwarded={asForwarded}
             isMediaNsfw={isMediaNsfw}
             lastPlaybackTimestamp={lastPlaybackTimestamp}
             onClick={handleVideoMediaClick}
@@ -1719,7 +1689,7 @@ const Message = ({
   function shouldRenderSenderName() {
     const media = photo || video || location || paidMedia;
     return !(isCustomShape && !hasViaSender) && (
-      (withSenderName && (!media || hasTopicChip)) || asForwarded || viaBotId
+      (withSenderName && !media) || asForwarded || viaBotId
       || (guestChatViaId && isFirstInGroup) || forceSenderName
     ) && !isInDocumentGroupNotFirst && !(hasMessageReply && isCustomShape);
   }
@@ -1749,7 +1719,7 @@ const Message = ({
   });
 
   const handleLocalInlineButtonClick = useLastCallback((button: ApiKeyboardButton) => {
-    if (button.type === 'openThread') {
+    if (button.action.type === 'openThread') {
       openThread({
         chatId,
         threadId: messageTopic!.id,
@@ -1757,8 +1727,8 @@ const Message = ({
       return;
     }
 
-    if (button.type === 'suggestedMessage') {
-      if (button.buttonType === 'approve') {
+    if (button.action.type === 'suggestedMessage') {
+      if (button.action.buttonType === 'approve') {
         openSuggestedPostApprovalModal({
           chatId,
           messageId: message.id,
@@ -1766,7 +1736,7 @@ const Message = ({
         return;
       }
 
-      if (button.buttonType === 'decline') {
+      if (button.action.buttonType === 'decline') {
         openDeclineDialog();
         return;
       }
@@ -1774,7 +1744,7 @@ const Message = ({
       clickSuggestedMessageButton({
         chatId,
         messageId: message.id,
-        button,
+        button: { ...button, action: button.action },
       });
       return;
     }
@@ -1810,6 +1780,22 @@ const Message = ({
     const guestFromSenderTitle = guestFromSender ? getPeerTitle(oldLang, guestFromSender) : undefined;
 
     const shouldRenderForwardAvatar = asForwarded && senderPeer;
+    const adminTitle = (!shouldSkipRenderAdminTitle && !signature) ? (forwardInfo?.isLinkedChannelPost ? (
+      <span className="admin-title" dir="auto">{oldLang('DiscussChannel')}</span>
+    ) : message.postAuthorTitle && isGroup && !asForwarded ? (
+      <span className="admin-title" dir="auto">{message.postAuthorTitle}</span>
+    ) : (senderChatMember || fromRank) && !asForwarded ? (
+      <RankBadge
+        chatId={chatId}
+        userId={(senderChatMember?.userId || sender?.id)!}
+        isAdmin={senderChatMember?.isAdmin}
+        isOwner={senderChatMember?.isOwner}
+        rank={senderChatMember?.rank || fromRank}
+        className="admin-title-badge"
+        isClickable
+      />
+    ) : undefined) : undefined;
+
     return (
       <div className="message-title" dir="ltr">
         {(senderTitle || asForwarded) ? (
@@ -1875,23 +1861,9 @@ const Message = ({
           </span>
         )}
         <div className="title-spacer" />
-        {((!shouldSkipRenderAdminTitle && !signature) || canShowSenderBoosts) && (
+        {(adminTitle || canShowSenderBoosts) && (
           <span className="message-title-meta">
-            {(!shouldSkipRenderAdminTitle && !signature) ? (forwardInfo?.isLinkedChannelPost ? (
-              <span className="admin-title" dir="auto">{oldLang('DiscussChannel')}</span>
-            ) : message.postAuthorTitle && isGroup && !asForwarded ? (
-              <span className="admin-title" dir="auto">{message.postAuthorTitle}</span>
-            ) : (senderChatMember || fromRank) && !asForwarded ? (
-              <RankBadge
-                chatId={chatId}
-                userId={(senderChatMember?.userId || sender?.id)!}
-                isAdmin={senderChatMember?.isAdmin}
-                isOwner={senderChatMember?.isOwner}
-                rank={senderChatMember?.rank || fromRank}
-                className="admin-title-badge"
-                isClickable
-              />
-            ) : undefined) : undefined}
+            {adminTitle}
             {canShowSenderBoosts && (
               <span className="sender-boosts" aria-hidden>
                 <Icon name={senderBoosts > 1 ? 'boosts' : 'boost'} />
@@ -1919,21 +1891,17 @@ const Message = ({
     return [
       [
         {
-          type: 'suggestedMessage',
-          buttonType: 'decline',
+          action: { type: 'suggestedMessage', buttonType: 'decline' },
           text: lang('SuggestedPostDecline'),
         },
         {
-          type: 'suggestedMessage',
-          buttonType: 'approve',
+          action: { type: 'suggestedMessage', buttonType: 'approve', disabled: isSuggestedPostExpired },
           text: lang('SuggestedPostApprove'),
-          disabled: isSuggestedPostExpired,
         },
       ],
       [
         {
-          type: 'suggestedMessage',
-          buttonType: 'suggestChanges',
+          action: { type: 'suggestedMessage', buttonType: 'suggestChanges' },
           text: lang('SuggestedPostSuggestChanges'),
         },
       ],
@@ -1947,7 +1915,7 @@ const Message = ({
 
     return [
       [{
-        type: 'openThread',
+        action: { type: 'openThread' },
         text: lang('BotForumContinueThreadButton'),
       }],
     ];
@@ -2081,11 +2049,17 @@ const Message = ({
           {withQuickReactionButton && quickReactionPosition === 'in-content' && renderQuickReactionButton()}
         </div>
         {message.inlineButtons && (
-          <InlineButtons inlineButtons={message.inlineButtons} onClick={handleInlineButtonClick} />
+          <InlineButtons
+            inlineButtons={message.inlineButtons}
+            isReceipt={Boolean(invoice?.receiptMessageId)}
+            isEphemeral={message.isEphemeral}
+            onClick={handleInlineButtonClick}
+          />
         )}
         {additionalInlineButtons && (
           <InlineButtons
             inlineButtons={additionalInlineButtons}
+            isEphemeral={message.isEphemeral}
             onClick={handleLocalInlineButtonClick}
           />
         )}
@@ -2095,7 +2069,6 @@ const Message = ({
             threadId={threadId}
             isOutside
             isCurrentUserPremium={isPremium}
-            maxWidth={reactionsMaxWidth}
             observeIntersection={observeIntersectionForPlaying}
             noRecentReactors={isChannel}
             tags={tags}
@@ -2108,9 +2081,11 @@ const Message = ({
           isOpen={isContextMenuOpen}
           anchor={contextMenuAnchor}
           targetHref={contextMenuTarget?.matches('a[href]') ? (contextMenuTarget as HTMLAnchorElement).href : undefined}
+          isAltKeyPressed={isContextMenuAltKeyPressed}
           message={message}
           album={album}
           messageListType={messageListType}
+          threadId={threadId}
           onClose={handleContextMenuClose}
           onCloseAnimationEnd={handleContextMenuHide}
           repliesThreadInfo={repliesThreadInfo}
@@ -2152,7 +2127,7 @@ export default memo(withGlobal<OwnProps>(
     } = selectTabState(global);
     const {
       message, album, documentGroup, withSenderName, withAvatar, threadId, messageListType,
-      isLastInDocumentGroup, isFirstInGroup, shouldIgnoreSendFocus,
+      isLastInDocumentGroup, shouldIgnoreSendFocus,
     } = ownProps;
     const {
       id, chatId, viaBotId, guestChatViaId, isOutgoing, forwardInfo, transcriptionId, isPinned,
@@ -2184,12 +2159,16 @@ export default memo(withGlobal<OwnProps>(
     const sender = selectSender(global, message);
     const originSender = selectForwardedSender(global, message);
     const botSender = viaBotId ? selectUser(global, viaBotId) : undefined;
+    const ephemeralBot = message.ephemeralBotId ? selectUser(global, message.ephemeralBotId) : undefined;
     const guestFromSender = guestChatViaId ? selectPeer(global, guestChatViaId) : undefined;
     const senderChatMember = sender?.id
       ? (adminMembersById?.[sender?.id] || members?.find((member) => member.userId === sender?.id))
       : undefined;
 
-    const { replyToMsgId, replyToPeerId, replyFrom } = getMessageReplyInfo(message) || {};
+    const replyInfo = getMessageReplyInfo(message) || getEphemeralReplyInfo(message);
+    const replyToMsgId = replyInfo?.replyToMsgId;
+    const replyToPeerId = replyInfo?.type === 'message' ? replyInfo.replyToPeerId : undefined;
+    const replyFrom = replyInfo?.type === 'message' ? replyInfo.replyFrom : undefined;
     const { peerId: storyReplyPeerId, storyId: storyReplyId } = getStoryReplyInfo(message) || {};
 
     const shouldHideReply = replyToMsgId && replyToMsgId === threadId;
@@ -2263,7 +2242,6 @@ export default memo(withGlobal<OwnProps>(
     const hasUnreadReaction = readState?.unreadReactions?.includes(message.id);
     const hasUnreadPollVote = readState?.unreadPollVotes?.includes(message.id);
 
-    const hasTopicChip = threadId === MAIN_THREAD_ID && chat?.isForum && !chat.isBotForum && isFirstInGroup;
     const messageTopic = selectTopicFromMessage(global, message);
 
     const chatTranslations = selectChatTranslations(global, chatId);
@@ -2285,7 +2263,8 @@ export default memo(withGlobal<OwnProps>(
 
     const chatLevel = chat?.boostLevel || 0;
     const transcribeMinLevel = global.appConfig.groupTranscribeLevelMin;
-    const canTranscribeVoice = isPremium || Boolean(transcribeMinLevel && chatLevel >= transcribeMinLevel);
+    const canTranscribeVoice = !message.isEphemeral
+      && (isPremium || Boolean(transcribeMinLevel && chatLevel >= transcribeMinLevel));
 
     const viaBusinessBot = viaBusinessBotId ? selectUser(global, viaBusinessBotId) : undefined;
 
@@ -2303,7 +2282,8 @@ export default memo(withGlobal<OwnProps>(
     const isMediaNsfw = selectIsMediaNsfw(global, message);
     const isReplyMediaNsfw = replyMessage && selectIsMediaNsfw(global, replyMessage);
 
-    const summary = selectMessageSummary(global, chatId, message.id, requestedTranslationLanguage);
+    const summary = !message.isEphemeral
+      ? selectMessageSummary(global, chatId, message.id, requestedTranslationLanguage) : undefined;
 
     const allowedAttachmentOptions = getAllowedAttachmentOptions(chat, chatFullInfo, isChatWithBot);
 
@@ -2314,6 +2294,7 @@ export default memo(withGlobal<OwnProps>(
       canShowSender,
       originSender,
       botSender,
+      ephemeralBot,
       guestFromSender,
       shouldHideReply: shouldHideReply || isReplyToTopicStart,
       replyMessage,
@@ -2325,7 +2306,9 @@ export default memo(withGlobal<OwnProps>(
       storySender,
       isInDocumentGroup,
       isProtected: selectIsMessageProtected(global, message),
-      isChatProtected: selectIsChatProtected(global, chatId),
+      canForward: Boolean(
+        isChannel && messageListType !== 'scheduled' && selectCanForwardMessage(global, message),
+      ),
       isFocused,
       isForwarding,
       reactionMessage,
@@ -2335,13 +2318,13 @@ export default memo(withGlobal<OwnProps>(
       isAnonymousForwards,
       isChannel,
       isGroup,
-      canReply,
+      canReply: message.isEphemeral ? getCanReplyToEphemeralMessage(message) : canReply,
       highlight,
       animatedEmoji,
       animatedCustomEmoji,
-      isInSelectMode: selectIsInSelectMode(global),
-      isSelected,
-      isGroupSelected: (
+      isInSelectMode: !message.isEphemeral && selectIsInSelectMode(global),
+      isSelected: message.isEphemeral ? false : isSelected,
+      isGroupSelected: !message.isEphemeral && (
         Boolean(message.groupedId)
         && !message.isInAlbum
         && selectIsDocumentGroupSelected(global, chatId, message.groupedId)
@@ -2357,9 +2340,9 @@ export default memo(withGlobal<OwnProps>(
       shouldLoopStickers: selectShouldLoopStickers(global),
       repliesThreadInfo,
       availableReactions: global.reactions.availableReactions,
-      defaultReaction: isMessageLocal(message) || messageListType === 'scheduled'
+      defaultReaction: message.isEphemeral || isMessageLocal(message) || messageListType === 'scheduled'
         ? undefined : selectDefaultReaction(global, chatId),
-      hasActiveReactions,
+      hasActiveReactions: message.isEphemeral ? false : hasActiveReactions,
       activeEmojiInteractions,
       hasUnreadReaction,
       hasUnreadPollVote,
@@ -2368,7 +2351,6 @@ export default memo(withGlobal<OwnProps>(
       isPremium,
       senderChatMember,
       messageTopic,
-      hasTopicChip,
       chatTranslations,
       areTranslationsEnabled,
       shouldDetectChatLanguage: selectShouldDetectChatLanguage(global, chatId),
@@ -2385,7 +2367,9 @@ export default memo(withGlobal<OwnProps>(
         && loadingThread?.loadingMessageId === repliesThreadInfo?.originMessageId,
       shouldWarnAboutFiles,
       outgoingStatus: isOutgoing
-        ? selectOutgoingStatus(global, chatId, threadId, message.id, messageListType)
+        ? message.isEphemeral
+          ? selectEphemeralOutgoingStatus(global, chatId, message.id)
+          : selectOutgoingStatus(global, chatId, threadId, message.id, messageListType)
         : undefined,
       uploadProgress: typeof uploadProgress === 'number' ? uploadProgress : undefined,
       focusDirection: isFocused ? focusDirection : undefined,

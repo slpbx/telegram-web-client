@@ -1,13 +1,22 @@
-import type { FC } from '../../../lib/teact/teact';
 import {
-  memo, useCallback, useMemo, useState,
+  memo, useCallback, useMemo, useRef, useState,
 } from '../../../lib/teact/teact';
-import { getActions } from '../../../global';
+import { getActions, getGlobal, getPromiseActions } from '../../../global';
 
 import { SettingsScreens } from '../../../types';
 
+import {
+  selectHasLocalOnlyWalletPhrase, selectIsWalletAvailable, selectWalletLocalOnlyNanos, selectWalletSavedWallets,
+} from '../../../global/selectors';
+import { formatTonShortFromNanos } from '../../../util/formatCurrency';
+import { formatTonAsIcon } from '../../../util/localization/format';
+import { pause } from '../../../util/schedulers';
+
+import useSelector from '../../../hooks/data/useSelector';
 import useAppLayout from '../../../hooks/useAppLayout';
+import useFlag from '../../../hooks/useFlag';
 import useLang from '../../../hooks/useLang';
+import useLastCallback from '../../../hooks/useLastCallback';
 import useMultiClick from '../../../hooks/useMultiClick';
 import useOldLang from '../../../hooks/useOldLang';
 
@@ -16,6 +25,8 @@ import ConfirmDialog from '../../ui/ConfirmDialog';
 import DropdownMenu from '../../ui/DropdownMenu';
 import MenuItem from '../../ui/MenuItem';
 
+const WALLET_CHECK_TIMEOUT = 10000;
+
 type OwnProps = {
   currentScreen: SettingsScreens;
   editedFolderId?: number;
@@ -23,12 +34,12 @@ type OwnProps = {
   onReset: () => void;
 };
 
-const SettingsHeader: FC<OwnProps> = ({
+const SettingsHeader = ({
   currentScreen,
   editedFolderId,
   hasProfileBackground,
   onReset,
-}) => {
+}: OwnProps) => {
   const {
     signOut,
     openDeleteChatFolderModal,
@@ -37,14 +48,46 @@ const SettingsHeader: FC<OwnProps> = ({
 
   const { isMobile } = useAppLayout();
   const [isSignOutDialogOpen, setIsSignOutDialogOpen] = useState(false);
+  const [isCheckingWallets, markCheckingWallets, unmarkCheckingWallets] = useFlag();
+  const walletCheckIdRef = useRef(0);
+  const isWalletAvailable = useSelector(selectIsWalletAvailable);
+  const hasLocalOnlyWalletPhrase = useSelector(selectHasLocalOnlyWalletPhrase);
+  const localOnlyWalletNanos = useSelector(selectWalletLocalOnlyNanos);
+  const savedWallets = useSelector(selectWalletSavedWallets);
+  // A phrase stored only on this device is lost on logout whatever its balance, so the warning does not wait for the sum
+  const hasUnbackedWallet = isWalletAvailable && (hasLocalOnlyWalletPhrase || Boolean(savedWallets?.length));
+  const unbackedWalletNanos = useMemo(() => (
+    savedWallets?.reduce((sum, { balance }) => sum + (balance ?? 0), localOnlyWalletNanos) ?? localOnlyWalletNanos
+  ), [savedWallets, localOnlyWalletNanos]);
 
   const handleMultiClick = useMultiClick(5, () => {
     openSettingsScreen({ screen: SettingsScreens.Experimental });
   });
 
-  const openSignOutConfirmation = useCallback(() => {
+  // Until the checks answer, the dialog would offer a logout that deletes the local phrases, so the button waits,
+  // but no longer than `WALLET_CHECK_TIMEOUT` in case a check stalls
+  const openSignOutConfirmation = useLastCallback(async () => {
     setIsSignOutDialogOpen(true);
-  }, []);
+
+    if (!getGlobal().appConfig.isWalletAvailable) return;
+
+    const checkId = ++walletCheckIdRef.current;
+    markCheckingWallets();
+
+    const { loadWalletState, loadSavedWallets } = getPromiseActions();
+
+    await Promise.race([
+      (async () => {
+        await loadWalletState();
+        await loadSavedWallets();
+      })(),
+      pause(WALLET_CHECK_TIMEOUT),
+    ]);
+
+    if (checkId === walletCheckIdRef.current) {
+      unmarkCheckingWallets();
+    }
+  });
 
   const closeSignOutConfirmation = useCallback(() => {
     setIsSignOutDialogOpen(false);
@@ -61,8 +104,8 @@ const SettingsHeader: FC<OwnProps> = ({
     signOut({ forceInitApi: true });
   }, [closeSignOutConfirmation, signOut]);
 
-  const SettingsMenuButton: FC<{ onTrigger: () => void; isOpen?: boolean }> = useMemo(() => {
-    return ({ onTrigger, isOpen }) => (
+  const SettingsMenuButton = useMemo(() => {
+    return ({ onTrigger, isOpen }: { onTrigger: () => void; isOpen?: boolean }) => (
       <Button
         round
         ripple={!isMobile}
@@ -95,6 +138,8 @@ const SettingsHeader: FC<OwnProps> = ({
         return <h3>{oldLang('DataSettings')}</h3>;
       case SettingsScreens.Privacy:
         return <h3>{oldLang('PrivacySettings')}</h3>;
+      case SettingsScreens.AutoDeleteMessages:
+        return <h3>{lang('AutoDeleteMessages')}</h3>;
       case SettingsScreens.Language:
         return <h3>{oldLang('Language')}</h3>;
       case SettingsScreens.DoNotTranslate:
@@ -121,6 +166,8 @@ const SettingsHeader: FC<OwnProps> = ({
         return <h3>{oldLang('PrivacyBirthday')}</h3>;
       case SettingsScreens.PrivacyGifts:
         return <h3>{lang('PrivacyGifts')}</h3>;
+      case SettingsScreens.PrivacySavedMusic:
+        return <h3>{lang('PrivacyMusic')}</h3>;
       case SettingsScreens.PrivacyForwarding:
         return <h3>{oldLang('PrivacyForwards')}</h3>;
       case SettingsScreens.PrivacyVoiceMessages:
@@ -136,12 +183,14 @@ const SettingsHeader: FC<OwnProps> = ({
       case SettingsScreens.PrivacyProfilePhotoAllowedContacts:
       case SettingsScreens.PrivacyBioAllowedContacts:
       case SettingsScreens.PrivacyGroupChatsAllowedContacts:
+      case SettingsScreens.PrivacySavedMusicAllowedContacts:
         return <h3>{oldLang('AlwaysShareWith')}</h3>;
 
       case SettingsScreens.PrivacyLastSeenDeniedContacts:
       case SettingsScreens.PrivacyProfilePhotoDeniedContacts:
       case SettingsScreens.PrivacyBioDeniedContacts:
       case SettingsScreens.PrivacyGroupChatsDeniedContacts:
+      case SettingsScreens.PrivacySavedMusicDeniedContacts:
         return <h3>{oldLang('NeverShareWith')}</h3>;
 
       case SettingsScreens.PrivacyPhoneNumberAllowedContacts:
@@ -204,6 +253,8 @@ const SettingsHeader: FC<OwnProps> = ({
       case SettingsScreens.PasscodeEnabled:
       case SettingsScreens.PasscodeNewPasscode:
       case SettingsScreens.PasscodeNewPasscodeConfirm:
+      case SettingsScreens.PasscodePasskeyAddConfirm:
+      case SettingsScreens.PasscodePasskeyRemoveConfirm:
       case SettingsScreens.PasscodeCongratulations:
         return <h3>{oldLang('Passcode')}</h3>;
 
@@ -303,10 +354,20 @@ const SettingsHeader: FC<OwnProps> = ({
       <ConfirmDialog
         isOpen={isSignOutDialogOpen}
         onClose={closeSignOutConfirmation}
-        text={oldLang('lng_sure_logout')}
+        text={hasUnbackedWallet ? undefined : oldLang('lng_sure_logout')}
+        textParts={hasUnbackedWallet ? (
+          <p>
+            {lang(
+              'AreYouSureLogoutGrams',
+              { amount: formatTonAsIcon(lang, formatTonShortFromNanos(unbackedWalletNanos)) },
+              { withNodes: true, withMarkdown: true, renderTextFilters: ['br'] },
+            )}
+          </p>
+        ) : undefined}
         confirmLabel={oldLang('AccountSettings.Logout')}
         confirmHandler={handleSignOutMessage}
         confirmIsDestructive
+        isConfirmLoading={isCheckingWallets}
       />
     </div>
   );

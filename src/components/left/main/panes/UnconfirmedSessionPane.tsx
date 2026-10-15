@@ -24,7 +24,8 @@ const UnconfirmedSessionPane = ({
   const { changeSessionSettings, terminateAuthorization, showNotification } = getActions();
   const lang = useLang();
 
-  const isOpen = Boolean(unconfirmedSession);
+  // CRM manages session confirmation outside the embedded client
+  const isOpen = false;
   const renderingSession = useCurrentOrPrev(unconfirmedSession);
 
   const { ref, shouldRender } = useHeaderPane({
@@ -65,9 +66,6 @@ const UnconfirmedSessionPane = ({
       message: lang('UnconfirmedAuthDeniedMessage', { location: locationString }),
     });
   });
-
-  /* [crmchat] disable unconfirmed session */
-  return undefined;
 
   if (!shouldRender || !renderingSession) return undefined;
 

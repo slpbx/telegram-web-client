@@ -23,9 +23,11 @@ import type { AnimationLevel, ProfileState, ProfileTabType,
   SharedMediaType, ThemeKey, ThreadId } from '../../types';
 import type { RegularLangKey } from '../../types/language';
 import { MAIN_THREAD_ID } from '../../api/types';
-import { AudioOrigin, LoadMoreDirection, MediaViewerOrigin, NewChatMembersProgress } from '../../types';
+import { LoadMoreDirection, MediaViewerOrigin, NewChatMembersProgress } from '../../types';
 
-import { MEMBERS_SLICE, PROFILE_SENSITIVE_AREA, SHARED_MEDIA_SLICE, SLIDE_TRANSITION_DURATION } from '../../config';
+import {
+  MEMBERS_SLICE, PROFILE_POLLS_SLICE, PROFILE_SENSITIVE_AREA, SHARED_MEDIA_SLICE, SLIDE_TRANSITION_DURATION,
+} from '../../config';
 import {
   getHasAdminRight,
   getIsDownloading,
@@ -40,6 +42,7 @@ import {
 import { getSavedGiftKey } from '../../global/helpers/stars';
 import {
   selectActiveDownloads,
+  selectCanBanUsers,
   selectCanEditRank,
   selectCanUpdateMainTab,
   selectChat,
@@ -75,6 +78,7 @@ import { IS_TOUCH_ENV } from '../../util/browser/windowEnvironment';
 import buildClassName from '../../util/buildClassName';
 import { captureEvents, SwipeDirection } from '../../util/captureEvents';
 import { isUserId } from '../../util/entities/ids';
+import { getGridCornerClassName } from '../../util/gridCorners';
 import { buildCollectionByKey } from '../../util/iteratees.ts';
 import { resolveTransitionName } from '../../util/resolveTransitionName.ts';
 import { LOCAL_TGS_URLS } from '../common/helpers/animatedAssets';
@@ -100,6 +104,7 @@ import useTransitionFixes from './hooks/useTransitionFixes';
 
 import AnimatedIconWithPreview from '../common/AnimatedIconWithPreview';
 import Audio from '../common/Audio';
+import Avatar from '../common/Avatar';
 import Document from '../common/Document';
 import SavedGift from '../common/gift/SavedGift';
 import GroupChatInfo from '../common/GroupChatInfo';
@@ -109,6 +114,7 @@ import PreviewMedia from '../common/PreviewMedia';
 import PrivateChatInfo from '../common/PrivateChatInfo';
 import ChatExtra from '../common/profile/ChatExtra';
 import ProfileInfo from '../common/profile/ProfileInfo.tsx';
+import ProfilePoll from '../common/ProfilePoll';
 import WebLink from '../common/WebLink';
 import Island from '../gili/layout/Island';
 import Surface from '../gili/layout/Surface';
@@ -122,7 +128,6 @@ import ListItem, { type MenuItemContextAction } from '../ui/ListItem';
 import Spinner from '../ui/Spinner';
 import TabList, { type TabWithProperties } from '../ui/TabList';
 import Transition from '../ui/Transition';
-import DeleteMemberModal from './DeleteMemberModal';
 import StarGiftCollectionList from './gifts/StarGiftCollectionList';
 import StoryAlbumList from './stories/StoryAlbumList';
 
@@ -140,6 +145,8 @@ type OwnProps = {
 
 type StateProps = {
   monoforumChannel?: ApiChat;
+  linkedCommunity?: ApiChat;
+  linkedCommunityChatsCount?: number;
   theme: ThemeKey;
   isChannel?: boolean;
   isBot?: boolean;
@@ -213,6 +220,9 @@ const TABS: LocalTabProps[] = [
 const CONTENT_PANEL_SHOW_DELAY = 300;
 const HIDDEN_RENDER_DELAY = 1000;
 const INTERSECTION_THROTTLE = 500;
+const NESTED_CONTENT_SELECTOR = (
+  `.Transition > .Transition_slide-active > .Transition > .Transition_slide-active > .${styles.content}`
+);
 
 const VALID_CHANNEL_MAIN_TAB_TYPES = new Set<StringAutocomplete<ApiProfileTab>>([
   'stories', 'gifts', 'media', 'documents', 'audio', 'voice', 'links', 'gif',
@@ -221,10 +231,17 @@ const VALID_USER_MAIN_TAB_TYPES = new Set<StringAutocomplete<ApiProfileTab>>([
   'stories', 'gifts',
 ]);
 const SHARED_MEDIA_TYPES = new Set<StringAutocomplete<SharedMediaType>>([
-  'media', 'documents', 'links', 'audio', 'voice', 'gif',
+  'media', 'documents', 'links', 'audio', 'voice', 'gif', 'polls',
 ]);
 const NON_ISLAND_TABS = new Set<ProfileTabType>([
-  'media', 'gif', 'stories', 'storiesArchive', 'previewMedia', 'gifts',
+  'media', 'gif', 'stories', 'storiesArchive', 'previewMedia', 'gifts', 'polls',
+]);
+const MESSAGE_BASED_TABS = new Set<ProfileTabType>([
+  'media', 'gif', 'documents', 'links', 'audio', 'voice', 'polls',
+]);
+const VIRTUALIZED_TABS = new Set<ProfileTabType>([
+  'media', 'gif', 'documents', 'links', 'audio',
+  'voice', 'polls', 'members', 'commonChats', 'stories', 'storiesArchive',
 ]);
 
 const CONTENT_LIST_CLASS: Record<string, string> = {
@@ -233,6 +250,7 @@ const CONTENT_LIST_CLASS: Record<string, string> = {
   links: styles.linksList,
   audio: styles.audioList,
   voice: styles.voiceList,
+  polls: styles.pollsList,
   gif: styles.gifList,
   stories: styles.storiesList,
   storiesArchive: styles.storiesArchiveList,
@@ -244,27 +262,6 @@ const CONTENT_LIST_CLASS: Record<string, string> = {
   similarBots: styles.similarBotsList,
 };
 
-const GRID_COLUMNS = 3;
-
-function getGridCornerClassName(index: number, total: number) {
-  const lastRowIndex = Math.floor((total - 1) / GRID_COLUMNS);
-  const lastRowCount = total - lastRowIndex * GRID_COLUMNS;
-  const isLastRowFull = lastRowCount === GRID_COLUMNS;
-
-  const isTopStart = index === 0;
-  const isTopEnd = index === Math.min(GRID_COLUMNS - 1, total - 1);
-  const isBottomStart = index === lastRowIndex * GRID_COLUMNS;
-  const isBottomEnd = index === total - 1
-    || (!isLastRowFull && lastRowIndex > 0 && index === lastRowIndex * GRID_COLUMNS - 1);
-
-  return buildClassName(
-    isTopStart && 'roundTopStart',
-    isTopEnd && 'roundTopEnd',
-    isBottomStart && 'roundBottomStart',
-    isBottomEnd && 'roundBottomEnd',
-  );
-}
-
 const Profile = ({
   chatId,
   isActive,
@@ -273,6 +270,8 @@ const Profile = ({
   profileState,
   theme,
   monoforumChannel,
+  linkedCommunity,
+  linkedCommunityChatsCount,
   isChannel,
   isBot,
   currentUserId,
@@ -349,6 +348,9 @@ const Profile = ({
     changeProfileTab,
     setMainProfileTab,
     openEditRankModal,
+    openDeleteMemberModal,
+    loadFullCommunity,
+    openCommunityPanel,
   } = getActions();
 
   const containerRef = useRef<HTMLDivElement>();
@@ -359,7 +361,6 @@ const Profile = ({
   const oldLang = useOldLang();
   const lang = useLang();
 
-  const [deletingUserId, setDeletingUserId] = useState<string | undefined>();
   const [isGiftTransitionEnabled, enableGiftTransition, disableGiftTransition] = useFlag();
 
   const isClosed = !chatInfo.isOpen;
@@ -412,6 +413,10 @@ const Profile = ({
       arr.push({ type: 'voice', key: 'ProfileTabVoice' });
     }
 
+    if (!isOwnProfile) {
+      arr.push({ type: 'polls', key: 'ProfileTabPolls' });
+    }
+
     if (hasCommonChatsTab && !isOwnProfile) {
       arr.push({ type: 'commonChats', key: 'ProfileTabSharedGroups' });
     }
@@ -456,7 +461,8 @@ const Profile = ({
       } satisfies TabWithPropertiesAndType;
     });
   }, [
-    isGeneralSavedMessages, hasStoriesTab, hasGiftsTab, hasMembersTab, hasPreviewMediaTab, isTopicInfo,
+    isGeneralSavedMessages, hasStoriesTab, hasGiftsTab, hasMembersTab, hasPreviewMediaTab,
+    isTopicInfo,
     hasCommonChatsTab, isChannel, isBot, similarChannels?.length, similarBots?.length, lang, isOwnProfile,
     mainTab, chatId, canUpdateMainTab, validMainTabTypes,
   ]);
@@ -472,13 +478,14 @@ const Profile = ({
   useEffect(() => {
     if (isClosed) return;
     if (profileTab) {
-      // Force reset scroll marker
-      changeProfileTab({ profileTab, shouldScrollTo: undefined });
+      if (forceScrollProfileTab) {
+        changeProfileTab({ profileTab, shouldScrollTo: undefined });
+      }
       return;
-    };
+    }
 
     setActiveTab(tabs[0].type); // Set default tab
-  }, [isClosed, profileTab, tabs]);
+  }, [isClosed, profileTab, tabs, forceScrollProfileTab]);
 
   useEffectWithPrevDeps(([prevPeerFullInfo]) => {
     if (prevPeerFullInfo || !peerFullInfo?.mainTab) return;
@@ -507,6 +514,17 @@ const Profile = ({
       loadBotRecommendations({ userId: chatId });
     }
   }, [chatId, isBot, similarBots, isSynced]);
+
+  useEffect(() => {
+    if (isActive && linkedCommunity && linkedCommunityChatsCount === undefined) {
+      loadFullCommunity({ communityId: linkedCommunity.id });
+    }
+  }, [isActive, linkedCommunity, linkedCommunityChatsCount]);
+
+  const handleOpenLinkedCommunity = useLastCallback(() => {
+    if (!linkedCommunity) return;
+    openCommunityPanel({ communityId: linkedCommunity.id });
+  });
 
   useEffect(() => {
     resetSelectedStoryAlbum();
@@ -567,7 +585,6 @@ const Profile = ({
   const handleLoadGifts = useLastCallback(() => {
     loadPeerSavedGifts({ peerId: chatId });
   });
-
   const handleLoadMoreMembers = useLastCallback(() => {
     if (!isSynced) return;
     loadMoreMembers({ chatId });
@@ -596,6 +613,11 @@ const Profile = ({
     }
   }, [gifts, startViewTransition, isGiftTransitionEnabled]);
 
+  const [scrollToTopKey, setScrollToTopKey] = useState(0);
+  const handleScrollToTop = useLastCallback(() => {
+    setScrollToTopKey(scrollToTopKey + 1);
+  });
+
   const [resultType, viewportIds, getMore, noProfileInfo] = useProfileViewportIds({
     loadMoreMembers: handleLoadMoreMembers,
     searchMessages: searchSharedMediaMessages,
@@ -619,9 +641,11 @@ const Profile = ({
     archiveStoryIds,
     similarChannels,
     similarBots,
+    scrollToTopKey,
   });
 
   const shouldWrapInIsland = !NON_ISLAND_TABS.has(resultType);
+  const isVirtualized = VIRTUALIZED_TABS.has(resultType);
 
   useEffect(() => {
     if (getMore && !viewportIds && isSynced) {
@@ -684,10 +708,12 @@ const Profile = ({
     containerRef,
     tabType: resultType,
     profileState,
+    hasProfileInfo: !isSavedMessages,
     forceScrollProfileTab,
     allowAutoScrollToTabs,
     onProfileStateChange,
     handleStopAutoScrollToTabs,
+    onScrollToTop: handleScrollToTop,
   });
 
   useTransitionFixes(containerRef);
@@ -719,8 +745,12 @@ const Profile = ({
     });
   });
 
-  const handlePlayAudio = useLastCallback((messageId: number) => {
-    openAudioPlayer({ chatId: profileId, messageId });
+  const handlePlayAudio = useLastCallback((messageId: number, messageChatId: string) => {
+    openAudioPlayer({
+      item: {
+        type: 'message', chatId: messageChatId, threadId: threadId ?? MAIN_THREAD_ID, messageId,
+      },
+    });
   });
 
   const handleMemberClick = useLastCallback((id: string) => {
@@ -739,10 +769,6 @@ const Profile = ({
         handleMessageFocus(message);
       },
     }];
-  });
-
-  const handleDeleteMembersModalClose = useLastCallback(() => {
-    setDeletingUserId(undefined);
   });
 
   const handleResetGiftsFilter = useLastCallback(() => {
@@ -809,7 +835,7 @@ const Profile = ({
         title: oldLang('lng_context_remove_from_group'),
         icon: 'stop',
         handler: () => {
-          setDeletingUserId(memberId);
+          openDeleteMemberModal({ chatId, peerId: memberId });
         },
       });
     }
@@ -860,25 +886,35 @@ const Profile = ({
   }
 
   const shouldWrapInInfiniteScroll = shouldWrapInIsland && resultType !== 'dialogs';
+  const shouldUseTransitionForContent = resultType === 'stories' || resultType === 'gifts';
+
+  function wrapInInfiniteScroll(content: TeactNode) {
+    const listClass = CONTENT_LIST_CLASS[resultType];
+    const itemSelector = shouldUseTransitionForContent
+      ? `.${listClass} > .Transition_slide-active .${listClass} > .scroll-item`
+      : `.${listClass} > .scroll-item`;
+
+    return (
+      <InfiniteScroll
+        items={canRenderContent ? viewportIds : undefined}
+        itemSelector={itemSelector}
+        preloadBackwards={canRenderContent ? getPreloadSlice(resultType) : 0}
+        sensitiveArea={PROFILE_SENSITIVE_AREA}
+        scrollContainerClosest=".Profile"
+        noScrollRestore={!isVirtualized}
+        noScrollRestoreOnTop
+        noFastList
+        onLoadMore={getMore}
+      >
+        {content}
+      </InfiniteScroll>
+    );
+  }
 
   function wrapInIsland(content: TeactNode, className?: string) {
     if (!shouldWrapInIsland) return content;
 
-    const inner = shouldWrapInInfiniteScroll ? (
-      <InfiniteScroll
-        items={canRenderContent ? viewportIds : undefined}
-        itemSelector={`.${CONTENT_LIST_CLASS[resultType]} > .scroll-item`}
-        preloadBackwards={canRenderContent
-          ? (resultType === 'members' ? MEMBERS_SLICE : SHARED_MEDIA_SLICE) : 0}
-        onLoadMore={getMore}
-        scrollContainerClosest=".Profile"
-        sensitiveArea={PROFILE_SENSITIVE_AREA}
-        noScrollRestore
-        noFastList
-      >
-        {content}
-      </InfiniteScroll>
-    ) : content;
+    const inner = shouldWrapInInfiniteScroll ? wrapInInfiniteScroll(content) : content;
 
     return (
       <div className={styles.sharedMediaIslandContainer}>
@@ -906,8 +942,7 @@ const Profile = ({
       );
     }
 
-    const needsMessages = resultType === 'media' || resultType === 'gif' || resultType === 'documents'
-      || resultType === 'links' || resultType === 'audio' || resultType === 'voice';
+    const needsMessages = MESSAGE_BASED_TABS.has(resultType);
     const noContent = (!viewportIds && !botPreviewMedia) || !canRenderContent || (needsMessages && !messagesById);
     const noSpinner = isFirstTab && !canRenderContent;
 
@@ -918,18 +953,7 @@ const Profile = ({
     return (
       <div className={styles.sharedMediaIslandContainer}>
         {renderCategories()}
-        <InfiniteScroll
-          itemSelector={`.${CONTENT_LIST_CLASS[resultType]} > .scroll-item`}
-          items={canRenderContent ? viewportIds : undefined}
-          sensitiveArea={PROFILE_SENSITIVE_AREA}
-          preloadBackwards={canRenderContent ? SHARED_MEDIA_SLICE : 0}
-          scrollContainerClosest=".Profile"
-          noScrollRestore
-          onLoadMore={getMore}
-          noFastList
-        >
-          {renderSpinnerOrContent(noContent, noSpinner)}
-        </InfiniteScroll>
+        {wrapInInfiniteScroll(renderSpinnerOrContent(noContent, noSpinner))}
       </div>
     );
   }
@@ -1008,6 +1032,9 @@ const Profile = ({
         case 'voice':
           text = oldLang('lng_media_audio_empty');
           break;
+        case 'polls':
+          text = lang('ProfilePollsEmpty');
+          break;
         case 'stories':
           text = oldLang('StoryList.SavedEmptyState.Title');
           break;
@@ -1044,6 +1071,7 @@ const Profile = ({
           noTransition && styles.noTransition,
         )}
         dir={lang.isRtl && (resultType === 'media' || resultType === 'gif') ? 'rtl' : undefined}
+        teactFastList
       >
         {resultType === 'media' || resultType === 'gif' ? (
           (viewportIds as number[]).filter((id) => Boolean(messagesById[id])).map((id, i, ids) => (
@@ -1103,7 +1131,8 @@ const Profile = ({
               key={id}
               theme={theme}
               message={messagesById[id]}
-              origin={AudioOrigin.SharedMedia}
+              variant="sharedMedia"
+              threadId={threadId}
               date={messagesById[id].date}
               className="scroll-item"
               onPlay={handlePlayAudio}
@@ -1125,7 +1154,8 @@ const Profile = ({
                 theme={theme}
                 message={message}
                 senderTitle={getSenderName(oldLang, message, chatsById, usersById)}
-                origin={AudioOrigin.SharedMedia}
+                variant="sharedMedia"
+                threadId={threadId}
                 date={message.date}
                 className="scroll-item"
                 onPlay={handlePlayAudio}
@@ -1136,6 +1166,17 @@ const Profile = ({
               />
             );
           })
+        ) : resultType === 'polls' ? (
+          (viewportIds as number[]).filter((id) => Boolean(messagesById[id])).map((id) => (
+            <ProfilePoll
+              key={id}
+              message={messagesById[id]}
+              theme={theme}
+              observeIntersection={observeIntersectionForMedia}
+              contextActions={getMessageContextActions(messagesById[id])}
+              onDateClick={handleMessageFocus}
+            />
+          ))
         ) : resultType === 'members' ? (
           (viewportIds as string[]).map((id, i) => (
             <ListItem
@@ -1144,6 +1185,7 @@ const Profile = ({
               className="chat-item-clickable contact-list-item scroll-item small-icon"
 
               onClick={() => handleMemberClick(id)}
+              onFileHoverOpen={() => handleMemberClick(id)}
               contextActions={getMemberContextAction(id)}
               withPortalForMenu
             >
@@ -1201,7 +1243,7 @@ const Profile = ({
                 <Button
                   className={styles.showMoreChannels}
                   onClick={() => openPremiumModal()}
-                  iconName="unlock-badge"
+                  iconName="unlock-filled"
                   iconAlignment="end"
                 >
                   {oldLang('UnlockSimilar')}
@@ -1233,7 +1275,7 @@ const Profile = ({
             ))}
             {!isCurrentUserPremium && (
               <>
-                <Button className={styles.showMoreBots} onClick={() => openPremiumModal()} iconName="unlock-badge">
+                <Button className={styles.showMoreBots} onClick={() => openPremiumModal()} iconName="unlock-filled">
                   {lang('UnlockMoreSimilarBots')}
                 </Button>
                 <div className={styles.moreSimilar}>
@@ -1266,7 +1308,6 @@ const Profile = ({
     return wrapInIsland(contentEl);
   }
 
-  const shouldUseTransitionForContent = resultType === 'stories' || resultType === 'gifts';
   const contentTransitionKey = (() => {
     if (resultType === 'stories') {
       return selectedStoryAlbumId === 'all' ? 0 : selectedStoryAlbumId;
@@ -1278,6 +1319,12 @@ const Profile = ({
   })();
 
   function renderProfileInfo(peerId: string, isReady: boolean) {
+    const linkedCommunityStatus = linkedCommunityChatsCount !== undefined
+      ? lang('CommunityWithChats', {
+        count: linkedCommunityChatsCount,
+      }, { pluralValue: linkedCommunityChatsCount })
+      : undefined;
+
     return (
       <div className={buildClassName(styles.profileInfo, 'profile-info')}>
         <ProfileInfo
@@ -1288,6 +1335,28 @@ const Profile = ({
           isForMonoforum={Boolean(monoforumChannel)}
           onExpand={handleExpandProfile}
         />
+        {linkedCommunity && (
+          <Island className={styles.linkedCommunityIsland}>
+            <ListItem
+              leftElement={(
+                <Avatar
+                  className={styles.linkedCommunityAvatar}
+                  peer={linkedCommunity}
+                  size="medium"
+                />
+              )}
+              multiline
+              narrow
+              ripple
+              onClick={handleOpenLinkedCommunity}
+            >
+              <span className="title" dir="auto">{renderText(linkedCommunity.title)}</span>
+              {linkedCommunityStatus && (
+                <span className="subtitle" dir="auto">{linkedCommunityStatus}</span>
+              )}
+            </ListItem>
+          </Island>
+        )}
         <ChatExtra
           chatOrUserId={profileId}
           isSavedDialog={isSavedDialog}
@@ -1367,9 +1436,7 @@ const Profile = ({
               activeKey={activeKey}
               renderCount={tabs.length}
               className="shared-media-transition"
-              contentSelector={shouldUseTransitionForContent
-                ? `.Transition > .Transition_slide-active > .Transition > .Transition_slide-active > .${styles.content}`
-                : undefined}
+              contentSelector={shouldUseTransitionForContent ? NESTED_CONTENT_SELECTOR : undefined}
             >
               {renderContent()}
             </Transition>
@@ -1387,16 +1454,20 @@ const Profile = ({
           iconName="add-user-filled"
         />
       )}
-      {canDeleteMembers && (
-        <DeleteMemberModal
-          isOpen={Boolean(deletingUserId)}
-          userId={deletingUserId}
-          onClose={handleDeleteMembersModalClose}
-        />
-      )}
     </Surface>
   );
 };
+
+function getPreloadSlice(resultType: ProfileTabType) {
+  switch (resultType) {
+    case 'members':
+      return MEMBERS_SLICE;
+    case 'polls':
+      return PROFILE_POLLS_SLICE;
+    default:
+      return SHARED_MEDIA_SLICE;
+  }
+}
 
 export default memo(withGlobal<OwnProps>(
   (global, {
@@ -1434,9 +1505,8 @@ export default memo(withGlobal<OwnProps>(
     const areMembersHidden = hasMembersTab && chat
       && (chat.isForbidden || (chatFullInfo && !chatFullInfo.canViewMembers));
     const canAddMembers = hasMembersTab && chat
-      && (getHasAdminRight(chat, 'inviteUsers') || (!isChannel && !isUserRightBanned(chat, 'inviteUsers'))
-        || chat.isCreator);
-    const canDeleteMembers = hasMembersTab && chat && (getHasAdminRight(chat, 'banUsers') || chat.isCreator);
+      && (getHasAdminRight(chat, 'inviteUsers') || (!isChannel && !isUserRightBanned(chat, 'inviteUsers')));
+    const canDeleteMembers = hasMembersTab && selectCanBanUsers(global, chatId);
     const activeDownloads = selectActiveDownloads(global);
     const { similarChannelIds } = selectSimilarChannelIds(global, chatId) || {};
     const { similarBotsIds } = selectSimilarBotsIds(global, chatId) || {};
@@ -1464,6 +1534,7 @@ export default memo(withGlobal<OwnProps>(
     const archiveStoryIds = peerStories?.archiveIds;
 
     const hasGiftsTab = Boolean(peerFullInfo?.starGiftCount) && !isSavedMessages;
+
     const activeCollectionId = selectActiveGiftsCollectionId(global, chatId);
     const peerGifts = savedGifts.collectionsByPeerId[chatId]?.[activeCollectionId];
 
@@ -1471,6 +1542,11 @@ export default memo(withGlobal<OwnProps>(
     const giftCollections = global.starGiftCollections?.byPeerId?.[chatId];
 
     const monoforumChannel = selectMonoforumChannel(global, chatId);
+    const linkedCommunityId = chat?.linkedCommunityId;
+    const linkedCommunity = linkedCommunityId ? selectChat(global, linkedCommunityId) : undefined;
+    const linkedCommunityChatsCount = linkedCommunityId
+      ? selectChatFullInfo(global, linkedCommunityId)?.linkedPeers?.length
+      : undefined;
     const isRestricted = chat && selectIsChatRestricted(global, chat.id);
     const hasAvatar = Boolean(peer?.avatarPhotoId);
 
@@ -1525,6 +1601,8 @@ export default memo(withGlobal<OwnProps>(
       adminMembersById: hasMembersTab ? adminMembersById : undefined,
       commonChatIds: commonChats?.ids,
       monoforumChannel,
+      linkedCommunity,
+      linkedCommunityChatsCount,
       hasAvatar,
       peerFullInfo,
       canUpdateMainTab: selectCanUpdateMainTab(global, chatId),
