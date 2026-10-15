@@ -299,7 +299,7 @@ function setViteEnv(env: Record<string, string>) {
 function buildCsp(appEnv: string) {
   return `
   default-src 'self';
-  connect-src 'self' wss://*.dc.crmchat.ai wss://*.dcx.crmchat.ai wss://*.ru-dc.crmchat.ai blob: http: https: wss: ${appEnv === 'development' ? 'ipc:' : ''};
+  connect-src 'self' wss://*.dc.crmchat.ai wss://*.dcx.crmchat.ai wss://*.ru-dc.crmchat.ai blob: http: https: wss: ${appEnv === 'development' ? 'ws: ipc:' : ''};
   script-src 'self' 'wasm-unsafe-eval'
     https://t.me/_websync_ https://telegram.me/_websync_ https://telegram.dog/_websync_;
   worker-src 'self'${appEnv === 'development' ? ' blob:' : ''};
