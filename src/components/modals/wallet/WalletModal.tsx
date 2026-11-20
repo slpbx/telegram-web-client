@@ -1,39 +1,43 @@
 import {
-  memo, useEffect, useMemo, useRef, useState,
+  memo, onFullyIdle, useEffect, useMemo, useRef, useState,
 } from '../../../lib/teact/teact';
-import { getActions, withGlobal } from '../../../global';
+import { getActions, getGlobal, withGlobal } from '../../../global';
 
-import type { ApiTonConnectSession, ApiWalletCollectible, ApiWalletTransaction } from '../../../api/types';
+import type {
+  ApiTonConnectSession, ApiUser, ApiWalletCollectible, ApiWalletTransaction,
+} from '../../../api/types';
 import type { TabState } from '../../../global/types';
 import type { AnimationLevel } from '../../../types';
 import type { RegularLangKey } from '../../../types/language';
-import type { WalletTransferPayload } from './WalletSendScreen';
+import type { CardEditorRef } from './helpers/cardEditing';
 import { SettingsScreens } from '../../../types';
 import { WalletScreen } from './types';
 
 import { TON_CURRENCY_CODE, WALLET_FIRST_TRANSFER_SUGGESTION } from '../../../config';
-import { WALLET_ERROR_LANG_KEYS } from '../../../global/helpers';
+import { getIsWalletTransferSubmitted, WALLET_ERROR_LANG_KEYS } from '../../../global/helpers';
 import {
-  selectCanExportWalletPhrase, selectIsWalletKeyMissing, selectTabState, selectTonExplorerUrl, selectWalletAddress,
-  selectWalletPublicKey,
+  selectCanExportWalletPhrase, selectIsWalletKeyMissing, selectShouldLoopStickers, selectTabState,
+  selectTonExplorerUrl, selectUser, selectWalletAddress, selectWalletPublicKey, selectWalletTransactions,
 } from '../../../global/selectors';
 import { selectSharedSettings } from '../../../global/selectors/sharedState';
 import buildClassName from '../../../util/buildClassName';
-import { formatTonFromNanos } from '../../../util/formatCurrency';
+import { formatTonNumber } from '../../../util/localization/format';
 import { resolveTransitionName } from '../../../util/resolveTransitionName';
-import { getAddressGroupSeparator, splitAddressIntoGroups } from '../../../util/tonAddress';
-import { loadCurrentUserAddress } from './helpers/loadCurrentUserAddress';
+import { settleWidgetWalletCall } from '../../../util/widgetWalletCalls';
 import useWalletCredentials from './useWalletCredentials';
 import useWalletKeyFlows from './useWalletKeyFlows';
 import useWalletNavigation from './useWalletNavigation';
+import useWalletSendFlow from './useWalletSendFlow';
 
 import useInterval from '../../../hooks/schedulers/useInterval';
 import useCurrentOrPrev from '../../../hooks/useCurrentOrPrev';
+import useEffectOnce from '../../../hooks/useEffectOnce';
 import useFlag from '../../../hooks/useFlag';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
-import useSyncEffect from '../../../hooks/useSyncEffect';
+import useResizeObserver from '../../../hooks/useResizeObserver';
 
+import GramIcon from '../../common/icons/GramIcon';
 import Icon from '../../common/icons/Icon';
 import Button from '../../ui/Button';
 import ConfirmDialog from '../../ui/ConfirmDialog';
@@ -42,8 +46,7 @@ import Link from '../../ui/Link';
 import MenuItem from '../../ui/MenuItem';
 import Spinner from '../../ui/Spinner';
 import Transition from '../../ui/Transition';
-import WalletBuyAmountScreen from './WalletBuyAmountScreen';
-import WalletBuyScreen from './WalletBuyScreen';
+import WalletAddressGroups from './WalletAddressGroups';
 import WalletCollectibleScreen from './WalletCollectibleScreen';
 import WalletConnectedAppScreen from './WalletConnectedAppScreen';
 import WalletConnectedAppsScreen from './WalletConnectedAppsScreen';
@@ -51,9 +54,10 @@ import WalletCurrencyScreen from './WalletCurrencyScreen';
 import WalletDeleteScreen from './WalletDeleteScreen';
 import WalletDisableBackupScreen from './WalletDisableBackupScreen';
 import WalletEnterPhraseScreen from './WalletEnterPhraseScreen';
-import WalletHowItWorksScreen from './WalletHowItWorksScreen';
+import WalletHowItWorksModal from './WalletHowItWorksModal';
 import WalletIntroScreen from './WalletIntroScreen';
-import WalletMainScreen from './WalletMainScreen';
+import WalletMainScreen, { COLLECTIBLES_TAB_INDEX, TRANSACTIONS_TAB_INDEX } from './WalletMainScreen';
+import WalletMoveToGiftsDialog from './WalletMoveToGiftsDialog';
 import WalletPasscodeRequiredScreen from './WalletPasscodeRequiredScreen';
 import WalletPasswordScreen from './WalletPasswordScreen';
 import WalletPhraseInfoScreen from './WalletPhraseInfoScreen';
@@ -61,7 +65,9 @@ import WalletPhraseScreen from './WalletPhraseScreen';
 import WalletReceiveScreen from './WalletReceiveScreen';
 import WalletReleaseKeyScreen from './WalletReleaseKeyScreen';
 import WalletReplaceScreen from './WalletReplaceScreen';
-import WalletSendScreen, { EMPTY_SEND_DRAFT } from './WalletSendScreen';
+import WalletSendAmountScreen from './WalletSendAmountScreen';
+import WalletSendFlight from './WalletSendFlight';
+import WalletSendRecipientScreen from './WalletSendRecipientScreen';
 import WalletSettingsScreen from './WalletSettingsScreen';
 import WalletSlide from './WalletSlide';
 import WalletTonConnectLoginScreen from './WalletTonConnectLoginScreen';
@@ -85,6 +91,7 @@ type StateProps = {
   hasAppPasscode?: boolean;
   address?: string;
   publicKey?: string;
+  balance?: bigint;
   tonExplorerUrl: string;
   transactions?: ApiWalletTransaction[];
   loadedTransactions?: Record<string, ApiWalletTransaction>;
@@ -92,10 +99,13 @@ type StateProps = {
   walletTransfer?: TabState['walletTransfer'];
   walletMnemonic?: TabState['walletMnemonic'];
   walletBackup?: TabState['walletBackup'];
+  walletKeyRotation?: TabState['walletKeyRotation'];
   walletReplace?: TabState['walletReplace'];
+  walletSavedRemoval?: TabState['walletSavedRemoval'];
   walletCommentDecryption?: TabState['walletCommentDecryption'];
   walletTonConnect?: TabState['walletTonConnect'];
   tonConnectSessions?: ApiTonConnectSession[];
+  widgetBot?: ApiUser;
   decryptedComments?: Record<string, string>;
   animationLevel: AnimationLevel;
 };
@@ -105,10 +115,9 @@ const ACCENT_SCREENS = new Set([WalletScreen.Receive]);
 const SCREEN_TITLE_KEYS: Partial<Record<WalletScreen, RegularLangKey>> = {
   [WalletScreen.Main]: 'WalletTitle',
   [WalletScreen.Receive]: 'WalletReceiveTitle',
-  [WalletScreen.Buy]: 'WalletBuyTitle',
-  [WalletScreen.BuyAmount]: 'WalletBuyTitle',
   [WalletScreen.Currency]: 'WalletBuyCurrency',
   [WalletScreen.Send]: 'WalletSendTitle',
+  [WalletScreen.SendAmount]: 'WalletSendTitle',
   [WalletScreen.Transaction]: 'WalletTransactionTitle',
   [WalletScreen.Collectible]: 'WalletCollectibleTitle',
   [WalletScreen.Settings]: 'WalletSettingsTitle',
@@ -120,24 +129,36 @@ const SCREEN_TITLE_KEYS: Partial<Record<WalletScreen, RegularLangKey>> = {
 
 // The server caches the balance for about this long
 const POLL_INTERVAL = 30000;
+// The second tap of a double tap over the widget must not land in the window
+const WIDGET_SHIELD_DELAY = 700;
 
 const WalletModal = ({
-  modal, canExportPhrase, isKeyMissing, hasLocalSecret, hasAppPasscode, address, publicKey, tonExplorerUrl,
-  transactions, loadedTransactions, collectibles, walletTransfer, walletMnemonic, walletBackup, walletReplace,
-  walletCommentDecryption, walletTonConnect, tonConnectSessions, decryptedComments, animationLevel,
+  modal, canExportPhrase, isKeyMissing, hasLocalSecret, hasAppPasscode, address, publicKey, balance, tonExplorerUrl,
+  transactions, loadedTransactions, collectibles, walletTransfer, walletMnemonic, walletBackup, walletKeyRotation,
+  walletReplace, walletSavedRemoval, walletCommentDecryption, walletTonConnect, tonConnectSessions, decryptedComments,
+  animationLevel, widgetBot,
 }: OwnProps & StateProps) => {
   const {
-    openWalletModal, closeWalletModal, loadWalletState, loadWalletTransactions, sendWalletTransfer,
-    clearWalletTransfer, loadWalletBuyContext, clearWalletBuy, clearWalletTransferFee, decryptWalletComment,
-    clearWalletCommentDecryption, loadWalletGaslessInfo, dropWalletVaultSecrets, openSettingsScreen, openUrl,
+    openWalletModal, closeWalletModal, loadWalletState, loadWalletTransactions,
+    openOnrampSession, decryptWalletComment,
+    clearWalletCommentDecryption, dropWalletVaultSecrets, openSettingsScreen, openUrl,
     watchWalletActivity, unwatchWalletActivity, openStarsBalanceModal, loadWalletCollectibles,
     unlockWalletTonConnectRequest, respondWalletTonConnect, connectWalletTonConnectOauth, disconnectWalletTonConnect,
-    clearWalletTonConnect, closeUrlAuthModal,
-    disconnectAllWalletTonConnect, dismissWalletIntro, dismissSuggestion,
-    showNotification,
+    clearWalletTonConnect, closeUrlAuthModal, respondWidgetWalletCall, declineWidgetWalletCall,
+    disconnectAllWalletTonConnect, dismissWalletIntro, dismissSuggestion, saveWalletCardDraft,
+    loadWalletCollectibleGift,
   } = getActions();
 
   const lang = useLang();
+
+  // The diamonds share one model; it is fetched while the user looks at the balance, before any screen draws one
+  useEffectOnce(() => {
+    onFullyIdle(() => {
+      if (!selectShouldLoopStickers(getGlobal())) return;
+
+      void import('../../../lib/diamond/model').then(({ loadModel }) => loadModel()).catch(() => undefined);
+    });
+  });
 
   // Kept through the closing animation, or the slide would swing to the main screen as the dialog fades out
   const rootScreen = useCurrentOrPrev(
@@ -160,10 +181,12 @@ const WalletModal = ({
   const credentials = useWalletCredentials({
     navigation,
     hasLocalSecret,
+    hasAppPasscode,
     walletTransfer,
     walletMnemonic,
     walletBackup,
     walletReplace,
+    walletSavedRemoval,
     walletCommentDecryption,
     walletTonConnect,
   });
@@ -177,39 +200,52 @@ const WalletModal = ({
     hasLocalSecret,
     walletMnemonic,
     walletBackup,
+    walletKeyRotation,
     walletReplace,
+    walletSavedRemoval,
     ownAddress: address,
     ownPublicKey: publicKey,
   });
   const { pendingReplace, wrongPhrase, handleImportOwnWallet } = keysFlows;
 
   const [isPhraseWhyOpen, openPhraseWhy, closePhraseWhy] = useFlag();
+  const [isHowItWorksOpen, openHowItWorks, closeHowItWorks] = useFlag();
 
   const [selectedTransactionId, setSelectedTransactionId] = useState<string | undefined>();
   const [selectedCollectibleAddress, setSelectedCollectibleAddress] = useState<string | undefined>();
   const [selectedSessionId, setSelectedSessionId] = useState<string | undefined>();
   const [activeTab, setActiveTab] = useState(0);
 
-  // The send screen unmounts when another slides over it, so its draft lives here
-  const [sendDraft, setSendDraft] = useState(EMPTY_SEND_DRAFT);
+  const [isSendFlightReady, setIsSendFlightReady] = useState(false);
 
-  const mainSlideRef = useRef<HTMLDivElement>();
+  // The collectibles tab hides the row the diamond lands in
+  const handleSendFlightStart = useLastCallback(() => {
+    setActiveTab(TRANSACTIONS_TAB_INDEX);
+  });
 
-  // A link fills the form once, so a wallet swapped in from another tab does not become the sender
-  const appliedLinkRef = useRef<string>();
+  const sendFlow = useWalletSendFlow({
+    modal,
+    navigation,
+    credentials,
+    isKeyMissing,
+    address,
+    balance,
+    collectibles,
+    walletTransfer,
+    isFlightReady: isSendFlightReady,
+    onKeyMissing: handleImportOwnWallet,
+    onFlightStart: handleSendFlightStart,
+  });
+  const { draft: sendDraft, isSendScreen } = sendFlow;
 
   const isOpen = Boolean(modal);
 
-  // Names the screen the hairline was measured on, so a screen that opens fresh starts without it
+  // Names the screen whose slide is scrolled, so a screen that opens fresh starts without the header edge
   const [scrolledScreen, setScrolledScreen] = useState<WalletScreen | undefined>();
   const isScrolled = scrolledScreen === screen;
-  const handleSlideScroll = useLastCallback((e: React.UIEvent<HTMLDivElement>) => {
-    setScrolledScreen(e.currentTarget.scrollTop > 0 ? screen : undefined);
+  const handleSlideScrolledChange = useLastCallback((isSlideScrolled: boolean) => {
+    setScrolledScreen(isSlideScrolled ? screen : undefined);
   });
-
-  useEffect(() => {
-    setScrolledScreen(undefined);
-  }, [screen]);
 
   const hasWallet = Boolean(address);
 
@@ -231,19 +267,30 @@ const WalletModal = ({
     return unwatchWalletActivity;
   }, [isOpen, address]);
 
+  // As in the iOS app, card edits wait for a pause, but leaving the wallet saves them at once
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    return saveWalletCardDraft;
+  }, [isOpen]);
+
   // Screens like Receive have nothing to show without an address, so the modal falls back to the main screen
   useEffect(() => {
     if (isOpen && !address) reset();
   }, [isOpen, address, reset]);
 
   // Keyed on the values, so a new `modal` object with the same ones does not run the effect again
-  const initialRecipient = modal?.initialRecipient;
-  const initialAmount = modal?.initialAmount;
-  const initialComment = modal?.initialComment;
-  const isInitialCommentEncrypted = modal?.isInitialCommentEncrypted;
-  const shouldCloseAfterSend = modal?.shouldCloseAfterSend;
   const shouldReleaseKey = modal?.shouldReleaseKey;
   const initialTransactionId = modal?.initialTransactionId;
+  const shouldOpenCollectibles = modal?.shouldOpenCollectibles;
+  const shouldOpenReceive = modal?.shouldOpenReceive;
+  const hasCollectibles = Boolean(collectibles?.length);
+
+  // The main screen falls back to the transactions tab while there are no collectibles, and they load with the screen,
+  // so the collectibles tab is chosen once they arrive
+  useEffect(() => {
+    if (shouldOpenCollectibles && hasCollectibles) setActiveTab(COLLECTIBLES_TAB_INDEX);
+  }, [shouldOpenCollectibles, hasCollectibles]);
 
   // The record's own id can differ from the one the chat names when the transfer came from the chain
   const initialTransactionRecordId = useMemo(() => {
@@ -260,48 +307,14 @@ const WalletModal = ({
       return;
     }
 
-    if (initialTransactionId) {
-      setSelectedTransactionId(initialTransactionRecordId);
+    // The top-up a widget's wallet call offered, once the address it shows is known
+    if (shouldOpenReceive && address) {
+      push(WalletScreen.Receive);
       return;
     }
 
-    if (initialRecipient === undefined) {
-      appliedLinkRef.current = undefined;
-      return;
-    }
-
-    if (!address) return;
-
-    // Storage can report a missing phrase after the form opened; the phrase screen must not cover the filled form then
-    const linkKey = `${initialRecipient}:${initialAmount}:${initialComment}:${isInitialCommentEncrypted}`;
-    if (appliedLinkRef.current === linkKey) return;
-
-    if (isKeyMissing) {
-      handleImportOwnWallet();
-      return;
-    }
-
-    appliedLinkRef.current = linkKey;
-
-    // A comment from a link stays readable to its issuer, e.g. an exchange matching a deposit
-    setSendDraft({
-      ...EMPTY_SEND_DRAFT,
-      fromAddress: address,
-      recipient: initialRecipient,
-      amount: initialAmount === undefined ? '' : formatTonFromNanos(initialAmount),
-      comment: initialComment ?? '',
-      isCommentPublic: initialComment !== undefined && !isInitialCommentEncrypted,
-    });
-
-    clearWalletTransfer();
-    loadWalletGaslessInfo();
-    // The form opens along with the wallet, and a slide would show the main screen first
-    push(WalletScreen.Send, true);
-  }, [
-    initialRecipient, initialAmount, initialComment, isInitialCommentEncrypted, shouldReleaseKey,
-    initialTransactionId,
-    initialTransactionRecordId, address, isKeyMissing, push, handleImportOwnWallet,
-  ]);
+    if (initialTransactionId) setSelectedTransactionId(initialTransactionRecordId);
+  }, [shouldReleaseKey, shouldOpenReceive, address, initialTransactionId, initialTransactionRecordId, push]);
 
   const handleCloseAnimationEnd = useLastCallback(() => {
     reset();
@@ -311,14 +324,20 @@ const WalletModal = ({
     setSelectedTransactionId(undefined);
     setSelectedCollectibleAddress(undefined);
     setSelectedSessionId(undefined);
-    setSendDraft(EMPTY_SEND_DRAFT);
+    sendFlow.reset();
     setActiveTab(0);
-    clearWalletBuy();
-    clearWalletTransferFee();
 
     // An abandoned login sends nothing: the site's session expires on the server
     if (walletTonConnect?.oauth && walletTonConnect.status !== 'done') {
       closeUrlAuthModal();
+    }
+
+    // A widget's call that the window closed on is declined, or failed if it closed on an error; an answered one is
+    // settled already
+    if (walletTonConnect?.widget) {
+      settleWidgetWalletCall(walletTonConnect.widget.callId, {
+        error: walletTonConnect.status === 'error' ? 'FAILED' : 'REJECTED',
+      });
     }
 
     clearWalletTonConnect();
@@ -330,14 +349,38 @@ const WalletModal = ({
   const isRequestPending = (credentials.flow?.status === 'pending' && !isReading)
     || walletTonConnect?.status === 'pending';
 
+  // A widget opens this window right under the user's finger. For a short time after it opens, the whole window
+  // ignores taps, including the backdrop, so the second tap of a double tap cannot confirm anything (iOS and tdesktop
+  // do the same). The Confirm button becomes active only when the preview arrives, so the protection starts again at
+  // that moment. Otherwise a slow preview would enable Confirm right under a tap.
+  const tonConnectWidget = walletTonConnect?.widget;
+  const shieldKey = tonConnectWidget && (walletTonConnect?.preview ?? tonConnectWidget);
+  const [armedKey, setArmedKey] = useState<typeof shieldKey>();
+  const isWidgetShielded = Boolean(shieldKey) && armedKey !== shieldKey;
+
+  useEffect(() => {
+    if (!shieldKey) return undefined;
+
+    const timeout = setTimeout(() => setArmedKey(shieldKey), WIDGET_SHIELD_DELAY);
+    return () => clearTimeout(timeout);
+  }, [shieldKey]);
+
   const handleClose = useLastCallback(() => {
     if (isRequestPending) return;
 
     closeWalletModal();
   });
 
+  // Opened from a wallet card, the form has only the main screen below it, and the user did not come from there
+  const shouldBackClose = Boolean(modal?.shouldCloseOnBack && stack.length === 2);
+
   const handleBack = useLastCallback(() => {
     if (isRequestPending) return;
+
+    if (shouldBackClose) {
+      closeWalletModal();
+      return;
+    }
 
     credentials.handleBack();
     keysFlows.handleBack();
@@ -348,25 +391,8 @@ const WalletModal = ({
       credentials.drop();
     }
 
-    if (screen === WalletScreen.BuyAmount) {
-      clearWalletBuy();
-    }
-
-    if (screen === WalletScreen.Send) {
-      setSendDraft(EMPTY_SEND_DRAFT);
-      clearWalletTransferFee();
-    }
-
+    sendFlow.handleBack();
     back();
-  });
-
-  const handleSendSubmit = useLastCallback((payload: WalletTransferPayload) => {
-    clearWalletTransfer();
-
-    credentials.ask({
-      intent: 'send',
-      run: (entered) => sendWalletTransfer({ ...payload, ...entered, fromAddress: sendDraft.fromAddress! }),
-    });
   });
 
   const handleOpenSettings = useLastCallback(() => {
@@ -389,10 +415,23 @@ const WalletModal = ({
   });
 
   const handleTonConnectConfirm = useLastCallback(() => {
-    const { session, request, oauth } = walletTonConnect!;
+    const { session, request, connectRequest, oauth, widget } = walletTonConnect!;
+
+    if (widget) {
+      credentials.ask({ intent: 'tonConnect', isSigning: true, run: (entered) => {
+        hasSubmittedTonConnectRef.current = true;
+        respondWidgetWalletCall(entered);
+      } });
+      return;
+    }
+
     if (!session && !oauth) return;
 
-    credentials.ask({ intent: 'tonConnect', run: (entered) => {
+    // A connect signs only the ownership proof, and only when the app asks for it. A login with the wallet always asks
+    // for the proof.
+    const isSigning = !connectRequest || connectRequest.items.some(({ name }) => name === 'ton_proof');
+
+    credentials.ask({ intent: 'tonConnect', isSigning, run: (entered) => {
       hasSubmittedTonConnectRef.current = true;
 
       if (oauth) {
@@ -404,7 +443,12 @@ const WalletModal = ({
   });
 
   const handleTonConnectDecline = useLastCallback(() => {
-    const { session, request, connectRequest, oauth } = walletTonConnect!;
+    const { session, request, connectRequest, oauth, widget } = walletTonConnect!;
+
+    if (widget) {
+      declineWidgetWalletCall();
+      return;
+    }
 
     if (oauth) {
       closeWalletModal();
@@ -491,16 +535,12 @@ const WalletModal = ({
 
   const handleOpenEarnings = useLastCallback(() => {
     closeWalletModal();
-    openStarsBalanceModal({ currency: TON_CURRENCY_CODE });
+    openStarsBalanceModal({ currency: TON_CURRENCY_CODE, shouldReturnToWallet: true });
   });
 
   const handleOpenPasscodeSettings = useLastCallback(() => {
     openSettingsScreen({ screen: hasAppPasscode ? SettingsScreens.PasscodeEnabled : SettingsScreens.PasscodeDisabled });
     closeWalletModal();
-  });
-
-  const handleOpenHowItWorks = useLastCallback(() => {
-    push(WalletScreen.HowItWorks);
   });
 
   const handleReleaseKeyRemove = useLastCallback(() => {
@@ -511,8 +551,8 @@ const WalletModal = ({
   const selectedTransaction = useMemo(() => {
     if (!selectedTransactionId) return undefined;
 
-    const isSelected = ({ id, msgHash }: ApiWalletTransaction) => (
-      id === selectedTransactionId || msgHash === selectedTransactionId
+    const isSelected = ({ id, msgHash, localId }: ApiWalletTransaction) => (
+      id === selectedTransactionId || msgHash === selectedTransactionId || localId === selectedTransactionId
     );
 
     return transactions?.find(isSelected) || Object.values(loadedTransactions || {}).find(isSelected);
@@ -538,30 +578,10 @@ const WalletModal = ({
     back();
   }, [decryptedComment, screen, credentialIntent, dropCredentials, back]);
 
-  // Leaving the form of the transfer the wallet was opened for gives the flag up
-  const shouldCloseAfterSendRef = useRef(false);
-
-  useSyncEffect(() => {
-    if (shouldCloseAfterSend && screen === WalletScreen.Send) shouldCloseAfterSendRef.current = true;
-
-    if (screen === WalletScreen.Main) shouldCloseAfterSendRef.current = false;
-  }, [shouldCloseAfterSend, screen]);
-
-  // A transfer started from a chat closes the wallet, leaving the chat where the message appears
-  useEffect(() => {
-    const isShownInChat = walletTransfer?.isShownInChat && shouldCloseAfterSendRef.current;
-    if (walletTransfer?.status !== 'sent' && !isShownInChat) return;
-
-    clearWalletTransfer();
-    setSendDraft(EMPTY_SEND_DRAFT);
-    dropCredentials();
-
-    if (shouldCloseAfterSendRef.current) {
-      closeWalletModal();
-    } else {
-      reset();
-    }
-  }, [walletTransfer?.status, walletTransfer?.isShownInChat, dropCredentials, reset]);
+  const headerBalanceRef = useRef<HTMLButtonElement>();
+  // The card editor of the wallet screen, which the gift screen asks to make and animate its changes
+  const cardEditorRef: CardEditorRef = useRef();
+  const [headerBalanceWidth, setHeaderBalanceWidth] = useState(0);
 
   const handleOpenInExplorer = useLastCallback(() => {
     const url = `${tonExplorerUrl}transaction/${encodeURIComponent(selectedTransaction!.txHash!)}`;
@@ -577,16 +597,23 @@ const WalletModal = ({
   });
 
   const isTransactionRoot = stack.length === 1;
-  const handleTransactionDone = useLastCallback(() => {
-    if (isTransactionRoot) {
-      openWalletModal();
-    } else {
-      handleBack();
-    }
+  // A request opened on its own has no screens to move between, so the dialog takes the height of its content
+  const isAutoHeight = screen === WalletScreen.TonConnect && stack.length === 1;
+  const handleOpenWallet = useLastCallback(() => {
+    openWalletModal();
   });
 
   const handleOpenTransaction = useLastCallback((transaction: ApiWalletTransaction) => {
-    setSelectedTransactionId(transaction.id);
+    // Like Android, a gift moved through Telegram opens as the gift itself while the wallet holds it
+    const ownedGift = transaction.peer.type === 'telegramGift' && transaction.collectible
+      ? collectibles?.find(({ address: itemAddress }) => itemAddress === transaction.collectible!.address)
+      : undefined;
+    if (ownedGift) {
+      handleOpenCollectible(ownedGift);
+      return;
+    }
+
+    setSelectedTransactionId(transaction.localId ?? transaction.id);
     push(WalletScreen.Transaction);
   });
 
@@ -596,6 +623,10 @@ const WalletModal = ({
   );
 
   const handleOpenCollectible = useLastCallback((collectible: ApiWalletCollectible) => {
+    if (collectible.type === 'gift' && collectible.gift) {
+      loadWalletCollectibleGift({ collectibleAddress: collectible.address });
+    }
+
     setSelectedCollectibleAddress(collectible.address);
     push(WalletScreen.Collectible);
   });
@@ -605,65 +636,12 @@ const WalletModal = ({
   });
 
   const handleOpenBuy = useLastCallback(() => {
-    push(WalletScreen.Buy);
+    openOnrampSession();
   });
 
   const handleOpenCurrency = useLastCallback(() => {
     push(WalletScreen.Currency);
   });
-
-  const handleProviderSelect = useLastCallback((provider: string) => {
-    loadWalletBuyContext({ provider });
-    push(WalletScreen.BuyAmount);
-  });
-
-  const handleOpenSend = useLastCallback(() => {
-    if (isKeyMissing) {
-      handleImportOwnWallet();
-      return;
-    }
-
-    clearWalletTransfer();
-    loadWalletGaslessInfo();
-    setSendDraft({ ...EMPTY_SEND_DRAFT, fromAddress: address });
-    push(WalletScreen.Send);
-  });
-
-  const handleSendTo = useLastCallback(async (recipient: string, userId?: string) => {
-    if (isKeyMissing) {
-      handleImportOwnWallet();
-      return;
-    }
-
-    // A record holds the address of its day, and the user may have replaced the wallet since
-    const currentAddress = userId ? await loadCurrentUserAddress(userId) : recipient;
-    if (currentAddress === '') showNotification({ message: { key: 'WalletLinkNoWallet' } });
-    if (!currentAddress) return;
-
-    clearWalletTransfer();
-    loadWalletGaslessInfo();
-    setSendDraft({ ...EMPTY_SEND_DRAFT, fromAddress: address, recipient: currentAddress });
-    push(WalletScreen.Send);
-  });
-
-  const handleOpenCollectibleTransfer = useLastCallback((collectible: ApiWalletCollectible) => {
-    if (isKeyMissing) {
-      handleImportOwnWallet();
-      return;
-    }
-
-    clearWalletTransfer();
-    loadWalletGaslessInfo();
-    setSendDraft({ ...EMPTY_SEND_DRAFT, fromAddress: address, collectibleAddress: collectible.address });
-    push(WalletScreen.Send);
-  });
-
-  const sendCollectible = useMemo(
-    () => collectibles?.find(({ address: itemAddress }) => itemAddress === sendDraft.collectibleAddress),
-    [collectibles, sendDraft.collectibleAddress],
-  );
-
-  const wrongPhraseGroups = wrongPhrase?.address ? splitAddressIntoGroups(wrongPhrase.address) : undefined;
 
   // Memoized: the phrase screen is a memo component, and a new node each render would re-render it while the user types
   const isOwnPhraseExpected = Boolean(pendingReplace?.isOwnExpected);
@@ -675,29 +653,49 @@ const WalletModal = ({
       : lang(pendingReplace ? 'WalletImportPhraseSubtitle' : 'WalletEnterPhraseSubtitle')
   ), [isOwnPhraseExpected, pendingReplace, lang, openPhraseWhy]);
 
-  const screenTitleKey = screen === WalletScreen.Send && sendDraft.collectibleAddress
+  const screenTitleKey = isSendScreen && sendDraft.collectibleAddress
     ? 'WalletSendCollectibleTitle' : SCREEN_TITLE_KEYS[screen];
   const transitionName = resolveTransitionName('layers', animationLevel, isInstant);
+
+  const hasHeaderBalance = screen === WalletScreen.SendAmount && !sendDraft.collectibleAddress && balance !== undefined;
+  const isSendSubmitted = getIsWalletTransferSubmitted(walletTransfer);
+  useResizeObserver(headerBalanceRef, (entry) => {
+    setHeaderBalanceWidth(entry.borderBoxSize[0].inlineSize);
+  }, !hasHeaderBalance);
 
   const header = (
     <ModalHeader
       className={buildClassName(
         styles.header,
         ACCENT_SCREENS.has(screen) && styles.headerOnAccent,
+        screen === WalletScreen.SendAmount && styles.headerOnSurface,
         isScrolled && !ACCENT_SCREENS.has(screen) && styles.headerScrolled,
       )}
       noMask
     >
-      <ModalCloseButton className={styles.headerButton} onBack={stack.length > 1 ? handleBack : undefined} />
+      <ModalCloseButton
+        className={styles.headerButton}
+        onBack={stack.length > 1 && !shouldBackClose ? handleBack : undefined}
+      />
       <ModalTitle>
-        <Transition
-          name={isInstant ? 'none' : 'slideVerticalFade'}
-          activeKey={screen}
-          direction={direction}
-          className={styles.headerTitle}
+        <div
+          className={buildClassName(
+            styles.headerTitleBox,
+            // The balance is measured after its first frame, and the title would cover it there
+            hasHeaderBalance && !headerBalanceWidth && styles.headerTitleBoxUnmeasured,
+          )}
+          style={hasHeaderBalance ? `--header-action-width: ${headerBalanceWidth}px` : undefined}
         >
-          {screenTitleKey ? lang(screenTitleKey) : ' '}
-        </Transition>
+          <Transition
+            name={isInstant ? 'none' : 'slideVerticalFade'}
+            // Both send screens have the same title, which must not slide out and back in
+            activeKey={isSendScreen ? WalletScreen.Send : screen}
+            direction={direction}
+            className={styles.headerTitle}
+          >
+            {screenTitleKey ? <span className={styles.headerTitleText}>{lang(screenTitleKey)}</span> : ' '}
+          </Transition>
+        </div>
       </ModalTitle>
       {screen === WalletScreen.Main && hasWallet && (
         <ModalHeaderAction>
@@ -712,13 +710,34 @@ const WalletModal = ({
           </Button>
         </ModalHeaderAction>
       )}
+      {hasHeaderBalance && (
+        <ModalHeaderAction>
+          <button
+            ref={headerBalanceRef}
+            type="button"
+            className={styles.headerBalance}
+            title={lang('WalletSendMax')}
+            onClick={isSendSubmitted ? undefined : sendFlow.handleSendMax}
+          >
+            <span className={styles.headerBalanceLabel}>{lang('StarsBalance')}</span>
+            <span className={styles.headerBalanceAmount}>
+              <GramIcon />
+              {formatTonNumber(lang, balance, true)}
+            </span>
+          </button>
+        </ModalHeaderAction>
+      )}
       {screen === WalletScreen.Transaction && (
         <ModalHeaderAction>
-          <DropdownMenu className={styles.headerMenu} trigger={HeaderMenuButton} positionX="right">
+          <DropdownMenu
+            className={buildClassName(styles.headerMenu, 'with-menu-transitions')}
+            trigger={HeaderMenuButton}
+            positionX="right"
+          >
             {Boolean(selectedTransaction?.txHash) && (
               <MenuItem icon="search" onClick={handleOpenInExplorer}>{lang('WalletViewInExplorer')}</MenuItem>
             )}
-            <MenuItem icon="help" onClick={handleOpenHowItWorks}>{lang('WalletWhatIsGram')}</MenuItem>
+            <MenuItem icon="help" onClick={openHowItWorks}>{lang('WalletWhatIsGram')}</MenuItem>
           </DropdownMenu>
         </ModalHeaderAction>
       )}
@@ -729,11 +748,16 @@ const WalletModal = ({
     return (
       <WalletSlide
         isRoot={key === rootScreen}
-        ref={key === WalletScreen.Main ? mainSlideRef : undefined}
-        className={buildClassName(styles.slide, 'custom-scroll', ACCENT_SCREENS.has(key) && styles.slideAccent)}
+        isActive={isActive}
+        className={buildClassName(
+          styles.slide,
+          'custom-scroll',
+          ACCENT_SCREENS.has(key) && styles.slideAccent,
+          key === WalletScreen.SendAmount && styles.slideSurface,
+        )}
         contentClassName={styles.slideContent}
         onBack={handleBack}
-        onScroll={handleSlideScroll}
+        onScrolledChange={handleSlideScrolledChange}
       >
         {renderScreenContent(key, isActive)}
       </WalletSlide>
@@ -743,23 +767,28 @@ const WalletModal = ({
   function renderScreenContent(key: WalletScreen, isActive: boolean) {
     switch (key) {
       case WalletScreen.Receive:
-        return <WalletReceiveScreen address={address!} onBuyClick={handleOpenBuy} />;
-      case WalletScreen.Buy:
-        return (
-          <WalletBuyScreen onCurrencyClick={handleOpenCurrency} onProviderSelect={handleProviderSelect} />
-        );
-      case WalletScreen.BuyAmount:
-        return <WalletBuyAmountScreen />;
+        return <WalletReceiveScreen address={address!} isBuyPending={modal?.isBuyPending} onBuyClick={handleOpenBuy} />;
       case WalletScreen.Currency:
         return <WalletCurrencyScreen onSelect={handleBack} />;
       case WalletScreen.Send:
         return (
-          <WalletSendScreen
+          <WalletSendRecipientScreen
+            isActive={isActive}
             draft={sendDraft}
-            collectible={sendCollectible}
-            onSubmit={handleSendSubmit}
-            onDraftChange={setSendDraft}
-            onBuy={handleOpenBuy}
+            onDraftChange={sendFlow.setDraft}
+            onContinue={sendFlow.handleRecipientContinue}
+            onMoveToGifts={sendFlow.canMoveToGifts ? sendFlow.handleMoveToGiftsOpen : undefined}
+          />
+        );
+      case WalletScreen.SendAmount:
+        return (
+          <WalletSendAmountScreen
+            isActive={isActive}
+            draft={sendDraft}
+            collectible={sendFlow.collectible}
+            onSubmit={sendFlow.handleSubmit}
+            onDraftChange={sendFlow.setDraft}
+            onDeposit={handleOpenReceive}
           />
         );
       case WalletScreen.Transaction:
@@ -768,8 +797,8 @@ const WalletModal = ({
             transaction={selectedTransaction}
             isRoot={isTransactionRoot}
             onDecryptComment={handleDecryptComment}
-            onSend={address ? handleSendTo : undefined}
-            onDone={handleTransactionDone}
+            onSend={address ? sendFlow.handleSendTo : undefined}
+            onOpenWallet={handleOpenWallet}
           />
         ) : (
           <div className={styles.loading}>
@@ -781,7 +810,9 @@ const WalletModal = ({
         return selectedCollectible ? (
           <WalletCollectibleScreen
             collectible={selectedCollectible}
-            onTransfer={handleOpenCollectibleTransfer}
+            isActive={isActive}
+            cardEditorRef={cardEditorRef}
+            onTransfer={sendFlow.handleOpenCollectibleTransfer}
             onDone={handleBack}
           />
         ) : (
@@ -828,18 +859,17 @@ const WalletModal = ({
             onConnectedAppsClick={handleOpenConnectedApps}
             onCurrencyClick={handleOpenCurrency}
             onPasscodeClick={handleOpenPasscodeSettings}
-            onHowItWorksClick={handleOpenHowItWorks}
+            onHowItWorksClick={openHowItWorks}
             onShowPhrase={keysFlows.handleShowPhrase}
             onEnableBackup={keysFlows.handleEnableBackup}
             onDisableBackup={keysFlows.handleDisableBackup}
             onDeleteWallet={keysFlows.handleDeleteWallet}
             onImportSavedWallet={keysFlows.handleImportSavedWallet}
             onShowSavedPhrase={keysFlows.handleShowSavedPhrase}
+            onRemoveSavedWallet={keysFlows.handleRemoveSavedWallet}
             onEnterOwnPhrase={keysFlows.handleImportOwnWallet}
           />
         );
-      case WalletScreen.HowItWorks:
-        return <WalletHowItWorksScreen onDone={handleBack} />;
       case WalletScreen.Intro:
         return <WalletIntroScreen onDone={handleIntroDone} />;
       case WalletScreen.ConnectedApps:
@@ -870,6 +900,8 @@ const WalletModal = ({
         ) : (
           <WalletTonConnectScreen
             flow={walletTonConnect}
+            bot={widgetBot}
+            isArmed={!isWidgetShielded}
             onUnlock={handleTonConnectUnlock}
             onConfirm={handleTonConnectConfirm}
             onDecline={handleTonConnectDecline}
@@ -922,18 +954,24 @@ const WalletModal = ({
           />
         );
       case WalletScreen.Phrase:
-        return <WalletPhraseScreen mnemonic={walletMnemonic?.words} onDone={keysFlows.handlePhraseDone} />;
+        return (
+          <WalletPhraseScreen
+            mnemonic={walletKeyRotation?.words ?? walletMnemonic?.words}
+            onDone={keysFlows.handlePhraseDone}
+          />
+        );
       default:
         return (
           <WalletMainScreen
             activeTab={activeTab}
-            scrollContainerRef={mainSlideRef}
+            scrollContainerClosest={`.${styles.slide}`}
+            cardEditorRef={cardEditorRef}
             onProtect={keysFlows.handleEnableBackup}
             onProtectAccount={handleProtectAccount}
             onOpenSettings={handleOpenSettings}
             onOpenEarnings={handleOpenEarnings}
             onReceive={handleOpenReceive}
-            onSend={handleOpenSend}
+            onSend={sendFlow.handleOpenSend}
             onSwitchTab={setActiveTab}
             onTransactionClick={handleOpenTransaction}
             onCollectibleClick={handleOpenCollectible}
@@ -948,9 +986,10 @@ const WalletModal = ({
       header={header}
       width="slim"
       height="auto"
-      dialogClassName={styles.dialog}
+      dialogClassName={buildClassName(styles.dialog, isWidgetShielded && styles.shielded)}
       noContentInlinePadding
       noScrollable
+      noLightDismiss={isWidgetShielded}
       ariaLabel={lang(screenTitleKey || 'WalletTitle')}
       onClose={handleClose}
       onCloseAnimationEnd={handleCloseAnimationEnd}
@@ -960,10 +999,17 @@ const WalletModal = ({
         name={transitionName}
         activeKey={screen}
         direction={direction}
-        className={styles.transition}
+        className={buildClassName(styles.transition, isAutoHeight && styles.autoHeight)}
       >
         {renderScreen}
       </Transition>
+      <WalletSendFlight canLaunch={screen === WalletScreen.SendAmount} onReadyChange={setIsSendFlightReady} />
+      <WalletHowItWorksModal isOpen={isHowItWorksOpen} onClose={closeHowItWorks} />
+      <WalletMoveToGiftsDialog
+        isOpen={sendFlow.isMoveToGiftsOpen}
+        onConfirm={sendFlow.handleMoveToGiftsConfirm}
+        onClose={sendFlow.handleMoveToGiftsClose}
+      />
       <ConfirmDialog
         isOpen={isPhraseWhyOpen}
         text={lang('WalletSecretPhraseWhyText')}
@@ -971,6 +1017,16 @@ const WalletModal = ({
         confirmHandler={closePhraseWhy}
         isOnlyConfirm
         onClose={closePhraseWhy}
+      />
+      <ConfirmDialog
+        isOpen={keysFlows.isKeyRotationConfirmOpen}
+        title={lang('WalletDisableBackupTitle')}
+        text={lang('WalletDisableBackupRotateText')}
+        confirmLabel={lang('WalletDisableBackupConfirm')}
+        confirmIsDestructive
+        isConfirmLoading={walletBackup?.status === 'pending'}
+        confirmHandler={keysFlows.handleKeyRotationConfirm}
+        onClose={keysFlows.closeKeyRotationConfirm}
       />
       {/* If the typed words open some other wallet, its address is shown so the user sees which phrase they typed */}
       <ConfirmDialog
@@ -982,15 +1038,8 @@ const WalletModal = ({
         isOnlyConfirm
         onClose={keysFlows.handleWrongPhraseClose}
       >
-        {wrongPhraseGroups && (
-          <div className={styles.wrongPhraseAddress}>
-            {wrongPhraseGroups.map((group, index) => (
-              <span key={index} className={index % 2 ? styles.wrongPhraseGroupMuted : undefined}>
-                {group}
-                {getAddressGroupSeparator(index, wrongPhraseGroups.length)}
-              </span>
-            ))}
-          </div>
+        {wrongPhrase?.address && (
+          <WalletAddressGroups address={wrongPhrase.address} className={styles.wrongPhraseAddress} />
         )}
       </ConfirmDialog>
     </Modal>
@@ -1025,19 +1074,23 @@ export default memo(withGlobal<OwnProps>(
       hasAppPasscode: global.passcode.hasPasscode,
       address: selectWalletAddress(global),
       publicKey: selectWalletPublicKey(global),
+      balance: global.wallet?.state?.balance,
       tonExplorerUrl: selectTonExplorerUrl(global),
-      transactions: global.wallet?.transactions,
+      transactions: selectWalletTransactions(global),
       loadedTransactions: global.wallet?.loadedTransactions,
       collectibles: global.wallet?.collectibles,
       walletTransfer: tabState.walletTransfer,
       walletMnemonic: tabState.walletMnemonic,
       walletBackup: tabState.walletBackup,
+      walletKeyRotation: tabState.walletKeyRotation,
       walletReplace: tabState.walletReplace,
+      walletSavedRemoval: tabState.walletSavedRemoval,
       walletCommentDecryption: tabState.walletCommentDecryption,
       walletTonConnect: tabState.walletTonConnect,
       tonConnectSessions: global.wallet?.tonConnectSessions,
       decryptedComments: global.wallet?.decryptedComments,
       animationLevel: selectSharedSettings(global).animationLevel,
+      widgetBot: tabState.walletTonConnect?.widget && selectUser(global, tabState.walletTonConnect.widget.botId),
     };
   },
 )(WalletModal));

@@ -1,4 +1,3 @@
-import type { FC } from '../../lib/teact/teact';
 import {
   memo, useEffect, useLayoutEffect, useMemo, useRef, useSignal, useState,
 } from '../../lib/teact/teact';
@@ -16,6 +15,7 @@ import {
   SWIPE_DIRECTION_THRESHOLD,
   SWIPE_DIRECTION_TOLERANCE,
 } from '../../util/captureEvents';
+import { getIsKeyboardShortcut } from '../../util/keyboardShortcuts';
 import { clamp, isBetween, round } from '../../util/math';
 import { debounce } from '../../util/schedulers';
 
@@ -23,8 +23,8 @@ import useTimeout from '../../hooks/schedulers/useTimeout';
 import useDebouncedCallback from '../../hooks/useDebouncedCallback';
 import useDerivedState from '../../hooks/useDerivedState';
 import useHistoryBack from '../../hooks/useHistoryBack';
+import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
-import useOldLang from '../../hooks/useOldLang';
 import { useSignalRef } from '../../hooks/useSignalRef';
 import { useFullscreenStatus } from '../../hooks/window/useFullscreen';
 import useWindowSize from '../../hooks/window/useWindowSize';
@@ -86,7 +86,7 @@ enum SwipeDirection {
   Vertical,
 }
 
-const MediaViewerSlides: FC<OwnProps> = ({
+const MediaViewerSlides = ({
   item,
   isVideo,
   isGif,
@@ -101,7 +101,8 @@ const MediaViewerSlides: FC<OwnProps> = ({
   onClose,
   onFooterClick,
   handleSponsoredClick,
-}) => {
+}: OwnProps) => {
+  const lang = useLang();
   const containerRef = useRef<HTMLDivElement>();
   const activeSlideRef = useRef<HTMLDivElement>();
   const leftSlideRef = useRef<HTMLDivElement>();
@@ -123,8 +124,6 @@ const MediaViewerSlides: FC<OwnProps> = ({
   const activeItem = useDerivedState(getActiveItem);
   const { height: windowHeight, width: windowWidth, isResizing } = useWindowSize();
   const [getControlsVisible, setControlsVisible, lockControls] = useControlsSignal();
-
-  const lang = useOldLang();
 
   useHistoryBack({
     isActive: isOpen,
@@ -258,16 +257,11 @@ const MediaViewerSlides: FC<OwnProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       const { scale } = transformRef.current;
       if (scale !== 1) return;
-      switch (e.key) {
-        case 'Left': // IE/Edge specific value
-        case 'ArrowLeft':
-          changeSlide(-1);
-          break;
 
-        case 'Right': // IE/Edge specific value
-        case 'ArrowRight':
-          changeSlide(1);
-          break;
+      if (getIsKeyboardShortcut(e, 'previousMedia')) {
+        changeSlide(-1);
+      } else if (getIsKeyboardShortcut(e, 'nextMedia')) {
+        changeSlide(1);
       }
     };
 

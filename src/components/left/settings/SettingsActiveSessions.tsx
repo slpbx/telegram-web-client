@@ -1,4 +1,3 @@
-import type { FC } from '../../../lib/teact/teact';
 import {
   memo, useCallback, useMemo, useState,
 } from '../../../lib/teact/teact';
@@ -7,16 +6,14 @@ import { getActions, withGlobal } from '../../../global';
 import type { ApiSession } from '../../../api/types';
 import type { GlobalState } from '../../../global/types';
 
-import { formatPastTimeShort } from '../../../util/dates/oldDateFormat';
+import { formatCompactTimestamp, secondsToDate } from '../../../util/localization/dateFormat';
 import getSessionIcon, { DEVICE_BACKDROP } from './helpers/getSessionIcon';
 
 import useFlag from '../../../hooks/useFlag';
 import useHistoryBack from '../../../hooks/useHistoryBack';
 import useLang from '../../../hooks/useLang';
-import useOldLang from '../../../hooks/useOldLang';
 
 import Island, { IslandTitle } from '../../gili/layout/Island';
-import ConfirmDialog from '../../ui/ConfirmDialog';
 import ListItem from '../../ui/ListItem';
 import RadioGroup from '../../ui/RadioGroup';
 import SettingsActiveSession from './SettingsActiveSession';
@@ -30,22 +27,20 @@ type OwnProps = {
 
 type StateProps = GlobalState['activeSessions'];
 
-const SettingsActiveSessions: FC<OwnProps & StateProps> = ({
+const SettingsActiveSessions = ({
   isActive,
   onReset,
   byHash,
   orderedHashes,
   ttlDays,
-}) => {
+}: OwnProps & StateProps) => {
   const {
     terminateAuthorization,
-    terminateAllAuthorizations,
     changeSessionTtl,
+    openSettingsConfirmation,
   } = getActions();
 
-  const oldLang = useOldLang();
   const lang = useLang();
-  const [isConfirmTerminateAllDialogOpen, openConfirmTerminateAllDialog, closeConfirmTerminateAllDialog] = useFlag();
   const [openedSessionHash, setOpenedSessionHash] = useState<string | undefined>();
   const [isModalOpen, openModal, closeModal] = useFlag();
 
@@ -104,11 +99,6 @@ const SettingsActiveSessions: FC<OwnProps & StateProps> = ({
   const handleTerminateSessionClick = useCallback((hash: string) => {
     terminateAuthorization({ hash });
   }, [terminateAuthorization]);
-
-  const handleTerminateAllSessions = useCallback(() => {
-    closeConfirmTerminateAllDialog();
-    terminateAllAuthorizations();
-  }, [closeConfirmTerminateAllDialog, terminateAllAuthorizations]);
 
   const handleOpenSessionModal = useCallback((hash: string) => {
     setOpenedSessionHash(hash);
@@ -183,7 +173,7 @@ const SettingsActiveSessions: FC<OwnProps & StateProps> = ({
               icon="stop"
               ripple
               narrow
-              onClick={openConfirmTerminateAllDialog}
+              onClick={() => openSettingsConfirmation({ confirmation: 'terminateAllSessions' })}
             >
               {lang('TerminateAllSessions')}
             </ListItem>
@@ -249,7 +239,7 @@ const SettingsActiveSessions: FC<OwnProps & StateProps> = ({
         <div className="multiline-item full-size" dir="auto">
           <span className="title title-with-date">
             {session.deviceModel}
-            <span className="date">{formatPastTimeShort(oldLang, session.dateActive * 1000)}</span>
+            <span className="date">{formatCompactTimestamp(lang, secondsToDate(session.dateActive))}</span>
           </span>
           <span className="subtitle black tight">
             {session.appName}
@@ -276,17 +266,6 @@ const SettingsActiveSessions: FC<OwnProps & StateProps> = ({
       {currentSession && renderCurrentSession(currentSession)}
       {hasOtherSessions && renderOtherSessions(otherSessionHashes)}
       {renderAutoTerminate()}
-      {hasOtherSessions && (
-        <ConfirmDialog
-          isOpen={isConfirmTerminateAllDialogOpen}
-          onClose={closeConfirmTerminateAllDialog}
-          text={lang('AreYouSureSessions')}
-          confirmLabel={lang('TerminateAllSessions')}
-          confirmHandler={handleTerminateAllSessions}
-          confirmIsDestructive
-          areButtonsInColumn
-        />
-      )}
       <SettingsActiveSession isOpen={isModalOpen} hash={openedSessionHash} onClose={handleCloseSessionModal} />
     </div>
   );

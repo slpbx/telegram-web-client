@@ -6,7 +6,6 @@ import { BOT_VERIFICATION_PEERS_LIMIT, SAVED_MUSIC_SLICE } from '../../../config
 import { isUserId } from '../../../util/entities/ids';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
 import { buildCollectionByKey, unique } from '../../../util/iteratees';
-import * as langProvider from '../../../util/oldLangProvider';
 import { callApi } from '../../../api/gramjs';
 import {
   addActionHandler, getActions, getGlobal, setGlobal,
@@ -74,7 +73,7 @@ addActionHandler('loadFullUser', async (global, actions, payload): Promise<void>
   global = addUserStatuses(global, result.userStatusesById);
 
   setGlobal(global);
-  if (withPhotos || (profilePhotos?.count && hasChangedPhoto)) {
+  if (withPhotos || (profilePhotos && hasChangedPhoto)) {
     actions.loadMoreProfilePhotos({ peerId: userId, shouldInvalidateCache: true });
   }
 });
@@ -434,8 +433,8 @@ addActionHandler('loadMoreProfilePhotos', async (global, actions, payload): Prom
   const peerFullInfo = userFullInfo || chatFullInfo;
   if (!peerFullInfo) return;
 
-  const offset = profilePhotos?.nextOffset;
-  const limit = !offset || isPreload || shouldInvalidateCache ? PROFILE_PHOTOS_FIRST_LOAD_LIMIT : undefined;
+  const offset = shouldInvalidateCache ? undefined : profilePhotos?.nextOffset;
+  const limit = !offset || isPreload ? PROFILE_PHOTOS_FIRST_LOAD_LIMIT : undefined;
 
   const result = await callApi('fetchProfilePhotos', {
     peer,
@@ -472,7 +471,10 @@ addActionHandler('importContact', async (global, actions, payload): Promise<void
   const result = await callApi('importContact', { phone, firstName, lastName });
   if (!result) {
     actions.showNotification({
-      message: langProvider.oldTranslate('Contacts.PhoneNumber.NotRegistred'),
+      message: {
+        key: 'ContactsPhoneNumberNotRegistred',
+        options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+      },
       tabId,
     });
 
@@ -497,7 +499,10 @@ addActionHandler('reportSpam', async (global, actions, payload): Promise<void> =
   if (!result) return;
 
   actions.showNotification({
-    message: langProvider.oldTranslate('ReportPeer.AlertSuccess'),
+    message: {
+      key: 'ReportPeerAlertSuccess',
+      options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+    },
     tabId,
   });
 });

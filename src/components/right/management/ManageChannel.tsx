@@ -1,25 +1,25 @@
-import type { ChangeEvent } from 'react';
-import type { FC } from '../../../lib/teact/teact';
 import {
   memo, useEffect, useMemo, useState,
 } from '../../../lib/teact/teact';
 import { getActions, getGlobal, withGlobal } from '../../../global';
 
 import type {
-  ApiAvailableReaction, ApiChat, ApiChatFullInfo, ApiExportedInvite,
+  ApiAvailableReaction, ApiAvatarUpload, ApiChat, ApiChatFullInfo, ApiExportedInvite, ApiPhoto,
 } from '../../../api/types';
-import { ApiMediaFormat } from '../../../api/types';
 import { ManagementProgress, ManagementScreens } from '../../../types';
 
-import { getChatAvatarHash, getHasAdminRight, isChatChannel, isChatPublic } from '../../../global/helpers';
-import { selectChat, selectChatFullInfo, selectIsChatRestricted, selectTabState } from '../../../global/selectors';
-import { formatInteger } from '../../../util/textFormat';
+import {
+  getChatAvatarHash, getHasAdminRight, isChatChannel, isChatPublic,
+} from '../../../global/helpers';
+import {
+  selectChat, selectChatFullInfo, selectIsChatRestricted, selectPeerAvatarPhoto, selectTabState,
+} from '../../../global/selectors';
+import { formatInteger } from '../../../util/text/textFormat';
 
 import useFlag from '../../../hooks/useFlag';
 import useHistoryBack from '../../../hooks/useHistoryBack';
+import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
-import useMedia from '../../../hooks/useMedia';
-import useOldLang from '../../../hooks/useOldLang';
 
 import Island from '../../gili/layout/Island';
 import Switch from '../../gili/primitives/Switch';
@@ -42,6 +42,7 @@ type OwnProps = {
 type StateProps = {
   chat: ApiChat;
   chatFullInfo?: ApiChatFullInfo;
+  currentAvatarPhoto?: ApiPhoto;
   progress?: ManagementProgress;
   canChangeInfo?: boolean;
   canInvite?: boolean;
@@ -51,13 +52,14 @@ type StateProps = {
   canToggleAutoTranslation?: boolean;
 };
 
-const CHANNEL_TITLE_EMPTY = 'Channel title can\'t be empty';
+const CHANNEL_TITLE_EMPTY = 'NewChannelTitleEmptyError';
 const CHANNEL_MAX_DESCRIPTION = 255;
 
-const ManageChannel: FC<OwnProps & StateProps> = ({
+const ManageChannel = ({
   chatId,
   chat,
   chatFullInfo,
+  currentAvatarPhoto,
   progress,
   canChangeInfo,
   canInvite,
@@ -68,7 +70,7 @@ const ManageChannel: FC<OwnProps & StateProps> = ({
   onClose,
   hasAutoTranslation,
   canToggleAutoTranslation,
-}) => {
+}: OwnProps & StateProps) => {
   const {
     updateChat,
     closeManagement,
@@ -88,11 +90,10 @@ const ManageChannel: FC<OwnProps & StateProps> = ({
   const [isProfileFieldsTouched, setIsProfileFieldsTouched] = useState(false);
   const [title, setTitle] = useState(currentTitle);
   const [about, setAbout] = useState(currentAbout);
-  const [photo, setPhoto] = useState<File | undefined>();
+  const [photo, setPhoto] = useState<ApiAvatarUpload | undefined>();
   const [error, setError] = useState<string | undefined>();
   const imageHash = chat && getChatAvatarHash(chat);
-  const currentAvatarBlobUrl = useMedia(imageHash, false, ApiMediaFormat.BlobUrl);
-  const lang = useOldLang();
+  const lang = useLang();
 
   const hasAutoTranslationAvailable = chat && isChatChannel(chat);
 
@@ -148,17 +149,17 @@ const ManageChannel: FC<OwnProps & StateProps> = ({
     onScreenSelect(ManagementScreens.JoinRequests);
   });
 
-  const handleSetPhoto = useLastCallback((file: File) => {
-    setPhoto(file);
+  const handleSetPhoto = useLastCallback((newPhoto: ApiAvatarUpload) => {
+    setPhoto(newPhoto);
     setIsProfileFieldsTouched(true);
   });
 
-  const handleTitleChange = useLastCallback((e: ChangeEvent<HTMLInputElement>) => {
+  const handleTitleChange = useLastCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     setTitle(e.target.value);
     setIsProfileFieldsTouched(true);
   });
 
-  const handleAboutChange = useLastCallback((e: ChangeEvent<HTMLTextAreaElement>) => {
+  const handleAboutChange = useLastCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setAbout(e.target.value);
     setIsProfileFieldsTouched(true);
   });
@@ -227,9 +228,11 @@ const ManageChannel: FC<OwnProps & StateProps> = ({
     <div className="Management">
       <div className="panel-content custom-scroll">
         <AvatarEditable
-          currentAvatarBlobUrl={currentAvatarBlobUrl}
+          currentAvatarHash={imageHash}
+          currentAvatarPhoto={currentAvatarPhoto}
           onChange={handleSetPhoto}
           disabled={!canChangeInfo}
+          isLoading={isLoading}
         />
         <Island>
           <div className="settings-edit">
@@ -238,7 +241,7 @@ const ManageChannel: FC<OwnProps & StateProps> = ({
               label={lang('EnterChannelName')}
               onChange={handleTitleChange}
               value={title}
-              error={error === CHANNEL_TITLE_EMPTY ? error : undefined}
+              error={error === CHANNEL_TITLE_EMPTY ? lang(CHANNEL_TITLE_EMPTY) : undefined}
               disabled={!canChangeInfo}
             />
             <TextArea
@@ -274,7 +277,7 @@ const ManageChannel: FC<OwnProps & StateProps> = ({
               multiline
               disabled={!exportedInvites}
             >
-              <span className="title">{lang('GroupInfo.InviteLinks')}</span>
+              <span className="title">{lang('GroupInfoInviteLinks')}</span>
               <span className="subtitle">
                 {exportedInvites ? formatInteger(exportedInvites.length) : lang('Loading')}
               </span>
@@ -347,7 +350,7 @@ const ManageChannel: FC<OwnProps & StateProps> = ({
         </Island>
         <Island>
           <ListItem icon="delete" ripple destructive onClick={openDeleteDialog}>
-            {chat.isOwner ? lang('ChannelDelete') : lang('LeaveChannel')}
+            {chat.isOwner ? lang('ChannelDelete') : lang('ChannelLeave')}
           </ListItem>
         </Island>
       </div>
@@ -363,7 +366,7 @@ const ManageChannel: FC<OwnProps & StateProps> = ({
         isOpen={isDeleteDialogOpen}
         onClose={closeDeleteDialog}
         text={chat.isOwner ? lang('ChannelDeleteAlert') : lang('ChannelLeaveAlert')}
-        confirmLabel={chat.isOwner ? lang('ChannelDelete') : lang('LeaveChannel')}
+        confirmLabel={chat.isOwner ? lang('ChannelDelete') : lang('ChannelLeave')}
         confirmHandler={handleDeleteChannel}
         confirmIsDestructive
       />
@@ -385,6 +388,7 @@ export default memo(withGlobal<OwnProps>(
     return {
       chat,
       chatFullInfo: selectChatFullInfo(global, chatId),
+      currentAvatarPhoto: selectPeerAvatarPhoto(global, chatId),
       progress,
       canChangeInfo: getHasAdminRight(chat, 'changeInfo'),
       canInvite: getHasAdminRight(chat, 'inviteUsers'),

@@ -5,7 +5,6 @@ import {
 
 import type { ApiAudio, ApiVideo, ApiVoice } from '../../api/types';
 import type { BufferedRange } from '../../hooks/useBuffering';
-import type { OldLangFn } from '../../hooks/useOldLang';
 import type {
   AudioVariant, PlaybackCapabilities, PlaybackMediaType, ThemeKey,
 } from '../../types';
@@ -18,9 +17,10 @@ import { getMediaTransferState } from '../../global/helpers';
 import { ensureAudioContext } from '../../util/audioPlayback/audioAnalyser';
 import buildClassName from '../../util/buildClassName';
 import { captureEvents } from '../../util/captureEvents';
-import { formatMediaDateTime, formatMediaDuration, formatPastTimeShort } from '../../util/dates/oldDateFormat';
+import { formatMediaDuration } from '../../util/dates/duration';
+import { formatCalendarDate, formatCompactTimestamp, secondsToDate } from '../../util/localization/dateFormat';
 import {
-  generateVoiceWaveform, getGeneratedVoiceWaveform, MAX_GENERATED_WAVEFORM_DURATION,
+  generateVoiceWaveform, getGeneratedVoiceWaveform, MAX_GENERATED_WAVEFORM_DURATION, MAX_GENERATED_WAVEFORM_SIZE,
   releaseVoiceWaveformRequest, retainVoiceWaveformRequest,
 } from '../../util/voiceWaveform';
 import { decodeWaveform, interpolateArray } from '../../util/waveform';
@@ -35,7 +35,6 @@ import useContextMenuHandlers from '../../hooks/useContextMenuHandlers';
 import useForceUpdate from '../../hooks/useForceUpdate';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
-import useOldLang from '../../hooks/useOldLang';
 import useShowTransitionDeprecated from '../../hooks/useShowTransitionDeprecated';
 import useDevicePixelRatio from '../../hooks/window/useDevicePixelRatio';
 
@@ -59,6 +58,7 @@ type OwnProps = {
   className?: string;
   audio?: ApiAudio;
   mediaSource?: ApiVoice | ApiVideo;
+  waveformColor?: string;
   trackKey: TrackKey;
   mediaType: PlaybackMediaType;
   capabilities: PlaybackCapabilities;
@@ -109,6 +109,7 @@ const TrackRow = ({
   className,
   audio,
   mediaSource,
+  waveformColor,
   trackKey,
   mediaType,
   capabilities,
@@ -154,7 +155,7 @@ const TrackRow = ({
   const wasPlayingBeforeSeekRef = useRef<boolean>(false);
   const pendingSeekTimeRef = useRef<number>(0);
   const seekerRef = useRef<HTMLDivElement>();
-  const oldLang = useOldLang();
+
   const lang = useLang();
 
   const { isMobile } = useAppLayout();
@@ -176,6 +177,7 @@ const TrackRow = ({
   } = useAudioPlayback({
     trackKey,
     mediaType,
+    isVideo: mediaSource?.mediaType === 'video' && mediaSource.isRound,
     capabilities,
     src,
     originalDuration,
@@ -201,6 +203,7 @@ const TrackRow = ({
     isMobile,
     isReverse,
     generatedWaveform,
+    waveformColor,
   );
 
   const withSeekline = !noProgress && (isPlaying || (playProgress > 0 && playProgress < 1));
@@ -326,7 +329,7 @@ const TrackRow = ({
 
   function renderFirstLine() {
     if (isVoice) {
-      return senderTitle || 'Voice';
+      return senderTitle || lang('AttachAudio');
     }
 
     const { title, fileName } = audio!;
@@ -386,7 +389,7 @@ const TrackRow = ({
                 className="date"
                 onClick={onDateClick}
               >
-                {formatPastTimeShort(oldLang, date * 1000)}
+                {formatCompactTimestamp(lang, secondsToDate(date))}
               </Link>
             )}
           </div>
@@ -497,7 +500,6 @@ const TrackRow = ({
       {shouldRenderWithTitle && renderWithTitle()}
       {!shouldRenderWithTitle && audio && renderAudio(
         lang,
-        oldLang,
         audio,
         duration,
         !noProgress && isPlaying,
@@ -575,7 +577,6 @@ function getSeeklineSpikeAmounts(isMobile?: boolean, withAvatar?: boolean) {
 
 function renderAudio(
   lang: LangFn,
-  oldLang: OldLangFn,
   audio: ApiAudio,
   duration: number,
   isPlaying: boolean,
@@ -620,7 +621,7 @@ function renderAudio(
             <>
               <span className="bullet">&bull;</span>
               <Link className="date" onClick={handleDateClick}>
-                {formatMediaDateTime(oldLang, date * 1000, true)}
+                {formatCalendarDate(lang, secondsToDate(date), { isShort: true, withTime: true })}
               </Link>
             </>
           )}
@@ -652,7 +653,7 @@ function renderVoice(
           draggable={false}
           ref={seekerRef}
         >
-          <canvas ref={waveformCanvasRef} />
+          <canvas ref={waveformCanvasRef} className="waveform-canvas" />
         </div>
         {onClickTranscribe && (
 
@@ -712,6 +713,7 @@ function useWaveformCanvas(
   isMobile = false,
   isReverse = false,
   generatedWaveform?: number[],
+  color?: string,
 ) {
   const canvasRef = useRef<HTMLCanvasElement>();
   const dpr = useDevicePixelRatio();
@@ -747,23 +749,19 @@ function useWaveformCanvas(
       return;
     }
 
-    const fillColor = theme === 'dark' ? '#494A78' : '#ADD3F7';
-    const fillOwnColor = theme === 'dark' ? '#B7ABED' : '#AEDFA4';
     const progressFillColor = theme === 'dark' ? '#8774E1' : '#3390EC';
     const progressFillOwnColor = theme === 'dark' ? '#FFFFFF' : '#4FAE4E';
-
-    const fillStyle = isOwn ? fillOwnColor : fillColor;
-    const progressFillStyle = isOwn ? progressFillOwnColor : progressFillColor;
+    const progressFillStyle = color || (isOwn ? progressFillOwnColor : progressFillColor);
 
     const progress = isFilled ? 1 : getProgress();
 
     renderWaveform(canvas, spikes, isReverse ? 1 - progress : progress, {
       peak,
-      fillStyle,
+      fillStyle: progressFillStyle,
       progressFillStyle,
       dpr,
     });
-  }, [isOwn, peak, getProgress, isFilled, spikes, theme, isReverse, dpr]);
+  }, [color, isOwn, peak, getProgress, isFilled, spikes, theme, isReverse, dpr]);
 
   return canvasRef;
 }
@@ -775,7 +773,7 @@ function useGeneratedVoiceWaveform(
 ) {
   const voice = (
     isEnabled && media?.mediaType === 'voice' && !media.waveform?.length
-    && media.duration <= MAX_GENERATED_WAVEFORM_DURATION
+    && media.duration <= MAX_GENERATED_WAVEFORM_DURATION && media.size <= MAX_GENERATED_WAVEFORM_SIZE
   ) ? media : undefined;
   const generatedWaveform = voice && getGeneratedVoiceWaveform(voice);
   const forceUpdate = useForceUpdate();

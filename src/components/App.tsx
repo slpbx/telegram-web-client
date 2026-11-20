@@ -6,21 +6,21 @@ import type { ThemeKey } from '../types';
 import type { UiLoaderPage } from './common/UiLoader';
 
 import {
-  DARK_THEME_BG_COLOR, INACTIVE_MARKER, LIGHT_THEME_BG_COLOR, PAGE_TITLE, PAGE_TITLE_TAURI,
+  DARK_THEME_BG_COLOR, LIGHT_THEME_BG_COLOR, PAGE_TITLE, PAGE_TITLE_TAURI,
 } from '../config';
 import { forceMutation } from '../lib/fasterdom/stricterdom.ts';
 import {
-  selectActionMessageBg, selectTabState, selectTheme, selectThemeValues,
+  selectActionMessageBg, selectChatWallpaperSettings, selectTabState, selectTheme,
 } from '../global/selectors';
 import { IS_TAURI } from '../util/browser/globalEnvironment';
-import { IS_INSTALL_PROMPT_SUPPORTED, PLATFORM_ENV } from '../util/browser/windowEnvironment';
+import { IS_INSTALL_PROMPT_SUPPORTED, IS_IOS, PLATFORM_ENV } from '../util/browser/windowEnvironment';
 import buildClassName from '../util/buildClassName';
 import { setupBeforeInstallPrompt } from '../util/installPrompt';
 import { ACCOUNT_SLOT, getAccountSlotUrl, getFirstLoggedInAccountSlot } from '../util/multiaccount';
 import { hasLegacyEncryptedSession } from '../util/passcode';
 import { getInitialLocationHash, getPendingWebLogin } from '../util/routing';
 import { checkSessionLocked, hasStoredSession } from '../util/sessions';
-import { getActionMessageBg, getWallpaperBaseColor } from '../util/wallpaper';
+import { getWallpaperBaseColor } from '../util/wallpaper';
 import { handoffWebLogin } from '../util/webLoginHandoff';
 import { updateSizes } from '../util/windowSize';
 
@@ -29,6 +29,7 @@ import useAppLayout from '../hooks/useAppLayout';
 import useFileHoverOpen, {
   FILE_HOVER_OPEN_SELECTOR, hasFiles,
 } from '../hooks/useFileHoverOpen';
+import useLang from '../hooks/useLang';
 import usePrevious from '../hooks/usePrevious';
 import { useSignalEffect } from '../hooks/useSignalEffect';
 import { getIsInBackground } from '../hooks/window/useBackgroundMode';
@@ -65,7 +66,6 @@ enum AppScreens {
 
 const TRANSITION_RENDER_COUNT = Object.keys(AppScreens).length / 2;
 const ACTIVE_PAGE_TITLE = IS_TAURI ? PAGE_TITLE_TAURI : PAGE_TITLE;
-const INACTIVE_PAGE_TITLE = `${ACTIVE_PAGE_TITLE} ${INACTIVE_MARKER}`;
 
 const App = ({
   authState,
@@ -78,6 +78,8 @@ const App = ({
   customBackgroundColor,
   actionMessageBg,
 }: StateProps) => {
+  const lang = useLang();
+
   const { isMobile } = useAppLayout();
   const isMobileOs = PLATFORM_ENV === 'iOS' || PLATFORM_ENV === 'Android';
 
@@ -200,11 +202,11 @@ const App = ({
 
   useEffect(() => {
     if (inactiveReason) {
-      document.title = INACTIVE_PAGE_TITLE;
+      document.title = `${ACTIVE_PAGE_TITLE} ${lang('PageTitleInactive')}`;
     } else {
       document.title = ACTIVE_PAGE_TITLE;
     }
-  }, [inactiveReason]);
+  }, [inactiveReason, lang]);
 
   const prevActiveKey = usePrevious(activeKey);
 
@@ -239,13 +241,11 @@ const App = ({
   }, [theme, customBackgroundColor]);
 
   useLayoutEffect(() => {
-    // Fall back to the theme default when the tint is unset (e.g. a photo wallpaper without a
-    // thumbnail), so service chips don't keep the previous wallpaper's tint.
-    document.body.style.setProperty(
+    document.documentElement.style.setProperty(
       '--action-message-bg',
-      actionMessageBg || getActionMessageBg(theme)!,
+      actionMessageBg!,
     );
-  }, [actionMessageBg, theme]);
+  }, [actionMessageBg]);
 
   const getIsInBackgroundLocal = getIsInBackground;
   useSignalEffect(() => {
@@ -277,6 +277,12 @@ const App = ({
 
   return (
     <UiLoader page={page} isMobile={isMobile}>
+      {IS_IOS && isMobile && (
+        <>
+          <div className={styles.browserColorTop} aria-hidden />
+          <div className={styles.browserColorBottom} aria-hidden />
+        </>
+      )}
       <Transition
         name="fade"
         activeKey={activeKey}
@@ -289,7 +295,7 @@ const App = ({
       >
         {renderContent}
       </Transition>
-      {activeKey === AppScreens.auth && isTestServer && <div className="test-server-badge">Test server</div>}
+      {activeKey === AppScreens.auth && isTestServer && <div className="test-server-badge">{lang('TestServer')}</div>}
       <Notifications />
     </UiLoader>
   );
@@ -299,7 +305,7 @@ export default withGlobal(
   (global): Complete<StateProps> => {
     const { state: authState, hasWebAuthTokenFailed, hasWebAuthTokenPasswordRequired } = global.auth;
     const theme = selectTheme(global);
-    const themeValues = selectThemeValues(global, theme);
+    const themeValues = selectChatWallpaperSettings(global);
 
     return {
       authState,

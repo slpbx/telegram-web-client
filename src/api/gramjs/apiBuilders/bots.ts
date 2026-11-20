@@ -34,6 +34,7 @@ import {
   buildApiDocument,
   buildApiRichMessage,
   buildApiWebDocument,
+  buildApiWidget,
   buildAudioFromDocument,
   buildGeoPoint,
   buildVideoFromDocument,
@@ -60,6 +61,7 @@ export function buildReplyButtons(
     keyboardPlaceholder: replyMarkup instanceof GramJs.ReplyKeyboardMarkup ? replyMarkup.placeholder : undefined,
     isKeyboardSingleUse: replyMarkup instanceof GramJs.ReplyKeyboardMarkup ? replyMarkup.singleUse : undefined,
     isKeyboardSelective: replyMarkup instanceof GramJs.ReplyKeyboardMarkup ? replyMarkup.selective : undefined,
+    isKeyboardFullHeight: replyMarkup instanceof GramJs.ReplyKeyboardMarkup && !replyMarkup.resize ? true : undefined,
   };
 }
 
@@ -96,6 +98,13 @@ export function buildBotInlineMessage(
       entities: sendMessage.entities?.map(buildApiMessageEntity),
     };
   } else if (sendMessage instanceof GramJs.BotInlineMessageMediaAuto) {
+    if (sendMessage.message) {
+      content.text = {
+        text: sendMessage.message,
+        entities: sendMessage.entities?.map(buildApiMessageEntity),
+      };
+    }
+
     if (type === 'photo' && photo instanceof GramJs.Photo) {
       content.photo = buildApiPhoto(photo);
     } else if (type === 'audio' && document instanceof GramJs.Document) {
@@ -108,11 +117,6 @@ export function buildBotInlineMessage(
       content.document = buildApiDocument(document);
     } else if (type === 'gif' && document instanceof GramJs.Document) {
       content.video = buildVideoFromDocument(document);
-    } else {
-      content.text = {
-        text: sendMessage.message,
-        entities: sendMessage.entities?.map(buildApiMessageEntity),
-      };
     }
   } else if (sendMessage instanceof GramJs.BotInlineMessageMediaGeo) {
     content.location = {
@@ -149,6 +153,14 @@ export function buildBotInlineMessage(
     };
   } else if (sendMessage instanceof GramJs.BotInlineMessageRichMessage) {
     content.richMessage = buildApiRichMessage(sendMessage.richMessage);
+  } else if (sendMessage instanceof GramJs.BotInlineMessageWidget) {
+    content.widget = buildApiWidget(sendMessage);
+    if (sendMessage.message) {
+      content.text = {
+        text: sendMessage.message,
+        entities: sendMessage.entities?.map(buildApiMessageEntity),
+      };
+    }
   }
 
   return {

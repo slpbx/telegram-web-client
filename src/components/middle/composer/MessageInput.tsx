@@ -32,14 +32,13 @@ import captureKeyboardListeners, { hasActiveHandler } from '../../../util/captur
 import { getIsDirectTextInputDisabled } from '../../../util/directInputManager';
 import focusEditableElement from '../../../util/focusEditableElement';
 import { CODE_HIGHLIGHTING_CHANGED_META, subscribeToCodeLanguageLoad } from '../../../util/highlightCode';
+import { getIsKeyboardShortcut, markKeyboardShortcutHandled } from '../../../util/keyboardShortcuts';
 import { debounce, fastRaf, throttleWith } from '../../../util/schedulers';
-import { getUtf8Length } from '../../../util/textFormat';
+import { getUtf8Length } from '../../../util/text/textFormat';
 import tiptapStyles from '../../../util/tiptap/styling.module.scss';
-import renderText from '../../common/helpers/renderText';
 import {
   getRichInputAsFormatted,
   hasUnsupportedRichBlocks,
-  removeUnsupportedRichBlocks,
 } from '../../ui/textInput/richText';
 import { RICH_INPUT_MODE_CHANGED_META } from './helpers/richEditorMode';
 
@@ -47,13 +46,13 @@ import useAppLayout from '../../../hooks/useAppLayout';
 import useFlag from '../../../hooks/useFlag';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
-import useOldLang from '../../../hooks/useOldLang';
 import useScrollableHint from '../../../hooks/useScrollableHint';
 import { useStateRef } from '../../../hooks/useStateRef';
 
 import AnimatedCounter from '../../common/AnimatedCounter';
 import CalendarModal from '../../common/CalendarModal.async';
 import Icon from '../../common/icons/Icon';
+import SharedCanvas from '../../common/SharedCanvas';
 import { refreshRichEditorTooltips } from '../../common/tooltips/extensions/RichEditorTooltips';
 import Button from '../../ui/Button';
 import FormattedDateModal from './FormattedDateModal';
@@ -64,7 +63,7 @@ const TRANSITION_DURATION_FACTOR = 50;
 const COLLAPSED_RICH_PREVIEW_LINE_COUNT = 3;
 
 const SCROLLER_CLASS = 'input-scroller';
-const CONTENT_EDITABLE_SELECTOR = 'div[contenteditable]';
+const TEXT_FIELD_SELECTOR = 'input, textarea, select, div[contenteditable]';
 
 export type OwnProps = {
   ref?: ElementRef<HTMLDivElement>;
@@ -78,7 +77,6 @@ export type OwnProps = {
   editableInputId?: string;
   isActive: boolean;
   placeholder: TeactNode | string;
-  forcedPlaceholder?: string;
   noFocusInterception?: boolean;
   canAutoFocus: boolean;
   shouldSuppressFocus?: boolean;
@@ -127,7 +125,6 @@ const MessageInput = ({
   editableInputId,
   isActive,
   placeholder,
-  forcedPlaceholder,
   canSendPlainText,
   isRichInputExpanded,
   canAutoFocus,
@@ -165,11 +162,9 @@ const MessageInput = ({
   const cloneRef = useRef<HTMLDivElement>();
   const scrollerCloneRef = useRef<HTMLDivElement>();
   const sharedCanvasRef = useRef<HTMLCanvasElement>();
-  const sharedCanvasHqRef = useRef<HTMLCanvasElement>();
   const scrollerRef = useRef<HTMLDivElement>();
   const updateRafRef = useRef<number>();
 
-  const oldLang = useOldLang();
   const lang = useLang();
   const onBlurRef = useStateRef(onBlur);
   const onFocusRef = useStateRef(onFocus);
@@ -437,7 +432,6 @@ const MessageInput = ({
     const unregisterRichEditorRoot = registerRichEditorRoot({
       element: input,
       sharedCanvasRef,
-      sharedCanvasHqRef,
       tooltips: rootTooltips,
       getIsRichInputExpanded,
       onReady: handleEditorReady,
@@ -602,31 +596,36 @@ const MessageInput = ({
       return;
     }
 
+    if (e.isComposing) return;
+
     // Capture send shortcuts before ProseMirror handles them as editor commands
-    if (!e.isComposing && isSendShortcut(e)) {
+    if (isSendShortcut(e)) {
       handleSendShortcut(e);
+      return;
+    }
+
+    if (!richEditor.isEmpty()) return;
+
+    if (getIsKeyboardShortcut(e, 'editLastMessage')) {
+      handleEmptyInputShortcut(e);
+      editLastMessage();
+    } else if (getIsKeyboardShortcut(e, 'replyToPreviousMessage')) {
+      handleEmptyInputShortcut(e);
+      replyToNextMessage({ targetIndexDelta: -1 });
+    } else if (getIsKeyboardShortcut(e, 'replyToNextMessage')) {
+      handleEmptyInputShortcut(e);
+      replyToNextMessage({ targetIndexDelta: 1 });
     }
   }
 
+  function handleEmptyInputShortcut(e: React.KeyboardEvent<HTMLDivElement>) {
+    e.preventDefault();
+    markKeyboardShortcutHandled(e);
+  }
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
-    const { isComposing } = e;
-
-    const isEmpty = richEditor.isEmpty();
-    if (!isComposing && isEmpty && (e.metaKey || e.ctrlKey)) {
-      const targetIndexDelta = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : undefined;
-      if (targetIndexDelta) {
-        e.preventDefault();
-
-        replyToNextMessage({ targetIndexDelta });
-        return;
-      }
-    }
-
-    if (!isComposing && e.key === 'Escape' && isRichInputExpanded) {
+    if (!e.isComposing && e.key === 'Escape' && isRichInputExpanded) {
       onRichInputCollapse?.();
-    } else if (!isComposing && e.key === 'ArrowUp' && isEmpty && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      e.preventDefault();
-      editLastMessage();
     }
   }
 
@@ -650,16 +649,6 @@ const MessageInput = ({
   }
 
   const handleOpenPremiumModal = useLastCallback(() => openPremiumModal());
-
-  function handleDeleteUnsupported() {
-    if (!richValue) {
-      return;
-    }
-
-    const nextValue = removeUnsupportedRichBlocks(richValue);
-    richEditor.setValue(nextValue.blocks.length ? nextValue : undefined);
-    syncCloneWithSource(editor?.view.dom);
-  }
 
   useEffect(() => {
     if (IS_TOUCH_ENV) {
@@ -740,7 +729,7 @@ const MessageInput = ({
 
     function handleTab(e: KeyboardEvent) {
       const target = e.target as HTMLElement | undefined;
-      if (target?.closest?.(CONTENT_EDITABLE_SELECTOR)) {
+      if (target?.closest?.(TEXT_FIELD_SELECTOR)) {
         return false;
       }
 
@@ -773,27 +762,7 @@ const MessageInput = ({
       onClick={shouldSuppressFocus ? onSuppressedFocus : undefined}
       dir={lang.isRtl ? 'rtl' : undefined}
     >
-      {hasUnsupportedRichContent && (
-        <div className={tiptapStyles.unsupported}>
-          <span>{lang('PageContentUnsupported')}</span>
-          <Button
-            isText
-            size="smaller"
-            color="danger"
-            className={tiptapStyles.unsupportedDelete}
-            onClick={handleDeleteUnsupported}
-          >
-            {lang('Delete')}
-          </Button>
-        </div>
-      )}
-      <div className="shared-canvas-container">
-        {canRenderRichEditor && (
-          <>
-            <canvas ref={sharedCanvasRef} className="shared-canvas" />
-            <canvas ref={sharedCanvasHqRef} className="shared-canvas" />
-          </>
-        )}
+      <div>
         <div
           ref={scrollerRef}
           className={buildClassName(
@@ -810,6 +779,8 @@ const MessageInput = ({
             data-stricterdom-ignore
             onKeyDownCapture={handleKeyDownCapture}
           >
+            {/* Inside the scrolled content, as custom emoji are placed by layout offsets that ignore scrolling */}
+            {canRenderRichEditor && <SharedCanvas canvasRef={sharedCanvasRef} scrollerRef={scrollerRef} />}
             <div
               ref={inputRef}
               id={editableInputId || EDITABLE_INPUT_ID}
@@ -830,24 +801,22 @@ const MessageInput = ({
               onFocus={!isNeedPremium ? onFocusRef.current : undefined}
               onBlur={!isNeedPremium ? onBlurRef.current : undefined}
             />
-            {!forcedPlaceholder && (
-              <span
-                className={buildClassName(
-                  'placeholder-text',
-                  isMainInputLocked && 'with-icon',
-                  isNeedPremium && 'is-need-premium',
-                )}
-                dir="auto"
-              >
-                {isMainInputLocked && <Icon name="lock-filled" className="placeholder-icon" />}
-                {placeholder}
-                {isStoryInput && isNeedPremium && (
-                  <Button className="unlock-button" size="tiny" color="adaptive" onClick={handleOpenPremiumModal}>
-                    {oldLang('StoryRepliesLockedButton')}
-                  </Button>
-                )}
-              </span>
-            )}
+            <span
+              className={buildClassName(
+                'placeholder-text',
+                isMainInputLocked && 'with-icon',
+                isNeedPremium && 'is-need-premium',
+              )}
+              dir="auto"
+            >
+              {isMainInputLocked && <Icon name="lock-filled" className="placeholder-icon" />}
+              {placeholder}
+              {isStoryInput && isNeedPremium && (
+                <Button className="unlock-button" size="tiny" color="adaptive" onClick={handleOpenPremiumModal}>
+                  {lang('StoryRepliesLockedButton')}
+                </Button>
+              )}
+            </span>
           </div>
         </div>
       </div>
@@ -895,7 +864,6 @@ const MessageInput = ({
           onSubmit={handleFormattedDateSubmit}
         />
       )}
-      {forcedPlaceholder && <span className="forced-placeholder">{renderText(forcedPlaceholder)}</span>}
     </div>
   );
 };

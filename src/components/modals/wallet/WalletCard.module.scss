@@ -1,32 +1,149 @@
+@use 'sass:math';
+
 $card-width: 336;
-$card-height: 205;
+// As the iOS card, 370 by 220
+$card-height: math.div($card-width * 220, 370);
 
 $tilt-angle: 8deg;
-// An absolute length, tuned to the card's own width
-$tilt-perspective: 40rem;
+// About 2.2 card widths away. An absolute length, tuned to the card's own width.
+$card-perspective: 52rem;
+// The edge of the Android card is 1.25% of its width
+$edge-layer-gap: 0.0625rem;
+
+// The motion of the Android app: the card lags the scroll by half its height, shrinks toward its top edge, tilts back
+// until it stands edge-on and fades out over the last quarter. Android lags it by a further 24dp, which under this
+// perspective brings the edge down onto the buttons.
+$fold-scale: 0.8;
+$fold-fade-start: 0.75;
+$fold-steps: 20;
 
 // Card metrics from the mockup against the card's inline size, so the composition scales down together
 @function cq($px) {
   @return calc(#{$px} / #{$card-width} * 100cqi);
 }
 
-// Measures the pointer for `useCardTilt` and stays flat while the card inside rotates
+@function parallax($shift) {
+  @return calc(var(--tilt-x) * #{$shift}) calc(var(--tilt-y) * #{$shift});
+}
+
+// No tilt for the first percent of the way, then a quick lean back
+@function fold-angle($progress) {
+  @return math.max(0deg, 90deg * math.sqrt($progress) - 10deg + 10deg * $progress);
+}
+
+@mixin face-background {
+  background-image:
+    linear-gradient(
+      145deg,
+      var(--card-face-start, #5cc8ff) 0%,
+      var(--card-face-middle, #0088ff) 46%,
+      var(--card-face-end, #0057c2) 100%
+    );
+}
+
+// Measures the pointer for `useCardTilt` and stays flat while the card inside rotates. It also fades the card out:
+// opacity on the layer below would flatten its 3D and drop the edge.
 .root {
   --tilt-x: 0;
   --tilt-y: 0;
-  --card-glow: 0;
   --glare-angle: calc(var(--tilt-x) * 90deg + var(--tilt-y) * 60deg);
 
   // A horizontal drag tilts the card, a vertical one scrolls the screen
   touch-action: pan-y;
   width: 100%;
-  perspective: $tilt-perspective;
+  perspective: $card-perspective;
+  transition: scale 0.25s;
+}
+
+.pressed {
+  scale: 1.012;
+}
+
+// Holds the face and the layers of its edge in one 3D space. The pointer tilts it through `transform`, while the fold
+// goes through the separate transform properties, which apply on top.
+.fold {
+  transform-style: preserve-3d;
+  transform: rotateY(calc(var(--tilt-x) * #{$tilt-angle})) rotateX(calc(var(--tilt-y) * -#{$tilt-angle}));
+}
+
+// A stack of layers behind the face, which shows as the edge once the card turns
+.edgeLayer {
+  position: absolute;
+  inset: 0;
+  transform: translateZ(calc(var(--layer) * -#{$edge-layer-gap}));
+
+  border-radius: 1.75rem;
+
+  background-image: linear-gradient(to bottom, var(--card-edge-start, #2a64c4), var(--card-edge-end, #0f3a8c));
+}
+
+.edgeRim {
+  background-image: linear-gradient(to bottom, var(--card-rim-start, #6fb4ff), var(--card-rim-end, #2f74d8));
+}
+
+// The deepest layer casts the shadow, so it stays behind the edge as well as the face
+.edgeShadow {
+  box-shadow: 0 0.625rem 1.625rem -0.875rem var(--card-edge-shadow, rgb(0 96 230 / 60%));
+  transition: box-shadow 0.25s;
+}
+
+.pressed .edgeShadow {
+  box-shadow: 0 0.4375rem 1rem rgb(0 0 0 / 18%);
+}
+
+@supports (animation-timeline: view()) {
+  .root {
+    animation-name: card-fade;
+    view-timeline: --wallet-card block;
+  }
+
+  // The scroll padding of the screen insets the timeline by the header, so the fold runs from the card top meeting
+  // the header to its bottom edge passing under it. The scroll drives it directly, so it never lags behind a frame.
+  .root,
+  .fold {
+    animation-duration: auto;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    animation-timeline: --wallet-card;
+    animation-range: exit;
+  }
+
+  .fold {
+    animation-name: card-fold;
+  }
+
+  :global(body.no-page-transitions) .root,
+  :global(body.no-page-transitions) .fold {
+    animation: none;
+  }
+}
+
+// The shift keeps the top edge in place under the scale and adds the lag; the keyframes trace the curve of the angle
+@keyframes card-fold {
+  @for $i from 0 through $fold-steps {
+    $progress: math.div($i, $fold-steps);
+
+    #{$progress * 100%} {
+      translate: 0 ($progress * 50% * $fold-scale);
+      rotate: x fold-angle($progress);
+      scale: 1 - (1 - $fold-scale) * $progress;
+    }
+  }
+}
+
+@keyframes card-fade {
+  #{$fold-fade-start * 100%} {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
 }
 
 .card {
   isolation: isolate;
   position: relative;
-  transform: rotateY(calc(var(--tilt-x) * #{$tilt-angle})) rotateX(calc(var(--tilt-y) * -#{$tilt-angle}));
 
   container-type: inline-size;
   overflow: clip;
@@ -38,7 +155,22 @@ $tilt-perspective: 40rem;
 
   color: #ffffff;
 
-  background-image: linear-gradient(145deg, #5cc8ff 0%, #0088ff 46%, #0057c2 100%);
+  @include face-background;
+}
+
+// The face in the color a change brings or takes away, in a circle with a soft edge of 18 points, as in the iOS app
+.waveFace {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  mask-image:
+    radial-gradient(
+      circle var(--wave-radius) at var(--wave-x) var(--wave-y),
+      #000000 var(--wave-inner),
+      transparent var(--wave-radius)
+    );
+
+  @include face-background;
 }
 
 .texture {
@@ -99,7 +231,7 @@ $tilt-perspective: 40rem;
   mix-blend-mode: plus-lighter;
 }
 
-// The glare lobes peak at 54deg and 234deg of the gradient
+// The glare lobes peak at 54deg and 234deg of its gradient
 .star {
   --star-azimuth: atan2(calc(var(--star-x) * 1cqw), calc(var(--star-y) * 1cqh));
   --star-light:
@@ -107,10 +239,12 @@ $tilt-perspective: 40rem;
       (cos(var(--glare-angle) + 54deg - var(--star-azimuth)) + 1) / 2,
       (cos(var(--glare-angle) + 234deg - var(--star-azimuth)) + 1) / 2
     );
+  // The fourth power narrows the light to the lobes
+  --star-lit: calc(var(--star-light) * var(--star-light) * var(--star-light) * var(--star-light));
 
   position: absolute;
-  transform: translate(-50%, -50%) scale(calc(1 + var(--card-glow) * var(--star-light) * 0.35));
-  opacity: calc(var(--star-opacity) * (1 + var(--card-glow) * var(--star-light) * 1.6));
+  transform: translate(-50%, -50%) scale(calc(1 + var(--star-lit) * 0.3));
+  opacity: calc(var(--star-opacity) * (1 + var(--star-lit) * 1.4));
 }
 
 .sparkle {
@@ -120,11 +254,16 @@ $tilt-perspective: 40rem;
   animation: twinkle 7s ease-in-out var(--star-delay) infinite;
 }
 
+// Safari leaves a blended layer out of the rounded clip of the card, so the glare cuts its blurred lobes off itself
 .glare {
   pointer-events: none;
 
   position: absolute;
   inset: 0;
+
+  overflow: hidden;
+
+  border-radius: inherit;
 
   opacity: 0.64;
   mix-blend-mode: plus-lighter;
@@ -156,6 +295,22 @@ $tilt-perspective: 40rem;
   }
 }
 
+.balanceGlint {
+  pointer-events: none;
+
+  position: absolute;
+  inset: 0;
+  transform: translateX(-110%);
+
+  background-image:
+    linear-gradient(
+      105deg,
+      transparent 30%,
+      rgb(var(--card-glint, 200 242 255) / 50%) 50%,
+      transparent 70%
+    );
+}
+
 // Firefox rebuilds the blend group of a blended layer inside the 3D-transformed card every frame, and
 // the content blinks; plain alpha compositing keeps it stable
 @supports (-moz-appearance: none) {
@@ -170,14 +325,23 @@ $tilt-perspective: 40rem;
   // The QR button sits at `cq(46)` from the right and is `cq(48)` wide
   right: cq(100);
   left: cq(25.5);
+  translate: parallax(0.25rem);
 
   overflow: hidden;
 
-  font-family: var(--font-family-monospace);
+  // As the iOS card
+  font-family: var(--font-family-rounded);
   font-size: cq(22);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
   line-height: cq(28);
   white-space: nowrap;
+}
+
+// The held diamond grows out of the line and over the labels below, and keeps doing so while it shrinks back
+.amount:has([data-raised]) {
+  z-index: 1;
+  overflow: visible;
 }
 
 .amountContent {
@@ -187,21 +351,22 @@ $tilt-perspective: 40rem;
   display: flex;
   gap: cq(4.5);
   align-items: center;
+
+  width: max-content;
 }
 
 .amountFraction {
   font-size: cq(18);
 }
 
-// The mockup's 28px icon box carries built-in padding; these are the glyph metrics
-.gramIcon {
-  width: cq(21);
-  height: cq(17.5);
-  margin: 0 !important;
+// About the size of the first digit, as on the iOS card
+.diamond {
+  width: cq(27);
+  height: cq(22.5);
 }
 
 .ticker {
-  color: #6ddcff;
+  color: var(--card-ticker, #6ddcff);
 }
 
 .amountContent:has(.amountFraction) .ticker {
@@ -212,33 +377,43 @@ $tilt-perspective: 40rem;
   position: absolute;
   top: cq(102);
   left: cq(24);
+  translate: parallax(0.21875rem);
 
   font-family: var(--font-family-monospace);
   font-size: cq(13);
   font-weight: var(--font-weight-medium);
   line-height: 1.2;
-  color: #87efff;
+  color: var(--card-fiat, #87efff);
 }
 
 .ownerName {
   position: absolute;
+  right: cq(65);
   bottom: cq(17);
   left: cq(24);
+  translate: parallax(0.1875rem);
+
+  overflow: hidden;
 
   font-family: var(--font-family-monospace);
   font-size: cq(13);
   font-weight: var(--font-weight-medium);
   line-height: 1.2;
+  text-overflow: ellipsis;
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
+// As on the iOS card, the lines take the whole card height: a line of six groups is wider than the height without the
+// margins and would overflow to one side
 .address {
   pointer-events: none;
 
   position: absolute;
-  top: cq(18);
+  top: 0;
   right: cq(12);
-  bottom: cq(18);
+  bottom: 0;
+  translate: parallax(0.125rem);
 
   display: flex;
   align-items: center;
@@ -254,24 +429,43 @@ $tilt-perspective: 40rem;
   display: flex;
   flex-direction: column;
 
-  width: cq(#{$card-height - 36});
+  width: cq($card-height);
   height: cq(22);
 }
 
 .addressLine {
   font-family: var(--font-family-monospace);
-  font-size: cq(9.7);
+  font-size: cq(10);
   line-height: 1.15;
-  color: rgb(0 0 0 / 14%);
+  color: var(--card-address, rgb(5 90 196 / 80%));
   text-align: center;
-  text-shadow: 0 cq(1) 0 rgb(255 255 255 / 6%);
+  // The line is turned a quarter clockwise, so its horizontal offset casts the highlight downwards on the card
+  text-shadow: cq(1) 0 0 rgb(255 255 255 / 10%);
   text-transform: uppercase;
   white-space: nowrap;
 }
 
-.qrButton {
-  --chip-peak: calc(50% + var(--tilt-x) * 28% + var(--tilt-y) * 16%);
+// As on the iOS card, a label stands out from a sticker that covers it. The shadow fades only when a sticker comes or
+// goes, so the repaint is short and rare.
+.amountContent,
+.fiat,
+.ownerName,
+.addressLine {
+  /* stylelint-disable-next-line plugin/no-low-performance-animation-properties */
+  transition: text-shadow 0.45s ease-in-out;
+}
 
+.amountContent.emphasized,
+.fiat.emphasized,
+.ownerName.emphasized {
+  text-shadow: 0 cq(0.73) cq(4) rgb(0 0 0 / 80%);
+}
+
+.address.emphasized .addressLine {
+  text-shadow: 0 0 cq(2.5) rgb(255 255 255 / 70%);
+}
+
+.qrButton {
   position: absolute;
   top: cq(74);
   right: cq(46);
@@ -288,23 +482,52 @@ $tilt-perspective: 40rem;
   border: 0;
   border-radius: cq(8);
 
-  opacity: 0.88;
-  background-image:
-    linear-gradient(
-      115deg,
-      rgb(0 0 0 / 8%) 0%,
-      rgb(255 255 255 / 16%) calc(var(--chip-peak) - 30%),
-      rgb(255 255 255 / 48%) var(--chip-peak),
-      rgb(255 255 255 / 16%) calc(var(--chip-peak) + 30%),
-      rgb(0 0 0 / 8%) 100%
-    ),
-    linear-gradient(127.28deg, #fdfeff 8%, #bbbdc0 92%);
-  box-shadow: 0 0 0 cq(1) rgb(0 0 0 / 16%);
+  background-image: linear-gradient(172deg, #f4f9ff 27%, #a8c7ed 97%);
+  box-shadow:
+    inset 0 0 0 cq(1) var(--card-qr-ring, #0c73d5),
+    inset 0 cq(1.5) cq(4) rgb(255 255 255 / 85%),
+    0 0 0 cq(1.2) rgb(0 0 0 / 10%),
+    0 cq(2) cq(6) rgb(0 50 140 / 25%);
+
+  transition: scale 0.15s;
+
+  &::before {
+    content: "";
+
+    position: absolute;
+    inset: -40% -60%;
+    translate: calc(var(--tilt-x) * 28% + var(--tilt-y) * 16%) 0;
+
+    background-image:
+      linear-gradient(
+        115deg,
+        transparent 38%,
+        rgb(255 255 255 / 50%) 47%,
+        rgb(255 255 255 / 85%) 50%,
+        rgb(255 255 255 / 40%) 53%,
+        transparent 62%
+      );
+  }
+
+  &:active {
+    scale: 0.94;
+
+    :global(body.no-page-transitions) & {
+      scale: none;
+    }
+  }
+}
+
+// Without a handler the plate is only a picture, so it does not shrink under a press
+.qrPlate {
+  pointer-events: none;
 }
 
 .qrIcon {
+  position: relative;
   width: cq(24);
   height: cq(24);
+  filter: drop-shadow(0 cq(1) 0 #e6edf5);
 }
 
 .innerShadow {
@@ -322,7 +545,9 @@ $tilt-perspective: 40rem;
     calc(-1 * sin(var(--shadow-angle)) * #{cq(1)})
     calc(cos(var(--shadow-angle)) * #{cq(1)})
     cq(1)
-    rgb(0 0 0 / 14%);
+    rgb(0 0 0 / 14%),
+    inset 0 0.0625rem rgb(var(--card-inner-light, 120 214 255) / 35%),
+    inset 0.0625rem 0 rgb(var(--card-inner-light, 120 214 255) / 18%);
 }
 
 @keyframes twinkle {
@@ -338,8 +563,6 @@ $tilt-perspective: 40rem;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sparkle {
-    animation: none;
-  }
+:global(body.no-page-transitions) .sparkle {
+  animation: none;
 }

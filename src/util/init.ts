@@ -1,6 +1,6 @@
 import type { GlobalState } from '../global/types';
 
-import { DEBUG, IS_MOCKED_CLIENT, IS_SCREEN_LOCKED_CACHE_KEY } from '../config';
+import { DEBUG, IS_SCREEN_LOCKED_CACHE_KEY } from '../config';
 import {
   loadCache, loadCachedSharedState, migrateCache, migrateSharedCache, removeAllGlobalCaches, setupCaching,
 } from '../global/cache';
@@ -12,10 +12,11 @@ import { clearGlobalForLockScreen, clearPasscodeSettings, updatePasscodeSettings
 import { broadcastPasscodeState, requestDekFromOtherTabs } from './passcode/channel';
 import { requestPasscodeNavigationDek } from './passcode/navigation';
 import { resetSessionStore } from './passcode/sessionStore';
+import { clearLockScreenWallpaperBlobs, clearPlaintextWallpaperBlobs } from './wallpaper/storage';
 import { purgePasscodeCaches } from './cacheApi';
 import { cloneDeep } from './iteratees';
 import { ACCOUNT_SLOT } from './multiaccount';
-import { unsubscribeLocally } from './notifications';
+import { parseJsonWithBigInt } from './numbers';
 import {
   abortPasscodeDisable,
   clearLegacyEncryptedSessionIfAllowed,
@@ -31,8 +32,8 @@ import {
   restoreMissingSessionsFromVault,
   setDek,
 } from './passcode';
+import { clearPrivatePushNotifications } from './pushNotifications';
 import { clearAllStoredSessions } from './sessions';
-import { clearLockScreenWallpaperBlobs, clearPlaintextWallpaperBlobs } from './wallpaperStorage';
 
 export async function initGlobal(force: boolean = false, prevGlobal?: GlobalState) {
   prevGlobal = prevGlobal || getGlobal();
@@ -45,7 +46,6 @@ export async function initGlobal(force: boolean = false, prevGlobal?: GlobalStat
   const initial = cloneDeep(INITIAL_GLOBAL_STATE);
   const cache = await loadCache(initial);
   let global = cache || initial;
-  if (IS_MOCKED_CLIENT) global.auth.state = 'authorizationStateReady';
 
   global = await applyPasscodeStateOnBoot(global);
 
@@ -183,7 +183,7 @@ async function applyPasscodeStateOnBootLocked<T extends GlobalState>(global: T):
     localStorage.setItem(IS_SCREEN_LOCKED_CACHE_KEY, 'true');
     await Promise.all([
       purgePasscodePlaintext(hasLegacy),
-      unsubscribeLocally().catch(() => undefined),
+      clearPrivatePushNotifications().catch(() => undefined),
     ]);
     if (didMarkLocked && meta) broadcastPasscodeState(undefined, meta.generation);
     global = clearGlobalForLockScreen(global);
@@ -229,7 +229,7 @@ function buildLockedGlobal<T extends GlobalState>(
 }
 
 function restoreGlobal<T extends GlobalState>(global: T, globalJson?: string): T {
-  const restoredGlobal = globalJson ? JSON.parse(globalJson) as T : cloneDeep(INITIAL_GLOBAL_STATE) as T;
+  const restoredGlobal = globalJson ? parseJsonWithBigInt<T>(globalJson) : cloneDeep(INITIAL_GLOBAL_STATE) as T;
   restoredGlobal.byTabId = global.byTabId;
   restoredGlobal.sharedState = global.sharedState;
   if (globalJson) migrateCache(restoredGlobal, cloneDeep(INITIAL_GLOBAL_STATE));

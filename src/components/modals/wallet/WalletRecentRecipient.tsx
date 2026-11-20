@@ -5,14 +5,18 @@ import type { ApiUser, ApiUserStatus } from '../../../api/types';
 
 import { getMainUsername, getUserFullName, getUserStatus } from '../../../global/helpers';
 import { selectUser, selectUserStatus } from '../../../global/selectors';
+import renderText from '../../common/helpers/renderText';
 
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
-import useOldLang from '../../../hooks/useOldLang';
 
 import Avatar from '../../common/Avatar';
+import FakeIcon from '../../common/FakeIcon';
+import VerifiedIcon from '../../common/VerifiedIcon';
 import Control, { ControlBefore, ControlDescription, ControlLabel } from '@gili/layout/Control';
 import Interactive from '@gili/layout/Interactive';
+
+import styles from './WalletRecentRecipient.module.scss';
 
 type OwnProps = {
   userId: string;
@@ -33,7 +37,6 @@ const WalletRecentRecipient = ({
   userId, user, userStatus, isLinkedAddress, withUsername, className, onSelect,
 }: OwnProps & StateProps) => {
   const lang = useLang();
-  const oldLang = useOldLang();
 
   const handleClick = useLastCallback(() => {
     onSelect(userId);
@@ -42,6 +45,7 @@ const WalletRecentRecipient = ({
   if (!user) return undefined;
 
   const username = withUsername ? getMainUsername(user) : undefined;
+  const name = getUserFullName(lang, user);
 
   return (
     <Interactive className={className} clickable ripple onClick={handleClick}>
@@ -49,11 +53,17 @@ const WalletRecentRecipient = ({
         <ControlBefore>
           <Avatar peer={user} size="medium" />
         </ControlBefore>
-        <ControlLabel>{getUserFullName(user)}</ControlLabel>
+        <ControlLabel className={styles.label}>
+          {renderText(name)}
+          {user.isVerified && <VerifiedIcon />}
+          {user.fakeType && <FakeIcon fakeType={user.fakeType} />}
+        </ControlLabel>
         <ControlDescription>
           {isLinkedAddress
-            ? lang('WalletSendAddressLinked', { name: getUserFullName(user) }, { withNodes: true, withMarkdown: true })
-            : username ? `@${username}` : getUserStatus(oldLang, user, userStatus)}
+            ? lang('WalletSendAddressLinked', { name }, {
+              withNodes: true, withMarkdown: true,
+            })
+            : username ? `@${username}` : getUserStatus(lang, user, userStatus)}
         </ControlDescription>
       </Control>
     </Interactive>

@@ -1,6 +1,7 @@
 import type { ApiMessage, StatefulMediaContent } from '../../../../api/types';
 import type { MessageListType, ThreadId } from '../../../../types';
 import type { IconName } from '../../../../types/icons';
+import type { RegularLangKey } from '../../../../types/language';
 import type { ClipboardTextFormat, MessageCopyRequest } from '../../../../types/messageCopy';
 import { ApiMediaFormat } from '../../../../api/types';
 
@@ -23,7 +24,7 @@ import * as mediaLoader from '../../../../util/mediaLoader';
 import { captureMessageCopyRequest } from './getSelectionAsFormattedText';
 
 type ICopyOptions = {
-  label: string;
+  label: RegularLangKey;
   icon: IconName;
   canCopyWithFormat?: boolean;
   handler: (textFormat?: ClipboardTextFormat) => void;
@@ -54,7 +55,7 @@ export function getMessageCopyOptions(
 
   if (canImageBeCopied) {
     options.push({
-      label: 'lng_context_copy_image',
+      label: 'ContextCopyImage',
       icon: 'copy-media',
       handler: () => {
         Promise.resolve(mediaHash ? mediaLoader.fetch(mediaHash, ApiMediaFormat.BlobUrl) : photo.blobUrl)
@@ -67,11 +68,20 @@ export function getMessageCopyOptions(
 
   if (canCopy && href) {
     options.push({
-      label: 'lng_context_copy_link',
+      label: 'CopyLink',
       icon: 'copy',
       handler: () => {
         copyTextToClipboard(href);
 
+        afterEffect?.();
+      },
+    });
+  } else if (canCopy && message.content.widget && getWidgetSelectedText(message)) {
+    options.push({
+      label: 'ContextCopySelected',
+      icon: 'copy',
+      handler: () => {
+        copyTextToClipboard(getWidgetSelectedText(message)!);
         afterEffect?.();
       },
     });
@@ -114,7 +124,7 @@ export function getMessageCopyOptions(
 
   if (onCopyLink) {
     options.push({
-      label: 'lng_context_copy_message_link',
+      label: 'ContextCopyMessageLink',
       icon: 'link',
       handler: onCopyLink,
     });
@@ -122,7 +132,7 @@ export function getMessageCopyOptions(
 
   if (contact && onCopyNumber) {
     options.push({
-      label: 'lng_profile_copy_phone',
+      label: 'ProfileCopyPhone',
       icon: 'copy',
       handler: () => {
         onCopyNumber();
@@ -134,15 +144,39 @@ export function getMessageCopyOptions(
 
   return options;
 }
+// A widget's text sits in its shadow root: Chromium and WebKit report the document's selection collapsed at the root's
+// host, and its composed ranges find the text; Firefox's range is in the root itself
+function getWidgetSelectedText(message: ApiMessage) {
+  const selection = window.getSelection();
+  const text = selection?.rangeCount ? selection.toString() : '';
+  if (!selection || !text.trim()) return undefined;
+
+  const messageElement = document.querySelector(`.Message.message-list-item[data-message-id="${message.id}"]`);
+  for (const host of messageElement?.querySelectorAll('.widget-shadow') || []) {
+    const root = host.shadowRoot;
+    if (!root) continue;
+    let range: AbstractRange | undefined;
+    try {
+      range = 'getComposedRanges' in selection ? selection.getComposedRanges({ shadowRoots: [root] })[0] : undefined;
+    } catch {
+      // An engine that takes the shadow roots as arguments
+    }
+    range ??= selection.getRangeAt(0);
+    if (!range.collapsed && (root.contains(range.startContainer) || root.contains(range.endContainer))) return text;
+  }
+
+  return undefined;
+}
+
 function checkMessageHasSelection(message: ApiMessage): boolean {
   const selection = window.getSelection();
   const selectionParentNode = selection?.anchorNode?.parentNode as HTMLElement;
   const selectedMessageElement = selectionParentNode?.closest<HTMLDivElement>('.Message.message-list-item');
   return String(message.id) === selectedMessageElement?.dataset.messageId;
 }
-function getCopyLabel(hasSelection: boolean): string {
+function getCopyLabel(hasSelection: boolean): RegularLangKey {
   if (hasSelection) {
-    return 'lng_context_copy_selected';
+    return 'ContextCopySelected';
   }
-  return 'lng_context_copy_text';
+  return 'ContextCopyText';
 }

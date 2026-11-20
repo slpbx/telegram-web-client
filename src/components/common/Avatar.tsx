@@ -1,6 +1,7 @@
-import type { MouseEvent as ReactMouseEvent } from 'react';
 import type { ElementRef, TeactNode } from '../../lib/teact/teact';
-import { memo, useMemo, useRef } from '../../lib/teact/teact';
+import {
+  memo, useMemo, useRef, useState,
+} from '../../lib/teact/teact';
 import { getActions } from '../../global';
 
 import type {
@@ -18,6 +19,7 @@ import {
   getPeerStoryHtmlId,
   getUserFullName,
   getVideoProfilePhotoMediaHash,
+  getVideoProfilePhotoStartTs,
   getWebDocumentHash,
   isAnonymousForwardsChat,
   isChatCommunity,
@@ -25,18 +27,18 @@ import {
   isDeletedUser,
 } from '../../global/helpers';
 import { isApiPeerChat, isApiPeerUser } from '../../global/helpers/peers';
-import buildClassName, { createClassNameBuilder } from '../../util/buildClassName';
+import buildClassName from '../../util/buildClassName';
 import buildStyle from '../../util/buildStyle';
 import { isUserId } from '../../util/entities/ids';
-import { getFirstLetters } from '../../util/textFormat';
+import { getFirstLetters } from '../../util/text/textFormat';
 import { REM } from './helpers/mediaDimensions';
 import renderText from './helpers/renderText';
 
 import { useFastClick } from '../../hooks/useFastClick';
+import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useMedia from '../../hooks/useMedia';
 import useMediaTransition from '../../hooks/useMediaTransition';
-import useOldLang from '../../hooks/useOldLang';
 import { getPeerColorClass } from '../../hooks/usePeerColor';
 
 import OptimizedVideo from '../ui/OptimizedVideo';
@@ -44,6 +46,7 @@ import AvatarStoryCircle from './AvatarStoryCircle';
 import Icon from './icons/Icon';
 
 import './Avatar.scss';
+import styles from './Avatar.module.scss';
 
 const LOOP_COUNT = 3;
 
@@ -61,9 +64,11 @@ export const AVATAR_SIZES = {
 export type AvatarSize =
   'micro' | 'mini' | 'tiny' | 'small' | 'medium' | 'large' | 'giant' | 'jumbo' | number;
 
-const cn = createClassNameBuilder('Avatar');
-cn.media = cn('media');
-cn.icon = cn('icon');
+type LoadedImage = {
+  peerId?: string;
+  url: string;
+  replacedUrl?: string;
+};
 
 type OwnProps = {
   containerRef?: ElementRef<HTMLDivElement>;
@@ -90,10 +95,11 @@ type OwnProps = {
   storyViewerMode?: 'full' | 'single-peer' | 'disabled';
   loopIndefinitely?: boolean;
   noPersonalPhoto?: boolean;
+  forceRound?: boolean;
   asMessageBubble?: boolean;
   storyCircleStyle?: string;
   observeIntersection?: ObserveFn;
-  onClick?: (e: ReactMouseEvent<HTMLDivElement, MouseEvent>, hasMedia: boolean) => void;
+  onClick?: (e: React.MouseEvent<HTMLDivElement, MouseEvent>, hasMedia: boolean) => void;
   onContextMenu?: (e: React.MouseEvent) => void;
   onMouseMove?: (e: React.MouseEvent) => void;
   onLoad?: NoneToVoidFunction;
@@ -124,6 +130,7 @@ const Avatar = ({
   storyViewerMode = 'single-peer',
   loopIndefinitely,
   noPersonalPhoto,
+  forceRound,
   asMessageBubble,
   storyCircleStyle,
   onClick,
@@ -134,6 +141,8 @@ const Avatar = ({
   const { openStoryViewer } = getActions();
 
   const videoLoopCountRef = useRef(0);
+  const loadedImageRef = useRef<LoadedImage>();
+  const [fadingImgUrl, setFadingImgUrl] = useState<string | undefined>();
   const isCustomPeer = peer && 'isCustomPeer' in peer;
   const realPeer = peer && !isCustomPeer ? peer : undefined;
   const user = realPeer && isApiPeerUser(realPeer) ? realPeer : undefined;
@@ -162,11 +171,12 @@ const Avatar = ({
       imageHash = getChatAvatarHash(peer as ApiPeer, isBig ? 'big' : undefined);
     } else if (photo) {
       imageHash = `photo${photo.id}?size=m`;
-      if (photo.isVideo && withVideo) {
-        videoHash = getVideoProfilePhotoMediaHash(photo);
-      }
     } else if (webPhoto) {
       imageHash = getWebDocumentHash(webPhoto);
+    }
+
+    if (withVideo && photo?.isVideo) {
+      videoHash = getVideoProfilePhotoMediaHash(photo);
     }
   }
 
@@ -196,12 +206,36 @@ const Avatar = ({
 
   const imgBlobUrl = useMedia(imageHash, false, ApiMediaFormat.BlobUrl);
   const videoBlobUrl = useMedia(videoHash, !shouldLoadVideo, ApiMediaFormat.BlobUrl);
-  const imgUrl = imgBlobUrl || previewUrl;
+
+  const peerId = realPeer?.id;
+  if (!imageHash) {
+    loadedImageRef.current = undefined;
+  } else if (imgBlobUrl && imgBlobUrl !== loadedImageRef.current?.url) {
+    const prevImage = loadedImageRef.current;
+    loadedImageRef.current = {
+      peerId,
+      url: imgBlobUrl,
+      replacedUrl: peerId && prevImage?.peerId === peerId ? prevImage.url : undefined,
+    };
+  }
+  const peerImage = peerId && loadedImageRef.current?.peerId === peerId ? loadedImageRef.current : undefined;
+  const imgUrl = imgBlobUrl || previewUrl || peerImage?.url;
+  const replacedImgUrl = imgBlobUrl && peerImage?.replacedUrl;
   const hasBlobUrl = Boolean(imgUrl || videoBlobUrl);
   // `videoBlobUrl` can be taken from memory cache, so we need to check `shouldLoadVideo` again
   const shouldPlayVideo = Boolean(videoBlobUrl && shouldLoadVideo);
 
   const { ref: mediaRef } = useMediaTransition<HTMLImageElement>({ hasMediaData: hasBlobUrl });
+
+  const handleImgLoad = useLastCallback(() => {
+    if (replacedImgUrl) setFadingImgUrl(replacedImgUrl);
+    onLoad?.();
+  });
+
+  const handleVideoLoadedMetadata = useLastCallback((e: React.SyntheticEvent<HTMLVideoElement>) => {
+    const startTs = photo && getVideoProfilePhotoStartTs(photo);
+    if (startTs) e.currentTarget.currentTime = startTs;
+  });
 
   const handleVideoEnded = useLastCallback((e) => {
     const video = e.currentTarget;
@@ -215,16 +249,16 @@ const Avatar = ({
     }
   });
 
-  const lang = useOldLang();
+  const lang = useLang();
 
   let content: TeactNode | undefined;
-  const author = user ? getUserFullName(user) : (chat ? getChatTitle(lang, chat) : text);
+  const author = user ? getUserFullName(lang, user) : (chat ? getChatTitle(lang, chat) : text);
 
   if (specialIcon) {
     content = (
       <Icon
         name={specialIcon}
-        className={cn.icon}
+        className={styles.icon}
         role="img"
         ariaLabel={author}
       />
@@ -235,30 +269,42 @@ const Avatar = ({
         <img
           ref={mediaRef}
           src={imgUrl}
-          className={buildClassName(cn.media, 'avatar-media', videoBlobUrl && 'poster')}
+          className={buildClassName(styles.media, 'avatar-media', videoBlobUrl && 'poster')}
           alt={author}
           decoding="async"
           draggable={false}
-          onLoad={onLoad}
+          onLoad={handleImgLoad}
         />
         {shouldPlayVideo && (
           <OptimizedVideo
             canPlay
             src={videoBlobUrl}
-            className={buildClassName(cn.media, 'avatar-media', 'poster')}
+            className={buildClassName(styles.media, 'avatar-media', 'poster')}
             muted
             loop={loopIndefinitely}
             autoPlay
             disablePictureInPicture
             playsInline
             draggable={false}
+            onLoadedMetadata={handleVideoLoadedMetadata}
             onEnded={handleVideoEnded}
+          />
+        )}
+        {replacedImgUrl && (
+          <img
+            key={replacedImgUrl}
+            src={replacedImgUrl}
+            className={buildClassName(
+              styles.media, 'avatar-media', styles.replaced, replacedImgUrl === fadingImgUrl && styles.fadeOut,
+            )}
+            alt=""
+            draggable={false}
           />
         )}
       </>
     );
   } else if (user) {
-    const userFullName = getUserFullName(user);
+    const userFullName = getUserFullName(lang, user);
     content = userFullName ? getFirstLetters(userFullName, 2) : undefined;
   } else if (chat) {
     const title = getChatTitle(lang, chat);
@@ -272,7 +318,7 @@ const Avatar = ({
 
   const isRoundedRect = (isCustomPeer && peer.isAvatarSquare)
     || isCommunity
-    || (isForum && !((withStory || withStorySolid) && realPeer?.hasStories));
+    || (isForum && !forceRound && !((withStory || withStorySolid) && realPeer?.hasStories));
   const isPremiumGradient = isCustomPeer && peer.withPremiumGradient;
   const customColor = isCustomPeer && peer.customPeerAvatarColor;
 
@@ -290,7 +336,7 @@ const Avatar = ({
     isRoundedRect && 'forum',
     isCommunity && 'community',
     asMessageBubble && 'message-bubble',
-    (photo || webPhoto) && 'force-fit',
+    (photo || webPhoto) && styles.forceFit,
     ((withStory && realPeer?.hasStories) || forPremiumPromo) && 'with-story-circle',
     withStorySolid && realPeer?.hasStories && 'with-story-solid',
     withStorySolid && forceFriendStorySolid && 'close-friend',
@@ -307,7 +353,7 @@ const Avatar = ({
 
   const hasMedia = Boolean(isSavedMessages || imgUrl);
 
-  const { handleClick, handleMouseDown } = useFastClick((e: ReactMouseEvent<HTMLDivElement, MouseEvent>) => {
+  const { handleClick, handleMouseDown } = useFastClick((e: React.MouseEvent<HTMLDivElement, MouseEvent>) => {
     if (isStoryClickable) {
       e.stopPropagation();
 

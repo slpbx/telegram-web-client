@@ -1,4 +1,3 @@
-import type { FC } from '@teact';
 import {
   memo, useEffect, useLayoutEffect, useRef, useState,
 } from '@teact';
@@ -17,8 +16,8 @@ import buildClassName from '../../../util/buildClassName';
 import { resolveTransitionName } from '../../../util/resolveTransitionName';
 
 import useAppLayout from '../../../hooks/useAppLayout';
+import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
-import useOldLang from '../../../hooks/useOldLang';
 import useShowTransitionDeprecated from '../../../hooks/useShowTransitionDeprecated';
 
 import Button from '../../ui/Button';
@@ -60,6 +59,7 @@ export type OwnProps = {
   addRecentCustomEmoji: GlobalActions['addRecentCustomEmoji'];
   className?: string;
   isAttachmentModal?: boolean;
+  keyboardSlotElement?: HTMLElement;
   canSendPlainText?: boolean;
   onMouseEnter?: NoneToVoidFunction;
   onMouseLeave?: NoneToVoidFunction;
@@ -74,7 +74,7 @@ type StateProps = {
 
 let isActivated = false;
 
-const SymbolMenu: FC<OwnProps & StateProps> = ({
+const SymbolMenu = ({
   chatId,
   threadId,
   isOpen,
@@ -83,6 +83,7 @@ const SymbolMenu: FC<OwnProps & StateProps> = ({
   isMessageComposer,
   idPrefix,
   isAttachmentModal,
+  keyboardSlotElement,
   canSendPlainText,
   className,
   onLoad,
@@ -101,7 +102,7 @@ const SymbolMenu: FC<OwnProps & StateProps> = ({
   onMouseEnter,
   onMouseLeave,
   ...menuPositionOptions
-}) => {
+}: OwnProps & StateProps) => {
   const { loadEmojiSearchGroups, loadEmojiStickerGroups } = getActions();
 
   const [activeTab, setActiveTab] = useState<SymbolMenuTabs>(SymbolMenuTabs.Emoji);
@@ -109,9 +110,12 @@ const SymbolMenu: FC<OwnProps & StateProps> = ({
   const [recentCustomEmojis, setRecentCustomEmojis] = useState<string[]>([]);
   const { isMobile } = useAppLayout();
 
-  const { shouldRender, transitionClassNames } = useShowTransitionDeprecated(isOpen, onClose, false, false);
+  const {
+    shouldRender, transitionClassNames, hasOpenClass,
+  } = useShowTransitionDeprecated(isOpen, onClose, false, false);
+  const isInKeyboardSlot = Boolean(keyboardSlotElement);
 
-  const lang = useOldLang();
+  const lang = useLang();
 
   if (!isActivated && isOpen) {
     isActivated = true;
@@ -135,15 +139,16 @@ const SymbolMenu: FC<OwnProps & StateProps> = ({
   }, [canSendPlainText]);
 
   useLayoutEffect(() => {
-    if (!isMobile || !isOpen || isAttachmentModal) {
+    if (!isMobile || !hasOpenClass || isAttachmentModal) {
       return undefined;
     }
 
     document.body.classList.add('enable-symbol-menu-transforms');
     document.body.classList.add('is-symbol-menu-open');
+    document.body.classList.toggle('has-symbol-menu-shift', !isInKeyboardSlot);
 
     return () => {
-      document.body.classList.remove('is-symbol-menu-open');
+      document.body.classList.remove('is-symbol-menu-open', 'has-symbol-menu-shift');
 
       setTimeout(() => {
         requestMutation(() => {
@@ -151,7 +156,7 @@ const SymbolMenu: FC<OwnProps & StateProps> = ({
         });
       }, ANIMATION_DURATION);
     };
-  }, [isAttachmentModal, isMobile, isOpen]);
+  }, [isAttachmentModal, isMobile, hasOpenClass, isInKeyboardSlot]);
 
   const recentEmojisRef = useRef(recentEmojis);
   recentEmojisRef.current = recentEmojis;
@@ -293,9 +298,10 @@ const SymbolMenu: FC<OwnProps & StateProps> = ({
     const mobileClassName = buildClassName(
       'SymbolMenu mobile-menu',
       transitionClassNames,
-      isLeftColumnShown && 'left-column-open',
+      isLeftColumnShown && !isInKeyboardSlot && 'left-column-open',
       isAttachmentModal && 'in-attachment-modal',
       isMessageComposer && 'in-middle-column',
+      isInKeyboardSlot && 'in-keyboard-slot',
     );
 
     if (isAttachmentModal) {
@@ -307,7 +313,7 @@ const SymbolMenu: FC<OwnProps & StateProps> = ({
     }
 
     return (
-      <Portal>
+      <Portal containerElement={keyboardSlotElement}>
         <div className={mobileClassName}>
           {content}
         </div>

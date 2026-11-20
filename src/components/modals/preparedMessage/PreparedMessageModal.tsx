@@ -111,6 +111,7 @@ const PreparedMessageModal = ({
             messageListType="thread"
             noComments
             noReplies
+            isPreview
             appearanceOrder={0}
             isJustAdded={false}
             isFirstInGroup
@@ -123,7 +124,7 @@ const PreparedMessageModal = ({
       </Wallpaper>
       <div className={styles.container}>
         <p className={styles.info}>
-          {lang('WebAppShareMessageInfo', { user: getUserFullName(bot) })}
+          {lang('WebAppShareMessageInfo', { user: getUserFullName(lang, bot) })}
         </p>
         <Button
           onClick={handleOpenClick}

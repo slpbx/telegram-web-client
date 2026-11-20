@@ -41,6 +41,7 @@ import type { RichEditorTooltipsConfig } from '../../../common/tooltips/types';
 import type { RichEditorMediaEditHandler, RichEditorMediaFilesHandler } from '../richEditorTypes';
 
 import { requestMutation } from '../../../../lib/fasterdom/fasterdom';
+import { validateFiles } from '../../../../util/files';
 import { CODE_HIGHLIGHTING_CHANGED_META, lowlight } from '../../../../util/highlightCode';
 import { addLocalizationCallback, getTranslationFn } from '../../../../util/localization';
 import {
@@ -75,7 +76,8 @@ import { buildRichEditorFormatting } from '../../../ui/textInput/richEditorForma
 import { buildRichEditorBlockquote } from './richEditorBlockquote';
 import { RichEditorBotApiHtml } from './richEditorBotApiHtml';
 import { RichEditorCaption } from './richEditorCaption';
-import { RichEditorMarkdown } from './richEditorMarkdown';
+import { RichEditorKeyboardShortcuts } from './richEditorKeyboardShortcuts';
+import { RichEditorMarkdown, RichEditorReverseMarkdown } from './richEditorMarkdown';
 import { RichEditorPullquote } from './richEditorPullquote';
 import {
   buildRichEditorTableExtensions,
@@ -86,10 +88,7 @@ import { RichEditorTextReplacements } from './richEditorTextReplacements';
 
 import { requestSharedCanvasCoordsRecalculation } from '../../../../hooks/useCoordsInSharedCanvas';
 
-import {
-  buildRichEditorTooltips,
-  openRichEditorFormatterControl,
-} from '../../../common/tooltips/extensions/RichEditorTooltips';
+import { buildRichEditorTooltips } from '../../../common/tooltips/extensions/RichEditorTooltips';
 import EditableCodeBlock from '../richInput/EditableCodeBlock';
 import EditableListItem from '../richInput/EditableListItem';
 import { buildRichEditorMedia } from '../richInput/EditableMedia';
@@ -122,7 +121,6 @@ type RichEditorOrderedListUpdate = {
 type CreateRichEditorParams = {
   element: HTMLDivElement;
   sharedCanvasRef?: ElementRef<HTMLCanvasElement>;
-  sharedCanvasHqRef?: ElementRef<HTMLCanvasElement>;
   content: TiptapJsonContent;
   getIsRichInputExpanded: () => boolean;
   getCanInsertMedia: (type: RichEditorMediaItem['type']) => boolean;
@@ -149,7 +147,6 @@ const ORDERED_LIST_REVERSED_ATTR = 'reversed';
 const DEFAULT_TEXT_BLOCK_NODE_TYPE = 'paragraph';
 const RICH_TEXT_INLINE_CONTENT = 'inline*';
 const REFRESH_LANG = 'refreshLang';
-const renderListItemMarkdown = ListItem.config.renderMarkdown!;
 const getFalse = () => false;
 const ignoreMediaEdit = () => undefined;
 const ignoreMediaFiles = () => undefined;
@@ -195,7 +192,6 @@ const RichEditorHistory = Extension.create({
 export function __createRichEditor({
   element,
   sharedCanvasRef,
-  sharedCanvasHqRef,
   content,
   getIsRichInputExpanded,
   getCanInsertMedia,
@@ -213,10 +209,15 @@ export function __createRichEditor({
       getIsRichInputExpanded,
       onMediaEdit,
       onMediaFiles,
-      { sharedCanvasRef, sharedCanvasHqRef },
+      { sharedCanvasRef },
     ),
     editorProps: {
-      handleKeyDown: handleRichEditorKeyDown,
+      // Undo a just-applied input rule before structural `Backspace` handlers, since opener-last
+      // Markdown conversion can leave the caret at a quote, list, or details summary start
+      handleKeyDown: (view, event): boolean => (
+        (event.key === 'Backspace' && richEditor.commands.undoInputRule())
+        || handleRichEditorKeyDown(view, event)
+      ),
       handleDrop: (view, event) => handleRichEditorDrop(
         view, event, getIsRichInputExpanded, onMediaFiles,
       ),
@@ -227,7 +228,7 @@ export function __createRichEditor({
     },
     onUpdate: ({ editor }) => {
       onUpdate(editor);
-      requestSharedCanvasCoordsRecalculation(sharedCanvasRef, sharedCanvasHqRef);
+      requestSharedCanvasCoordsRecalculation(sharedCanvasRef);
     },
     onDestroy: () => removeRichEditorDropIndicator(richEditor.view),
   });
@@ -296,8 +297,10 @@ function buildRichEditorExtensions(
       getIsRichInputExpanded, customEmojiOptions, onMediaEdit, onMediaFiles, onDateClick,
     ),
     RichEditorMarkdown,
+    RichEditorReverseMarkdown,
     RichEditorHistory,
     RichEditorTextReplacements,
+    RichEditorKeyboardShortcuts,
     buildRichEditorFormatting(getIsRichInputExpanded),
     RichEditorBotApiHtml,
     buildRichEditorPlaceholder(),
@@ -436,7 +439,7 @@ function buildRichEditorSchemaExtensions(
       },
     }),
     RichEditorUnderline,
-    RichEditorDate.configure({ onClick: onDateClick }),
+    DateMark.configure({ onClick: onDateClick }),
     FormattedDateNode.configure({ onClick: onDateClick }),
     SpoilerMark,
     MarkedTextMark,
@@ -600,8 +603,12 @@ function handleRichEditorDrop(
   getIsRichInputExpanded: () => boolean,
   onMediaFiles: RichEditorMediaFilesHandler,
 ) {
-  const files = Array.from(event.dataTransfer?.files || []);
-  if (!getIsRichInputExpanded() || !files.length) {
+  if (!event.dataTransfer || !getIsRichInputExpanded()) {
+    return false;
+  }
+
+  const files = validateFiles(event.dataTransfer.files);
+  if (!files?.length) {
     return false;
   }
 
@@ -1059,24 +1066,9 @@ const RichEditorCodeBlock = CodeBlockLowlightExtension.extend({
 
 const RichEditorCode = CodeExtension.extend({
   addKeyboardShortcuts() {
-    return {
-      'Mod-m': () => {
-        if (this.editor.state.selection.empty && !this.editor.isActive(this.name)) {
-          return false;
-        }
-
-        return toggleRichEditorCode(this.editor);
-      },
-      'Mod-M': () => toggleRichEditorCode(this.editor),
-    };
+    return {};
   },
 });
-
-function toggleRichEditorCode(editor: Editor) {
-  return editor.state.selection.empty
-    ? editor.commands.toggleCode()
-    : editor.commands.toggleSelectionCode();
-}
 
 const RichEditorLink = LinkExtension.extend({
   parseMarkdown(token, helpers) {
@@ -1108,36 +1100,11 @@ const RichEditorLink = LinkExtension.extend({
       },
     })];
   },
-
-  addKeyboardShortcuts() {
-    return {
-      'Mod-k': () => openRichEditorFormatterControl(this.editor, 'link'),
-      'Mod-K': () => openRichEditorFormatterControl(this.editor, 'link'),
-    };
-  },
 });
 
 const RichEditorStrike = StrikeExtension.extend({
   addKeyboardShortcuts() {
-    return {
-      ...this.parent?.(),
-      'Mod-s': () => {
-        if (this.editor.state.selection.empty && !this.editor.isActive(this.name)) {
-          return false;
-        }
-
-        return this.editor.commands.toggleStrike();
-      },
-    };
-  },
-});
-
-const RichEditorDate = DateMark.extend({
-  addKeyboardShortcuts() {
-    return {
-      'Mod-d': () => openRichEditorFormatterControl(this.editor, 'date'),
-      'Mod-D': () => openRichEditorFormatterControl(this.editor, 'date'),
-    };
+    return {};
   },
 });
 
@@ -1188,6 +1155,10 @@ const RichEditorSubscript = SubscriptExtension.extend({
   renderMarkdown(node, helpers) {
     return `<sub>${helpers.renderChildren(node)}</sub>`;
   },
+
+  addKeyboardShortcuts() {
+    return {};
+  },
 });
 
 const RichEditorSuperscript = SuperscriptExtension.extend({
@@ -1197,6 +1168,10 @@ const RichEditorSuperscript = SuperscriptExtension.extend({
 });
 
 const RichEditorBulletList = BulletList.extend({
+  addKeyboardShortcuts() {
+    return {};
+  },
+
   addAttributes() {
     return {
       [BULLET_LIST_CHECKLIST_ATTR]: {
@@ -1216,6 +1191,10 @@ const RichEditorBulletList = BulletList.extend({
 });
 
 const RichEditorOrderedList = OrderedList.extend({
+  addKeyboardShortcuts() {
+    return {};
+  },
+
   addAttributes() {
     return {
       ...this.parent?.(),
@@ -1282,7 +1261,7 @@ const RichEditorListItem = ListItem.extend({
 
   renderMarkdown(node, helpers, context) {
     if (!node.attrs?.[LIST_ITEM_CHECKBOX_ATTR]) {
-      return renderListItemMarkdown(node, helpers, context);
+      return this.parent!(node, helpers, context);
     }
 
     return renderNestedMarkdownContent(

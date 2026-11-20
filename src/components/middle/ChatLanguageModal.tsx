@@ -1,6 +1,5 @@
-import type { FC } from '../../lib/teact/teact';
 import {
-  memo, useEffect, useMemo, useState,
+  memo, useEffect, useMemo, useRef, useState,
 } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
@@ -15,10 +14,10 @@ import {
   selectTabState,
 } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
-import renderText from '../common/helpers/renderText';
 
+import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
-import useOldLang from '../../hooks/useOldLang';
+import useTextHighlight from '../../hooks/useTextHighlight';
 
 import InputText from '../ui/InputText';
 import ListItem from '../ui/ListItem';
@@ -44,14 +43,14 @@ type StateProps = {
   currentTone?: TranslationTone;
 };
 
-const ChatLanguageModal: FC<OwnProps & StateProps> = ({
+const ChatLanguageModal = ({
   isOpen,
   chatId,
   messageId,
   activeTranslationLanguage,
   currentLanguageCode,
   currentTone,
-}) => {
+}: OwnProps & StateProps) => {
   const {
     requestMessageTranslation,
     closeChatLanguageModal,
@@ -60,7 +59,9 @@ const ChatLanguageModal: FC<OwnProps & StateProps> = ({
   } = getActions();
 
   const [search, setSearch] = useState('');
-  const lang = useOldLang();
+  const lang = useLang();
+  const languagesRef = useRef<HTMLDivElement>();
+  useTextHighlight(languagesRef, { search });
 
   const handleSelect = useLastCallback((langCode: string) => {
     if (!chatId) return;
@@ -125,7 +126,7 @@ const ChatLanguageModal: FC<OwnProps & StateProps> = ({
         placeholder={lang('Search')}
         teactExperimentControlled
       />
-      <div className={buildClassName(styles.languages, 'custom-scroll')}>
+      <div className={buildClassName(styles.languages, 'custom-scroll')} ref={languagesRef}>
         {filteredDisplayedLanguages.map(({ langCode, originalName, translatedName }) => (
           <ListItem
             key={langCode}
@@ -138,10 +139,10 @@ const ChatLanguageModal: FC<OwnProps & StateProps> = ({
             onClick={() => handleSelect(langCode)}
           >
             <span className={buildClassName('title', styles.title)}>
-              {renderText(originalName, ['highlight'], { highlight: search })}
+              {originalName}
             </span>
             <span className={buildClassName('subtitle', styles.subtitle)}>
-              {renderText(translatedName, ['highlight'], { highlight: search })}
+              {translatedName}
             </span>
           </ListItem>
         ))}

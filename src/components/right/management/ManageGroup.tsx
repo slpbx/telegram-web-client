@@ -1,14 +1,11 @@
-import type { ChangeEvent } from 'react';
-import type { FC } from '../../../lib/teact/teact';
 import {
   memo, useEffect, useMemo, useRef, useState,
 } from '../../../lib/teact/teact';
 import { getActions, getGlobal, withGlobal } from '../../../global';
 
 import type {
-  ApiAvailableReaction, ApiChat, ApiChatBannedRights, ApiChatFullInfo, ApiExportedInvite,
+  ApiAvailableReaction, ApiAvatarUpload, ApiChat, ApiChatBannedRights, ApiChatFullInfo, ApiExportedInvite, ApiPhoto,
 } from '../../../api/types';
-import { ApiMediaFormat } from '../../../api/types';
 import { ManagementProgress, ManagementScreens } from '../../../types';
 
 import {
@@ -18,17 +15,16 @@ import {
   isChatPublic,
 } from '../../../global/helpers';
 import {
-  selectCanBanUsers, selectChat, selectChatFullInfo, selectIsChatRestricted, selectTabState,
+  selectCanBanUsers, selectChat, selectChatFullInfo, selectIsChatRestricted, selectPeerAvatarPhoto, selectTabState,
 } from '../../../global/selectors';
 import { debounce } from '../../../util/schedulers';
-import { formatInteger } from '../../../util/textFormat';
+import { formatInteger } from '../../../util/text/textFormat';
 import renderText from '../../common/helpers/renderText';
 
 import useFlag from '../../../hooks/useFlag';
 import useHistoryBack from '../../../hooks/useHistoryBack';
+import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
-import useMedia from '../../../hooks/useMedia';
-import useOldLang from '../../../hooks/useOldLang';
 
 import Island, { IslandDescription } from '../../gili/layout/Island';
 import Switch from '../../gili/primitives/Switch';
@@ -52,6 +48,7 @@ type OwnProps = {
 type StateProps = {
   chat: ApiChat;
   chatFullInfo?: ApiChatFullInfo;
+  currentAvatarPhoto?: ApiPhoto;
   progress?: ManagementProgress;
   isBasicGroup: boolean;
   hasLinkedChannel: boolean;
@@ -64,7 +61,7 @@ type StateProps = {
   availableReactions?: ApiAvailableReaction[];
 };
 
-const GROUP_TITLE_EMPTY = 'Group title can\'t be empty';
+const GROUP_TITLE_EMPTY = 'GroupTitleEmptyError';
 const GROUP_MAX_DESCRIPTION = 255;
 
 const ALL_PERMISSIONS: Array<keyof ApiChatBannedRights> = [
@@ -88,10 +85,11 @@ const TOTAL_PERMISSIONS_COUNT = ALL_PERMISSIONS.length + 1;
 
 const runDebounced = debounce((cb) => cb(), 500, false);
 
-const ManageGroup: FC<OwnProps & StateProps> = ({
+const ManageGroup = ({
   chatId,
   chat,
   chatFullInfo,
+  currentAvatarPhoto,
   progress,
   isBasicGroup,
   hasLinkedChannel,
@@ -105,7 +103,7 @@ const ManageGroup: FC<OwnProps & StateProps> = ({
   availableReactions,
   onScreenSelect,
   onClose,
-}) => {
+}: OwnProps & StateProps) => {
   const {
     togglePreHistoryHidden,
     updateChat,
@@ -126,13 +124,12 @@ const ManageGroup: FC<OwnProps & StateProps> = ({
   const [isProfileFieldsTouched, setIsProfileFieldsTouched] = useState(false);
   const [title, setTitle] = useState(currentTitle);
   const [about, setAbout] = useState(currentAbout);
-  const [photo, setPhoto] = useState<File | undefined>();
+  const [photo, setPhoto] = useState<ApiAvatarUpload | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [isForumEnabled, setIsForumEnabled] = useState(chat.isForum);
   const imageHash = getChatAvatarHash(chat);
-  const currentAvatarBlobUrl = useMedia(imageHash, false, ApiMediaFormat.BlobUrl);
   const isPublicGroup = useMemo(() => isChatPublic(chat), [chat]);
-  const lang = useOldLang();
+  const lang = useLang();
   const isPreHistoryHiddenCheckboxRef = useRef<HTMLDivElement>();
 
   useHistoryBack({
@@ -188,17 +185,17 @@ const ManageGroup: FC<OwnProps & StateProps> = ({
     onScreenSelect(ManagementScreens.JoinRequests);
   });
 
-  const handleSetPhoto = useLastCallback((file: File) => {
-    setPhoto(file);
+  const handleSetPhoto = useLastCallback((newPhoto: ApiAvatarUpload) => {
+    setPhoto(newPhoto);
     setIsProfileFieldsTouched(true);
   });
 
-  const handleTitleChange = useLastCallback((e: ChangeEvent<HTMLInputElement>) => {
+  const handleTitleChange = useLastCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     setTitle(e.target.value);
     setIsProfileFieldsTouched(true);
   });
 
-  const handleAboutChange = useLastCallback((e: ChangeEvent<HTMLTextAreaElement>) => {
+  const handleAboutChange = useLastCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setAbout(e.target.value);
     setIsProfileFieldsTouched(true);
   });
@@ -325,9 +322,11 @@ const ManageGroup: FC<OwnProps & StateProps> = ({
       <div className="panel-content custom-scroll">
         <AvatarEditable
           isForForum={isForumEnabled}
-          currentAvatarBlobUrl={currentAvatarBlobUrl}
+          currentAvatarHash={imageHash}
+          currentAvatarPhoto={currentAvatarPhoto}
           onChange={handleSetPhoto}
           disabled={!canChangeInfo}
+          isLoading={isLoading}
         />
         <Island>
           <div className="settings-edit">
@@ -336,7 +335,7 @@ const ManageGroup: FC<OwnProps & StateProps> = ({
               label={lang('GroupName')}
               onChange={handleTitleChange}
               value={title}
-              error={error === GROUP_TITLE_EMPTY ? error : undefined}
+              error={error === GROUP_TITLE_EMPTY ? lang(GROUP_TITLE_EMPTY) : undefined}
               disabled={!canChangeInfo}
             />
             <TextArea
@@ -405,7 +404,7 @@ const ManageGroup: FC<OwnProps & StateProps> = ({
               multiline
               disabled={!exportedInvites}
             >
-              <span className="title">{lang('GroupInfo.InviteLinks')}</span>
+              <span className="title">{lang('GroupInfoInviteLinks')}</span>
               <span className="subtitle">
                 {exportedInvites ? formatInteger(exportedInvites.length) : lang('Loading')}
               </span>
@@ -445,7 +444,6 @@ const ManageGroup: FC<OwnProps & StateProps> = ({
           {!isPublicGroup && !hasLinkedChannel && Boolean(chatFullInfo) && (
             <div className="ListItem narrow" ref={isPreHistoryHiddenCheckboxRef}>
               <Checkbox
-                className="align-checkbox-with-list-buttons"
                 checked={!chatFullInfo.isPreHistoryHidden}
                 label={lang('ChatHistory')}
                 onChange={handleTogglePreHistory}
@@ -477,7 +475,7 @@ const ManageGroup: FC<OwnProps & StateProps> = ({
         textParts={renderText(
           isBasicGroup || !chat.isOwner
             ? lang('AreYouSureDeleteAndExit')
-            : lang('AreYouSureDeleteThisChatWithGroup', chat.title),
+            : lang('AreYouSureDeleteThisChatWithGroup', { chat: chat.title }),
           ['br', 'simple_markdown'],
         )}
         confirmLabel={isBasicGroup || !chat.isOwner ? lang('DeleteMega') : lang('DeleteGroupForAll')}
@@ -505,6 +503,7 @@ export default memo(withGlobal<OwnProps>(
     return {
       chat,
       chatFullInfo,
+      currentAvatarPhoto: selectPeerAvatarPhoto(global, chatId),
       progress,
       isBasicGroup,
       hasLinkedChannel,

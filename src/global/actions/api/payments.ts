@@ -1,7 +1,7 @@
 import type {
   ApiInputInvoice, ApiInputInvoicePremiumGiftStars, ApiInputInvoiceStarGift,
   ApiInputInvoiceStarGiftAuctionBid, ApiInputInvoiceStarGiftResale,
-  ApiRequestInputInvoice,
+  ApiRequestInputInvoice, ApiTypeCurrencyAmount,
 } from '../../../api/types';
 import type { ApiCredentials } from '../../../components/payment/PaymentModal';
 import type { RegularLangFnParameters } from '../../../util/localization';
@@ -10,15 +10,17 @@ import type {
 } from '../../types';
 import { PaymentStep } from '../../../types';
 
-import { STARS_CURRENCY_CODE, TON_CURRENCY_CODE, USD_CURRENCY_CODE } from '../../../config';
+import { GIFT_PASSWORD_ERRORS, TON_CURRENCY_CODE, USD_CURRENCY_CODE } from '../../../config';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
-import * as langProvider from '../../../util/oldLangProvider';
 import { getStripeError } from '../../../util/payments/stripe';
 import { getServerTime } from '../../../util/serverTime';
 import { extractCurrentThemeParams } from '../../../util/themeStyle';
 import { callApi } from '../../../api/gramjs';
+import { getStickerFromGift } from '../../../components/common/helpers/gifts';
 import { isChatChannel, isChatSuperGroup } from '../../helpers';
 import {
+  areCurrencyAmountsEqual,
+  buildStarsAmount,
   getRequestInputInvoice,
   getRequestInputSavedStarGift,
 } from '../../helpers/payments';
@@ -168,7 +170,7 @@ addActionHandler('sendStarGift', (global, actions, payload): ActionReturnType =>
     shouldUpgrade: shouldUpgrade || undefined,
   };
 
-  payInputStarInvoice(global, inputInvoice, gift.stars, tabId);
+  payInputStarInvoice(global, inputInvoice, buildStarsAmount(gift.stars), tabId);
 });
 
 addActionHandler('buyStarGift', (global, actions, payload): ActionReturnType => {
@@ -185,7 +187,7 @@ addActionHandler('buyStarGift', (global, actions, payload): ActionReturnType => 
     shouldShowName,
   };
 
-  payInputStarInvoice(global, inputInvoice, price.amount, tabId);
+  payInputStarInvoice(global, inputInvoice, price, tabId);
 });
 
 addActionHandler('sendPremiumGiftByStars', (global, actions, payload): ActionReturnType => {
@@ -200,7 +202,7 @@ addActionHandler('sendPremiumGiftByStars', (global, actions, payload): ActionRet
     message,
   };
 
-  payInputStarInvoice(global, inputInvoice, amount, tabId);
+  payInputStarInvoice(global, inputInvoice, buildStarsAmount(amount), tabId);
 });
 
 addActionHandler('getReceipt', async (global, actions, payload): Promise<void> => {
@@ -975,7 +977,10 @@ addActionHandler('checkGiftCode', async (global, actions, payload): Promise<void
 
   if (!result) {
     actions.showNotification({
-      message: langProvider.oldTranslate('lng_gift_link_expired'),
+      message: {
+        key: 'GiftLinkExpired',
+        options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+      },
       tabId,
     });
     return;
@@ -1114,7 +1119,7 @@ addActionHandler('upgradeGift', async (global, actions, payload): Promise<void> 
     shouldKeepOriginalDetails: shouldKeepOriginalDetails || undefined,
   };
 
-  payInputStarInvoice(global, invoice, upgradeStars, tabId);
+  payInputStarInvoice(global, invoice, buildStarsAmount(upgradeStars), tabId);
 });
 
 addActionHandler('transferGift', (global, actions, payload): ActionReturnType => {
@@ -1154,7 +1159,7 @@ addActionHandler('transferGift', (global, actions, payload): ActionReturnType =>
     recipientId,
   };
 
-  payInputStarInvoice(global, invoice, transferStars, tabId);
+  payInputStarInvoice(global, invoice, buildStarsAmount(transferStars), tabId);
 });
 
 addActionHandler('removeGiftDescription', (global, actions, payload): ActionReturnType => {
@@ -1165,7 +1170,7 @@ addActionHandler('removeGiftDescription', (global, actions, payload): ActionRetu
     inputSavedGift: gift,
   };
 
-  payInputStarInvoice(global, invoice, price, tabId);
+  payInputStarInvoice(global, invoice, buildStarsAmount(price), tabId);
 });
 
 addActionHandler('upgradePrepaidGift', (global, actions, payload): ActionReturnType => {
@@ -1177,7 +1182,7 @@ addActionHandler('upgradePrepaidGift', (global, actions, payload): ActionReturnT
     hash,
   };
 
-  payInputStarInvoice(global, invoice, stars, tabId);
+  payInputStarInvoice(global, invoice, buildStarsAmount(stars), tabId);
 });
 
 addActionHandler('sendStarGiftAuctionBid', (global, actions, payload): ActionReturnType => {
@@ -1195,22 +1200,20 @@ addActionHandler('sendStarGiftAuctionBid', (global, actions, payload): ActionRet
     isUpdateBid,
   };
 
-  payInputStarInvoice(global, invoice, bidAmount, tabId);
+  payInputStarInvoice(global, invoice, buildStarsAmount(bidAmount), tabId);
 });
 
 async function payInputStarInvoice<T extends GlobalState>(
-  global: T, inputInvoice: ApiInputInvoice, price: number,
+  global: T, inputInvoice: ApiInputInvoice, price: ApiTypeCurrencyAmount,
   ...[tabId = getCurrentTabId()]: TabArgs<T>
 ) {
   const actions = getActions();
-  const isTon = inputInvoice.type === 'stargiftResale' && inputInvoice.currency === TON_CURRENCY_CODE;
-  const balance = isTon ? global.ton?.balance : global.stars?.balance;
-  const currency = isTon ? TON_CURRENCY_CODE : STARS_CURRENCY_CODE;
+  const balance = price.currency === TON_CURRENCY_CODE ? global.ton?.balance : global.stars?.balance;
 
   if (balance === undefined) return;
 
-  if (balance.amount < price) {
-    actions.openStarsBalanceModal({ currency, tabId });
+  if (balance.amount < price.amount) {
+    actions.openStarsBalanceModal({ currency: price.currency, tabId });
     return;
   }
 
@@ -1243,12 +1246,11 @@ async function payInputStarInvoice<T extends GlobalState>(
     return;
   }
 
-  const formPrice = form.invoice.totalAmount;
-  if (formPrice !== price) {
+  const formPrice = form.invoice.totalPrice;
+  if (formPrice && !areCurrencyAmountsEqual(formPrice, price)) {
     actions.openPriceConfirmModal({
       originalAmount: price,
       newAmount: formPrice,
-      currency,
       directInfo: {
         inputInvoice,
         formId: form.formId,
@@ -1354,6 +1356,90 @@ addActionHandler('processStarGiftWithdrawal', async (global, actions, payload): 
 
   actions.openUrl({ url: result.url, tabId });
   actions.closeGiftWithdrawModal({ tabId });
+});
+
+addActionHandler('moveGiftToWallet', async (global, actions, payload): Promise<void> => {
+  const {
+    shouldKeepOnProfile, password, tabId = getCurrentTabId(),
+  } = payload;
+
+  let modal = selectTabState(global, tabId).giftMoveToWalletModal;
+  const savedGift = modal?.gift;
+  const inputGift = savedGift?.inputGift && getRequestInputSavedStarGift(global, savedGift.inputGift);
+  if (!modal || !savedGift || !inputGift) return;
+
+  global = updateTabState(global, {
+    giftMoveToWalletModal: {
+      ...modal,
+      isLoading: true,
+      errorKey: undefined,
+      passwordErrorKey: undefined,
+    },
+  }, tabId);
+  setGlobal(global);
+
+  const result = await callApi('withdrawStarGift', { inputGift, shouldKeepOnProfile, password });
+
+  global = getGlobal();
+
+  // The dialog may have been closed, and opened for another gift, during the request
+  modal = selectTabState(global, tabId).giftMoveToWalletModal;
+  const isOwnModal = modal?.gift === savedGift;
+
+  // The gift has left even if its dialog is gone, so the gift list and the notification follow it anyway
+  if (result === true) {
+    if (isOwnModal) {
+      actions.closeGiftMoveToWalletModal({ tabId });
+      actions.closeGiftInfoModal({ tabId });
+    }
+
+    actions.reloadPeerSavedGifts({
+      peerId: inputGift.type === 'chat' ? inputGift.chat.id : global.currentUserId!,
+    });
+    actions.showNotification({
+      message: { key: 'GiftMoveToWalletDone' },
+      customEmojiIconId: getStickerFromGift(savedGift.gift)?.id,
+      actionText: { key: 'ViewAction' },
+      action: {
+        action: 'openWalletModal',
+        payload: { shouldOpenCollectibles: true, tabId },
+      },
+      tabId,
+    });
+    return;
+  }
+
+  if (!modal || !isOwnModal) return;
+
+  if (result && 'isPasswordRequired' in result) {
+    global = updateTabState(global, {
+      giftMoveToWalletModal: {
+        ...modal,
+        isPasswordStep: true,
+        isLoading: false,
+      },
+    }, tabId);
+    setGlobal(global);
+    return;
+  }
+
+  // A `false` answer refuses the move without a reason
+  const error = result || undefined;
+  // Like the native apps, a server error without wording of its own is reported generically
+  const errorKey: RegularLangFnParameters = error && error.messageKey.key !== 'ErrorUnexpectedMessage'
+    ? error.messageKey
+    : { key: 'GiftMoveError' };
+  const isPasswordError = Boolean(error?.errorMessage && GIFT_PASSWORD_ERRORS.has(error.errorMessage));
+
+  global = updateTabState(global, {
+    giftMoveToWalletModal: {
+      ...modal,
+      isLoading: false,
+      errorKey: isPasswordError ? undefined : errorKey,
+      passwordErrorKey: isPasswordError ? errorKey : undefined,
+    },
+  }, tabId);
+  setGlobal(global);
 });
 
 function handlePaymentFormError(error: string, tabId: number) {

@@ -3,11 +3,12 @@ import { Api as GramJs } from '../../../lib/gramjs';
 import type { ApiPhoneCallDiscardReason } from '../../types';
 import type { ApiMessageAction } from '../../types/messageActions';
 
-import { toJSNumber } from '../../../util/numbers';
+import { getBigIntAbs, toJSNumber } from '../../../util/numbers';
 import { buildApiBotApp } from './bots';
 import { buildApiFormattedText, buildApiPhoto } from './common';
 import { buildApiStarGift } from './gifts';
 import { buildPollAnswer, buildTodoItem } from './messageContent';
+import { buildApiWallpaper } from './misc';
 import { buildApiCurrencyAmount } from './payments';
 import { buildApiPeerId, getApiChatIdFromMtpPeer } from './peers';
 import { buildApiBirthday } from './users';
@@ -136,6 +137,33 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
       autoSettingFromId: autoSettingFrom?.toString(),
     };
   }
+  if (action instanceof GramJs.MessageActionSetChatTheme) {
+    const { theme } = action;
+    if (theme instanceof GramJs.ChatTheme) {
+      return {
+        mediaType: 'action',
+        type: 'setChatTheme',
+        emoticon: theme.emoticon || undefined,
+      };
+    }
+    const { gift } = theme;
+    if (!(gift instanceof GramJs.StarGiftUnique)) return UNSUPPORTED_ACTION;
+
+    return {
+      mediaType: 'action',
+      type: 'setChatTheme',
+      gift: { title: gift.title, number: gift.num },
+    };
+  }
+  if (action instanceof GramJs.MessageActionSetChatWallPaper) {
+    return {
+      mediaType: 'action',
+      type: 'setChatWallpaper',
+      isSame: action.same,
+      isForBoth: action.forBoth,
+      wallpaper: !action.same ? buildApiWallpaper(action.wallpaper) : undefined,
+    };
+  }
   if (action instanceof GramJs.MessageActionGameScore) {
     const { gameId, score } = action;
     return {
@@ -205,6 +233,13 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
       mediaType: 'action',
       type: 'requestedPeer',
       peerIds: action.peers.map(getApiChatIdFromMtpPeer),
+    };
+  }
+  if (action instanceof GramJs.MessageActionManagedBotCreated) {
+    return {
+      mediaType: 'action',
+      type: 'managedBotCreated',
+      botId: buildApiPeerId(action.botId, 'user'),
     };
   }
   if (action instanceof GramJs.MessageActionBoostApply) {
@@ -291,7 +326,7 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
       amount: toJSNumber(amount),
       days,
       cryptoCurrency,
-      cryptoAmount: toJSNumber(cryptoAmount),
+      cryptoAmount,
       message: message && buildApiFormattedText(message),
     };
   }
@@ -351,7 +386,7 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
       currency,
       amount: toJSNumber(amount),
       cryptoCurrency,
-      cryptoAmount: toJSNumber(cryptoAmount),
+      cryptoAmount,
       message: message && buildApiFormattedText(message),
     };
   }
@@ -396,7 +431,7 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
       amount: toJSNumber(amount),
       stars: toJSNumber(stars),
       cryptoCurrency,
-      cryptoAmount: toJSNumber(cryptoAmount),
+      cryptoAmount,
       transactionId,
     };
   }
@@ -410,7 +445,7 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
       currency,
       amount: toJSNumber(amount),
       cryptoCurrency,
-      cryptoAmount: toJSNumber(cryptoAmount),
+      cryptoAmount,
       transactionId,
     };
   }
@@ -439,7 +474,7 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
       mediaType: 'action',
       type: 'gramTransfer',
       // The server signs the amount by direction, as in the wallet history
-      amount: Math.abs(toJSNumber(amount)),
+      amount: getBigIntAbs(amount),
       peerAddress,
       transactionId,
       comment: commentEncrypted ? undefined : comment,
@@ -549,6 +584,12 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
       type: 'paidMessagesRefunded',
       stars: toJSNumber(stars),
       count,
+    };
+  }
+  if (action instanceof GramJs.MessageActionNoPaidMessagesTokenUsed) {
+    return {
+      mediaType: 'action',
+      type: 'noPaidMessagesTokenUsed',
     };
   }
   if (action instanceof GramJs.MessageActionSuggestedPostApproval) {

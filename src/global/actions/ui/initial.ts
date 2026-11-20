@@ -1,7 +1,6 @@
 import { addCallback } from '../../../lib/teact/teactn';
 
 import type { ApiNotification } from '../../../api/types';
-import type { LangCode } from '../../../types';
 import type { ActionReturnType, GlobalState } from '../../types';
 
 import { requestMutation } from '../../../lib/fasterdom/fasterdom';
@@ -12,13 +11,13 @@ import {
 } from '../../../util/browser/windowEnvironment';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
 import generateUniqueId from '../../../util/generateUniqueId';
-import { setTimeFormat as setLocalizedTimeFormat } from '../../../util/localization';
-import { subscribe, unsubscribe } from '../../../util/notifications';
-import { oldSetLanguage } from '../../../util/oldLangProvider';
+import { setTimeFormat } from '../../../util/localization';
+import { subscribe } from '../../../util/notifications';
 import { applyPerformanceSettings } from '../../../util/perfomanceSettings';
 import { hasStoredSession } from '../../../util/sessions';
 import switchTheme from '../../../util/switchTheme';
 import { getSystemTheme, setSystemThemeChangeCallback } from '../../../util/systemTheme';
+import { buildThemeColorOverrides } from '../../../util/theme';
 import { startWebsync, stopWebsync } from '../../../util/websync';
 import { callApi } from '../../../api/gramjs';
 import { clearCaching, setupCaching } from '../../cache';
@@ -31,7 +30,6 @@ import {
   selectPerformanceSettings,
   selectSettingsKeys,
   selectTabState,
-  selectTheme,
 } from '../../selectors';
 import { selectSharedSettings } from '../../selectors/sharedState';
 import { destroySharedStatePort, initSharedState } from '../../shared/sharedStateConnector';
@@ -61,7 +59,6 @@ addActionHandler('switchMultitabRole', (global, actions, payload): ActionReturnT
   setGlobal(global, { forceSyncOnIOs: true });
 
   if (!isMasterTab) {
-    void unsubscribe();
     actions.destroyConnection();
     stopWebsync();
     destroySharedStatePort();
@@ -102,8 +99,8 @@ addActionHandler('initShared', (): ActionReturnType => {
 addActionHandler('initMain', (global, actions): ActionReturnType => {
   actions.cleanupExpiredTtlMessages();
 
-  const { hasWebNotifications, hasPushNotifications } = selectSettingsKeys(global);
-  if (hasWebNotifications && hasPushNotifications) {
+  const { hasWebNotifications } = selectSettingsKeys(global);
+  if (hasWebNotifications) {
     // Most of the browsers only show the notifications permission prompt after the first user gesture.
     const events = ['click', 'keypress'];
     const subscribeAfterUserGesture = () => {
@@ -129,18 +126,15 @@ addCallback((global: GlobalState) => {
   }, tabState.id);
 
   const {
-    messageTextSize, language, timeFormat,
+    messageTextSize, timeFormat, themes,
   } = selectSharedSettings(global);
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const globalTheme = selectTheme(global);
-  const systemTheme = getSystemTheme();
-  const theme = new URLSearchParams(window.location.search).get('theme') as typeof globalTheme ?? systemTheme;
+  const requestedTheme = new URLSearchParams(window.location.search).get('theme');
+  const theme = requestedTheme === 'light' || requestedTheme === 'dark' ? requestedTheme : getSystemTheme();
 
   const performanceType = selectPerformanceSettings(global);
 
-  void oldSetLanguage(language as LangCode, undefined);
-  setLocalizedTimeFormat(timeFormat);
+  setTimeFormat(timeFormat);
 
   requestMutation(() => {
     document.documentElement.style.setProperty(
@@ -177,7 +171,7 @@ addCallback((global: GlobalState) => {
 
   const canAnimate = selectCanAnimateInterface(global);
 
-  switchTheme(theme, canAnimate);
+  switchTheme(theme, canAnimate, buildThemeColorOverrides(themes[theme], theme));
   setScrollbarWidthProperty();
 
   // Make sure global has the latest theme. Will cause `switchTheme` on change

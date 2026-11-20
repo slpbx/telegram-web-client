@@ -1,7 +1,6 @@
 import { getActions } from '../../../../global';
 
 import type { ApiMessage, ApiPeer, ApiStory, ApiWebPage } from '../../../../api/types';
-import type { OldLangFn } from '../../../../hooks/useOldLang';
 import type { IAlbum, ThreadId } from '../../../../types';
 import { MAIN_THREAD_ID } from '../../../../api/types';
 import { MediaViewerOrigin } from '../../../../types';
@@ -9,11 +8,11 @@ import { MediaViewerOrigin } from '../../../../types';
 import { getMainUsername, getMessagePhoto, getWebPagePhoto, getWebPageVideo } from '../../../../global/helpers';
 import { getMessageReplyInfo } from '../../../../global/helpers/replies';
 import { tryParseDeepLink } from '../../../../util/deepLinkParser';
+import { getRichQuoteText } from '../../../../util/text/richQuote';
 
 import useLastCallback from '../../../../hooks/useLastCallback';
 
 export default function useInnerHandlers({
-  lang,
   selectMessage,
   message,
   webPage,
@@ -33,7 +32,6 @@ export default function useInnerHandlers({
   isSavedMessages,
   lastPlaybackTimestamp,
 }: {
-  lang: OldLangFn;
   selectMessage: (e: React.MouseEvent<HTMLDivElement, MouseEvent>, groupedId?: string) => void;
   message: ApiMessage;
   webPage?: ApiWebPage;
@@ -65,12 +63,17 @@ export default function useInnerHandlers({
   } = message;
 
   const {
-    replyToMsgId, replyToPeerId, replyToTopId, isQuote, quoteText, quoteOffset,
+    replyToMsgId, replyToPeerId, replyToTopId, isQuote, quoteText, quoteRich, quoteOffset, todoItemId, pollOption,
   } = getMessageReplyInfo(message) || {};
 
   const handleSenderClick = useLastCallback(() => {
     if (!senderPeer) {
-      showNotification({ message: lang('HidAccount') });
+      showNotification({
+        message: {
+          key: 'HidAccount',
+          options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+        },
+      });
 
       return;
     }
@@ -108,7 +111,10 @@ export default function useInnerHandlers({
   const handleReplyClick = useLastCallback((): void => {
     if (!replyToMsgId || isReplyPrivate) {
       showNotification({
-        message: isQuote ? lang('QuotePrivate') : lang('ReplyPrivate'),
+        message: {
+          key: isQuote ? 'QuotePrivate' : 'ReplyPrivate',
+          options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+        },
       });
       return;
     }
@@ -119,6 +125,8 @@ export default function useInnerHandlers({
         originChannelId: replyToPeerId,
         originMessageId: replyToTopId,
         focusMessageId: replyToMsgId,
+        todoItemId,
+        pollOption,
       });
       return;
     }
@@ -129,7 +137,10 @@ export default function useInnerHandlers({
       messageId: replyToMsgId,
       replyMessageId: replyToPeerId ? undefined : messageId,
       noForumTopicPanel: !replyToPeerId, // Open topic panel for cross-chat replies
-      ...(isQuote && { quote: quoteText?.text, quoteOffset }),
+      quote: isQuote ? quoteRich?.map(getRichQuoteText).join('\n') || quoteText?.text : undefined,
+      quoteOffset: isQuote ? quoteOffset : undefined,
+      todoItemId,
+      pollOption,
     });
   });
 
@@ -147,7 +158,9 @@ export default function useInnerHandlers({
   const openMediaViewerWithPhotoOrVideo = useLastCallback((withDynamicLoading: boolean): void => {
     if (paidMedia && !paidMedia.isBought) return;
     if (withDynamicLoading && !message.isEphemeral) {
-      searchChatMediaMessages({ chatId, threadId, currentMediaMessageId: messageId });
+      searchChatMediaMessages({
+        chatId, threadId, currentMediaMessageId: messageId, mediaType: video?.isGif ? 'gif' : 'media',
+      });
     }
 
     const parsedLink = webPage?.url && tryParseDeepLink(webPage.url);
@@ -171,8 +184,7 @@ export default function useInnerHandlers({
     openMediaViewerWithPhotoOrVideo(withDynamicLoading);
   });
   const handleVideoMediaClick = useLastCallback(() => {
-    const isGif = message.content?.video?.isGif;
-    const withDynamicLoading = !message.isEphemeral && !isGif && !isScheduled && !paidMedia;
+    const withDynamicLoading = !message.isEphemeral && !isScheduled && !paidMedia;
     openMediaViewerWithPhotoOrVideo(withDynamicLoading);
   });
 
@@ -188,7 +200,7 @@ export default function useInnerHandlers({
   const handleAudioPlay = useLastCallback((): void => {
     openAudioPlayer({
       item: {
-        type: 'message', chatId, threadId, messageId,
+        type: 'message', chatId, threadId, messageId, isScheduled,
       },
     });
   });

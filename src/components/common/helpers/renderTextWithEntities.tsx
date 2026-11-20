@@ -1,12 +1,16 @@
-import type { ElementRef } from '../../../lib/teact/teact';
-import { getActions } from '../../../global';
+import { getActions, getGlobal } from '../../../global';
 
 import type { ApiMessageEntity } from '../../../api/types';
 import type { ObserveFn } from '../../../hooks/useIntersectionObserver';
 import type { TextPart, ThreadId } from '../../../types';
 import type { TextFilter } from './renderText';
-import { ApiMessageEntityTypes } from '../../../api/types';
+import { ApiMessageEntityTypes, MAIN_THREAD_ID } from '../../../api/types';
 
+import { isChatChannel } from '../../../global/helpers';
+import {
+  selectChat, selectChatFullInfo, selectChatMessage, selectIsChatWithBot,
+} from '../../../global/selectors';
+import { selectThreadIdFromMessage } from '../../../global/selectors/threads';
 import { ensureProtocol } from '../../../util/browser/url';
 import buildClassName from '../../../util/buildClassName';
 import { copyTextToClipboard } from '../../../util/clipboard';
@@ -29,14 +33,11 @@ interface IOrganizedEntity {
   organizedIndexes: Set<number>;
   nestedEntities: IOrganizedEntity[];
 }
-type RenderTextParams = Parameters<typeof renderText>[2];
-
 const HQ_EMOJI_THRESHOLD = 64;
 
 export function renderTextWithEntities({
   text,
   entities,
-  highlight,
   emojiSize,
   shouldRenderAsHtml,
   containerId,
@@ -45,8 +46,6 @@ export function renderTextWithEntities({
   observeIntersectionForLoading,
   observeIntersectionForPlaying,
   withTranslucentThumbs,
-  sharedCanvasRef,
-  sharedCanvasHqRef,
   cacheBuster,
   forcePlayback,
   noCustomEmojiPlayback,
@@ -58,7 +57,6 @@ export function renderTextWithEntities({
 }: {
   text: string;
   entities?: ApiMessageEntity[];
-  highlight?: string;
   emojiSize?: number;
   shouldRenderAsHtml?: boolean;
   containerId?: string;
@@ -67,8 +65,6 @@ export function renderTextWithEntities({
   observeIntersectionForLoading?: ObserveFn;
   observeIntersectionForPlaying?: ObserveFn;
   withTranslucentThumbs?: boolean;
-  sharedCanvasRef?: ElementRef<HTMLCanvasElement>;
-  sharedCanvasHqRef?: ElementRef<HTMLCanvasElement>;
   cacheBuster?: string;
   forcePlayback?: boolean;
   noCustomEmojiPlayback?: boolean;
@@ -81,7 +77,6 @@ export function renderTextWithEntities({
   if (!entities?.length) {
     return renderMessagePart({
       content: text,
-      highlight,
       emojiSize,
       shouldRenderAsHtml,
       asPreview,
@@ -115,7 +110,6 @@ export function renderTextWithEntities({
       if (textBefore) {
         renderResult.push(...renderMessagePart({
           content: textBefore,
-          highlight,
           emojiSize,
           shouldRenderAsHtml,
           asPreview,
@@ -165,7 +159,6 @@ export function renderTextWithEntities({
         entity,
         entityContent,
         nestedEntityContent,
-        highlight,
         containerId,
         asPreview,
         isProtected,
@@ -173,8 +166,7 @@ export function renderTextWithEntities({
         observeIntersectionForPlaying,
         withTranslucentThumbs,
         emojiSize,
-        sharedCanvasRef,
-        sharedCanvasHqRef,
+        hasCanvasContent: type === ApiMessageEntityTypes.Blockquote && hasCanvasContent(nestedEntities),
         cacheBuster,
         forcePlayback,
         noCustomEmojiPlayback,
@@ -201,7 +193,6 @@ export function renderTextWithEntities({
       if (textAfter) {
         renderResult.push(...renderMessagePart({
           content: textAfter,
-          highlight,
           emojiSize,
           shouldRenderAsHtml,
           asPreview,
@@ -235,15 +226,11 @@ export function renderTextWithEntities({
 
 function renderMessagePart({
   content,
-  highlight,
-  focusedQuote,
   emojiSize,
   shouldRenderAsHtml,
   asPreview,
 }: {
   content: TextPart | TextPart[];
-  highlight?: string;
-  focusedQuote?: string;
   emojiSize?: number;
   shouldRenderAsHtml?: boolean;
   asPreview?: boolean;
@@ -254,8 +241,6 @@ function renderMessagePart({
     content.forEach((c) => {
       result.push(...renderMessagePart({
         content: c,
-        highlight,
-        focusedQuote,
         emojiSize,
         shouldRenderAsHtml,
         asPreview,
@@ -272,71 +257,11 @@ function renderMessagePart({
   const emojiFilter = emojiSize && emojiSize > HQ_EMOJI_THRESHOLD ? 'hq_emoji' : 'emoji';
 
   const filters: TextFilter[] = [emojiFilter];
-  const params: RenderTextParams = {};
   if (!asPreview) {
     filters.push('br');
   }
 
-  if (highlight) {
-    filters.push('highlight');
-    params.highlight = highlight;
-  }
-
-  return renderText(content, filters, params);
-}
-
-export function insertTextEntity(entities: ApiMessageEntity[], newEntity: ApiMessageEntity) {
-  const resultEntities: ApiMessageEntity[] = [];
-
-  const newEntityStart = newEntity.offset;
-  const newEntityEnd = newEntity.offset + newEntity.length;
-
-  for (const existingEntity of entities) {
-    const existingEntityStart = existingEntity.offset;
-    const existingEntityEnd = existingEntity.offset + existingEntity.length;
-    // Push as is if edges do not overlap
-    if (existingEntityEnd <= newEntityStart
-      || existingEntityStart > newEntityEnd
-      || (existingEntityStart > newEntityStart
-        && existingEntityEnd < newEntityEnd)
-      || (existingEntityStart === newEntityStart && existingEntityEnd === newEntityEnd)) {
-      resultEntities.push(existingEntity);
-      continue;
-    }
-
-    // If start edge overlaps
-    if (existingEntityStart < newEntityStart && existingEntityEnd > newEntityStart) {
-      // Split entity in two
-      resultEntities.push({
-        ...existingEntity,
-        length: newEntityStart - existingEntityStart,
-      });
-      resultEntities.push({
-        ...existingEntity,
-        offset: newEntityStart,
-        length: existingEntityEnd - newEntityStart,
-      });
-    }
-
-    // If end edge overlaps
-    if (existingEntityStart < newEntityEnd
-      && existingEntityEnd > newEntityEnd) {
-      // Split entity in two
-      resultEntities.push({
-        ...existingEntity,
-        offset: newEntityEnd,
-        length: existingEntityEnd - newEntityStart - newEntity.length,
-      });
-      resultEntities.push({
-        ...existingEntity,
-        length: newEntityEnd - existingEntityStart,
-      });
-    }
-  }
-
-  resultEntities.push(newEntity);
-  // Sort entities by offset, longer entities first
-  return resultEntities.sort((a, b) => a.offset - b.offset || b.length - a.length);
+  return renderText(content, filters);
 }
 
 // Organize entities in a tree-like structure to better represent how the text will be displayed
@@ -405,11 +330,18 @@ function organizeEntity(
   };
 }
 
+function hasCanvasContent(entities: IOrganizedEntity[]): boolean {
+  return entities.some(({ entity, nestedEntities }) => (
+    entity.type === ApiMessageEntityTypes.Spoiler
+    || entity.type === ApiMessageEntityTypes.CustomEmoji
+    || hasCanvasContent(nestedEntities)
+  ));
+}
+
 function processEntity({
   entity,
   entityContent,
   nestedEntityContent,
-  highlight,
   containerId,
   asPreview,
   isProtected,
@@ -417,8 +349,7 @@ function processEntity({
   observeIntersectionForPlaying,
   withTranslucentThumbs,
   emojiSize,
-  sharedCanvasRef,
-  sharedCanvasHqRef,
+  hasCanvasContent: withCanvasContent,
   cacheBuster,
   forcePlayback,
   noCustomEmojiPlayback,
@@ -431,8 +362,6 @@ function processEntity({
   entity: ApiMessageEntity;
   entityContent: TextPart;
   nestedEntityContent: TextPart[];
-  highlight?: string;
-  focusedQuote?: string;
   containerId?: string;
   asPreview?: boolean;
   isProtected?: boolean;
@@ -440,8 +369,7 @@ function processEntity({
   observeIntersectionForPlaying?: ObserveFn;
   withTranslucentThumbs?: boolean;
   emojiSize?: number;
-  sharedCanvasRef?: ElementRef<HTMLCanvasElement>;
-  sharedCanvasHqRef?: ElementRef<HTMLCanvasElement>;
+  hasCanvasContent?: boolean;
   cacheBuster?: string;
   forcePlayback?: boolean;
   noCustomEmojiPlayback?: boolean;
@@ -457,7 +385,6 @@ function processEntity({
   function renderNestedMessagePart() {
     return renderMessagePart({
       content: renderedContent,
-      highlight,
       emojiSize,
       asPreview,
     });
@@ -476,13 +403,12 @@ function processEntity({
     if (entity.type === ApiMessageEntityTypes.CustomEmoji) {
       return (
         <CustomEmoji
+          alt={entityText}
           key={cacheBuster ? `${cacheBuster}-${entity.offset}` : undefined}
           documentId={entity.documentId}
           size={emojiSize}
           isSelectable
           withSharedAnimation
-          sharedCanvasRef={sharedCanvasRef}
-          sharedCanvasHqRef={sharedCanvasHqRef}
           observeIntersectionForLoading={observeIntersectionForLoading}
           observeIntersectionForPlaying={observeIntersectionForPlaying}
           withTranslucentThumb={withTranslucentThumbs}
@@ -493,7 +419,9 @@ function processEntity({
     }
 
     if (entity.type === ApiMessageEntityTypes.FormattedDate && entity.date) { // Old entities can have missing fields
-      return <FormattedDate entity={entity} asPreview>{text}</FormattedDate>;
+      return (
+        <FormattedDate sourceText={entityText} entity={entity} asPreview>{text}</FormattedDate>
+      );
     }
 
     return text;
@@ -504,14 +432,21 @@ function processEntity({
       return <strong data-entity-type={entity.type}>{renderNestedMessagePart()}</strong>;
     case ApiMessageEntityTypes.Blockquote:
       return (
-        <Blockquote canBeCollapsible={entity.canCollapse} isToggleDisabled={isInSelectMode}>
+        <Blockquote
+          canBeCollapsible={entity.canCollapse}
+          isToggleDisabled={isInSelectMode}
+          hasCanvasContent={withCanvasContent}
+          contentKey={cacheBuster}
+        >
           {renderNestedMessagePart()}
         </Blockquote>
       );
     case ApiMessageEntityTypes.BotCommand:
+      // No chat context (stories, gifts, etc.): nowhere safe to send it
+      if (!chatId) return renderNestedMessagePart();
       return (
         <a
-          onClick={handleBotCommandClick}
+          onClick={(e) => handleBotCommandClick(e, chatId, threadId, messageId)}
           className="text-entity-link"
           dir="auto"
           data-entity-type={entity.type}
@@ -635,17 +570,18 @@ function processEntity({
         </a>
       );
     case ApiMessageEntityTypes.Spoiler:
-      return <Spoiler containerId={containerId}>{renderNestedMessagePart()}</Spoiler>;
+      return (
+        <Spoiler containerId={containerId}>{renderNestedMessagePart()}</Spoiler>
+      );
     case ApiMessageEntityTypes.CustomEmoji:
       return (
         <CustomEmoji
+          alt={entityText}
           key={cacheBuster ? `${cacheBuster}-${entity.offset}` : undefined}
           documentId={entity.documentId}
           size={emojiSize}
           isSelectable
           withSharedAnimation
-          sharedCanvasRef={sharedCanvasRef}
-          sharedCanvasHqRef={sharedCanvasHqRef}
           observeIntersectionForLoading={observeIntersectionForLoading}
           observeIntersectionForPlaying={observeIntersectionForPlaying}
           withTranslucentThumb={withTranslucentThumbs}
@@ -653,13 +589,10 @@ function processEntity({
           noPlay={noCustomEmojiPlayback}
         />
       );
-    case ApiMessageEntityTypes.QuoteFocus:
-      return (
-        <span className="matching-text-highlight is-quote">{renderNestedMessagePart()}</span>
-      );
     case ApiMessageEntityTypes.FormattedDate:
       return (
         <FormattedDate
+          sourceText={entityText}
           entity={entity}
           chatId={chatId}
           messageId={messageId}
@@ -771,11 +704,27 @@ function getHtmlLinkUrl(entityContent: string, entity: ApiMessageEntity) {
   return escapeHtmlAttribute(ensureProtocol(getLinkUrl(entityContent, entity)));
 }
 
-function handleBotCommandClick(e: React.MouseEvent<HTMLAnchorElement>) {
-  getActions().sendBotCommand({ command: e.currentTarget.innerText });
+export function handleBotCommandClick(
+  e: React.MouseEvent<HTMLAnchorElement>, chatId: string, threadId?: ThreadId, messageId?: number,
+) {
+  const global = getGlobal();
+  const chat = selectChat(global, chatId);
+  // Like official clients, only where a bot can read it
+  const hasBots = selectIsChatWithBot(global, chatId) || selectChatFullInfo(global, chatId)?.botIds?.length;
+  if (!chat || isChatChannel(chat) || !hasBots) return;
+
+  // Media viewer captions have no list thread, so take the message's own
+  const message = threadId === undefined && messageId ? selectChatMessage(global, chatId, messageId) : undefined;
+  const { closeMediaViewer, sendBotCommand } = getActions();
+  closeMediaViewer();
+  sendBotCommand({
+    command: e.currentTarget.innerText,
+    chatId,
+    threadId: threadId ?? (message ? selectThreadIdFromMessage(global, message) : MAIN_THREAD_ID),
+  });
 }
 
-function handleHashtagClick(hashtag?: string, username?: string) {
+export function handleHashtagClick(hashtag?: string, username?: string) {
   if (!hashtag) return;
   if (username) {
     getActions().openChatByUsername({

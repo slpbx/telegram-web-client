@@ -11,15 +11,14 @@ import useLastCallback from '../../../hooks/useLastCallback.ts';
 import InteractiveSparkles from '../../common/InteractiveSparkles';
 import StickerView from '../../common/StickerView';
 import WalletDiamond from '../wallet/WalletDiamond';
-import SpeedingDiamond from './SpeedingDiamond.tsx';
 import SwayingStar from './SwayingStar.tsx';
 
 import styles from './ParticlesHeader.module.scss';
 
-import Cocoon from '../../../assets/cocoon.webp';
+import Cocoon from '../../../assets/cocoon.avif';
 
 interface OwnProps {
-  model: 'swaying-star' | 'speeding-diamond' | 'diamond-3d' | 'ai-egg' | 'sticker';
+  model: 'swaying-star' | 'diamond-3d' | 'ai-egg' | 'sticker';
   sticker?: ApiSticker;
   color: 'purple' | 'gold' | 'blue';
   title: TeactNode;
@@ -27,6 +26,7 @@ interface OwnProps {
   isDisabled?: boolean;
   className?: string;
   modelClassName?: string;
+  titleClassName?: string;
 }
 
 const GIFT_STICKER_SIZE = 8 * REM;
@@ -45,6 +45,7 @@ function ParticlesHeader({
   isDisabled,
   className,
   modelClassName,
+  titleClassName,
 }: OwnProps) {
   const stickerRef = useRef<HTMLDivElement>();
   const triggerSparklesRef = useRef<(() => void) | undefined>();
@@ -84,8 +85,6 @@ function ParticlesHeader({
           draggable={false}
           onMouseMove={handleMouseMove}
         />
-      ) : model === 'speeding-diamond' ? (
-        <SpeedingDiamond className={modelClassName} onMouseMove={handleMouseMove} />
       ) : model === 'diamond-3d' ? (
         <div className={buildClassName(styles.diamond3d, modelClassName)} onMouseMove={handleMouseMove}>
           <WalletDiamond size={DIAMOND_3D_SIZE} />
@@ -107,7 +106,7 @@ function ParticlesHeader({
         </div>
       )}
 
-      <h2 className={styles.title}>
+      <h2 className={buildClassName(styles.title, titleClassName)}>
         {title}
       </h2>
 

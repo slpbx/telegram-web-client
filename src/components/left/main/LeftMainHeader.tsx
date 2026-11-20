@@ -1,4 +1,3 @@
-import type { FC } from '../../../lib/teact/teact';
 import {
   memo, useEffect, useMemo,
 } from '../../../lib/teact/teact';
@@ -18,17 +17,17 @@ import {
 } from '../../../global/selectors';
 import { selectSharedSettings } from '../../../global/selectors/sharedState';
 import { IS_TAURI } from '../../../util/browser/globalEnvironment';
-import { IS_APP, IS_MAC_OS } from '../../../util/browser/windowEnvironment';
+import { IS_MAC_OS } from '../../../util/browser/windowEnvironment';
 import buildClassName from '../../../util/buildClassName';
 import captureEscKeyListener from '../../../util/captureEscKeyListener';
-import { formatDateToString } from '../../../util/dates/oldDateFormat';
+import { formatDateTime, secondsToDate } from '../../../util/localization/dateFormat';
 
 import useAppLayout from '../../../hooks/useAppLayout';
 import useConnectionStatus from '../../../hooks/useConnectionStatus';
-import { useHotkeys } from '../../../hooks/useHotkeys';
+import useKeyboardShortcutHint from '../../../hooks/useKeyboardShortcutHint';
+import useKeyboardShortcuts from '../../../hooks/useKeyboardShortcuts';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
-import useOldLang from '../../../hooks/useOldLang';
 
 import Icon from '../../common/icons/Icon';
 import MainMenuDropdown from '../../common/MainMenuDropdown';
@@ -108,7 +107,6 @@ const LeftMainHeader = ({
     closeForumPanel,
   } = getActions();
 
-  const oldLang = useOldLang();
   const lang = useLang();
   const { isMobile } = useAppLayout();
 
@@ -119,9 +117,9 @@ const LeftMainHeader = ({
 
   const selectedSearchDate = useMemo(() => {
     return searchDate
-      ? formatDateToString(new Date(searchDate * 1000))
+      ? formatDateTime(lang, secondsToDate(searchDate), { date: 'short' })
       : undefined;
-  }, [searchDate]);
+  }, [lang, searchDate]);
 
   const { connectionStatus, connectionStatusText, connectionStatusPosition } = useConnectionStatus(
     lang,
@@ -133,7 +131,6 @@ const LeftMainHeader = ({
   );
 
   const handleLockScreenHotkey = useLastCallback((e: KeyboardEvent) => {
-    e.preventDefault();
     e.stopPropagation();
     if (hasPasscode) {
       lockScreen();
@@ -146,15 +143,14 @@ const LeftMainHeader = ({
     closeForumPanel();
   });
 
-  useHotkeys(useMemo(() => (canSetPasscode ? {
-    'Ctrl+Shift+L': handleLockScreenHotkey,
-    'Alt+Shift+L': handleLockScreenHotkey,
-    'Meta+Shift+L': handleLockScreenHotkey,
-    ...(IS_APP && { 'Mod+L': handleLockScreenHotkey }),
+  useKeyboardShortcuts(useMemo(() => (canSetPasscode ? {
+    lockScreen: handleLockScreenHotkey,
   } : undefined), [canSetPasscode]));
 
-  const MainButton: FC<{ onTrigger: () => void; isOpen?: boolean }> = useMemo(() => {
-    return ({ onTrigger, isOpen }) => (
+  const lockScreenLabel = useKeyboardShortcutHint(lang('ShortcutsControllerOthersLockByPasscode'), 'lockScreen');
+
+  const MainButton = useMemo(() => {
+    return ({ onTrigger, isOpen }: { onTrigger: () => void; isOpen?: boolean }) => (
       <Button
         round
         ripple={hasMenu && !isMobile}
@@ -294,7 +290,7 @@ const LeftMainHeader = ({
             ripple={!isMobile}
             size="smaller"
             color="translucent"
-            ariaLabel={`${oldLang('ShortcutsController.Others.LockByPasscode')} (Ctrl+Shift+L)`}
+            ariaLabel={lockScreenLabel}
             onClick={handleLockScreen}
             className={buildClassName(!isCurrentUserPremium && 'extra-spacing')}
             iconName="unlock"

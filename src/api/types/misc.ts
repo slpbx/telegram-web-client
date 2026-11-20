@@ -1,6 +1,7 @@
 import type { CallbackAction } from '../../global/types';
 import type { IconName } from '../../types/icons';
-import type { LangFnParameters, RegularLangFnParameters } from '../../util/localization';
+import type { MediaEditState, VideoProcessingParams, VideoQualityLevel } from '../../types/mediaEditor';
+import type { AdvancedLangFnParameters, RegularLangFnParameters } from '../../util/localization';
 import type {
   ApiContact,
   ApiDocument,
@@ -8,6 +9,7 @@ import type {
   ApiMessageEntity,
   ApiPhoto,
   ApiReaction,
+  ApiSticker,
   ApiVideo,
 } from './messages';
 import type { ApiPremiumSection } from './payments';
@@ -25,7 +27,6 @@ export interface ApiInitialArgs {
   webAuthToken?: string;
   webAuthUserId?: string;
   dcId?: number;
-  mockScenario?: string;
   shouldAllowHttpTransport?: boolean;
   shouldForceHttpTransport?: boolean;
   shouldDebugExportedSenders?: boolean;
@@ -34,6 +35,12 @@ export interface ApiInitialArgs {
   accountIds?: string[];
   hasPasskeySupport?: boolean;
 }
+
+export type ApiAccountConnection = Pick<ApiInitialArgs,
+  'platform' | 'langCode' | 'shouldAllowHttpTransport' | 'shouldForceHttpTransport'
+> & {
+  sessionData: ApiSessionData;
+};
 
 export type ApiPasskeyOption = {
   publicKey: PublicKeyCredentialRequestOptionsJSON;
@@ -88,8 +95,26 @@ export interface ApiAttachment {
   ttlSeconds?: number;
   isRoundVideo?: boolean;
   shouldSendInHighQuality?: boolean;
+  editState?: MediaEditState;
+  videoProcessing?: VideoProcessingParams;
+  videoQualityLevel?: VideoQualityLevel;
+  shouldSendAsGif?: true;
+  attachedStickers?: ApiSticker[];
+  isFromMessageMedia?: true;
+  sourceBlobUrl?: string;
+  videoCover?: {
+    blobUrl: string;
+    width: number;
+    height: number;
+  };
 
   gif?: ApiVideo;
+}
+
+export interface ApiAvatarUpload {
+  file: File;
+  video?: File;
+  videoStartTs?: number;
 }
 
 export interface ApiWallpaperSettings {
@@ -114,6 +139,31 @@ export interface ApiWallpaper {
   isDefault?: boolean;
   settings?: ApiWallpaperSettings;
 }
+
+export type ApiBaseTheme = 'classic' | 'day' | 'night' | 'tinted';
+
+export interface ApiThemeSettings {
+  baseTheme: ApiBaseTheme;
+  accentColor: string;
+  outgoingColors?: string[];
+  areOutgoingColorsAnimated?: boolean;
+  outboxAccentColor?: string;
+  wallpaper?: ApiWallpaper;
+}
+
+export interface ApiChatTheme {
+  emoticon: string;
+  isDefault?: boolean;
+  settings: ApiThemeSettings[];
+}
+
+export type ApiPeerTheme = {
+  type: 'emoticon';
+  emoticon: string;
+} | {
+  type: 'gift';
+  settings: ApiThemeSettings[];
+};
 
 export interface ApiSession {
   hash: string;
@@ -150,6 +200,11 @@ export interface ApiWebSession {
 export interface ApiSessionData {
   mainDcId: number;
   keys: Record<number, string>;
+  authKeyCreatedAt?: Record<number, number>;
+  tempAuthKey?: {
+    key: string;
+    expiresAt: number;
+  };
   isTest?: true;
 }
 
@@ -157,9 +212,9 @@ export type ApiNotification = {
   localId: string;
   containerSelector?: string;
   type?: 'paidMessage' | undefined;
-  title?: string | LangFnParameters;
+  title?: string | AdvancedLangFnParameters;
   cacheBreaker?: string;
-  actionText?: string | RegularLangFnParameters;
+  actionText?: string | AdvancedLangFnParameters;
   action?: CallbackAction | CallbackAction[];
   className?: string;
   duration?: number;
@@ -173,7 +228,7 @@ export type ApiNotification = {
   message: string;
   messageEntities?: ApiMessageEntity[];
 } | {
-  message: LangFnParameters;
+  message: AdvancedLangFnParameters;
   messageEntities?: undefined;
 });
 
@@ -183,6 +238,7 @@ export type ApiDialogError = {
 
 export type ApiDialogMessage = {
   type: 'message';
+  title?: string;
   text: ApiFormattedText;
 };
 
@@ -193,7 +249,8 @@ export type ApiDialogContact = {
 
 export type ApiDialogLocalizedMessage = {
   type: 'localized';
-  text: LangFnParameters;
+  title?: RegularLangFnParameters;
+  text: AdvancedLangFnParameters;
 };
 
 export type ApiDialog = ApiDialogError | ApiDialogMessage | ApiDialogContact | ApiDialogLocalizedMessage;
@@ -209,7 +266,7 @@ export type ApiError = {
 
 export type ApiFieldError = {
   field: string;
-  message: string;
+  messageKey: RegularLangFnParameters;
 };
 
 export type ApiExportedInvite = {
@@ -279,6 +336,7 @@ export interface ApiAppConfig {
   urlAuthDomains: string[];
   whitelistedDomains: string[];
   webAppAllowedProtocols: string[];
+  areWidgetsDisabled?: boolean;
   premiumInvoiceSlug?: string;
   premiumBotUsername: string;
   isPremiumPurchaseBlocked: boolean;
@@ -338,17 +396,20 @@ export interface ApiAppConfig {
   starsSuggestedPostFutureMin: number;
   noForwardsRequestExpirePeriod: number;
   tonSuggestedPostCommissionPermille: number;
-  tonSuggestedPostAmountMax: number;
-  tonSuggestedPostAmountMin: number;
-  tonStargiftResaleAmountMax?: number;
-  tonStargiftResaleAmountMin?: number;
+  tonSuggestedPostAmountMax: bigint;
+  tonSuggestedPostAmountMin: bigint;
+  tonStargiftResaleAmountMax?: bigint;
+  tonStargiftResaleAmountMin?: bigint;
   tonStargiftResaleCommissionPermille?: number;
   tonUsdRate?: number;
   tonTopupUrl: string;
   isWalletAvailable?: boolean;
   // Transfers below this are hidden from the wallet history
-  walletTransferMinNanos?: number;
+  walletTransferMinNanos?: bigint;
   walletGaslessDailyTransfers?: number;
+  // Collection slugs, such as `PlushPepe`, whose gifts can color the wallet card
+  walletCardBackgroundCollections?: string[];
+  oldWalletBotUsername?: string;
   pollMaxAnswers: number;
   pollClosePeriodMax: number;
   pollCountriesMax: number;
@@ -356,6 +417,7 @@ export interface ApiAppConfig {
   todoItemsMax: number;
   todoTitleLengthMax: number;
   todoItemLengthMax: number;
+  quoteLengthMax: number;
   ignoreRestrictionReasons?: string[];
   needAgeVideoVerification?: boolean;
   verifyAgeBotUsername?: string;
@@ -376,6 +438,7 @@ export interface ApiAppConfig {
   aiComposeToneExamplesNum?: number;
   aiComposeToneTitleLengthMax?: number;
   aiComposeTonePromptLengthMax?: number;
+  botAllowedSuffixes?: string[];
 }
 
 export interface ApiConfig {
@@ -486,7 +549,7 @@ export type ApiUrlAuthResult =
 export interface ApiCollectibleInfo {
   amount: number;
   currency: string;
-  cryptoAmount: number;
+  cryptoAmount: bigint;
   cryptoCurrency: string;
   purchaseDate: number;
   url: string;
@@ -510,17 +573,18 @@ export type ApiLimitType =
   | 'savedDialogsPinned'
   | 'maxReactions'
   | 'moreAccounts'
-  | 'aiComposeToneSaved';
+  | 'aiComposeToneSaved'
+  | 'botsCreate';
 
 export type ApiLimitTypeWithModal = Exclude<ApiLimitType, (
   'messageLength' | 'captionLength' | 'aboutLength' | 'stickersFaved' | 'savedGifs' | 'recommendedChannels'
   | 'moreAccounts'
-  | 'maxReactions' | 'aiComposeToneSaved'
+  | 'maxReactions' | 'aiComposeToneSaved' | 'botsCreate'
 )>;
 
 export type ApiLimitTypeForPromo = Exclude<ApiLimitType,
   'uploadMaxFileparts' | 'messageLength' | 'chatlistInvites' | 'chatlistJoined' | 'savedDialogsPinned'
-  | 'maxReactions' | 'aiComposeToneSaved'
+  | 'maxReactions' | 'aiComposeToneSaved' | 'botsCreate'
 >;
 
 export type ApiPeerNotifySettings = {

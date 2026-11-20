@@ -3,7 +3,6 @@ import type { ActionReturnType } from '../../types';
 
 import { STARS_CURRENCY_CODE } from '../../../config';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
-import * as langProvider from '../../../util/oldLangProvider';
 import { addTabStateResetterAction } from '../../helpers/meta';
 import { getPrizeStarsTransactionFromGiveaway, getStarsTransactionFromGift } from '../../helpers/payments';
 import { addActionHandler, setGlobal } from '../../index';
@@ -12,6 +11,7 @@ import { removeGiftAuction } from '../../reducers/gifts';
 import { updateTabState } from '../../reducers/tabs';
 import {
   selectChatMessage, selectIsCurrentUserFrozen, selectShouldRemoveGiftAuction, selectStarsPayment, selectTabState,
+  selectWalletAddress,
 } from '../../selectors';
 
 function buildShortSavedGift(gift: ApiStarGiftUnique, fromId?: string): ApiSavedStarGift {
@@ -119,6 +119,7 @@ addActionHandler('openStarsBalanceModal', (global, actions, payload): ActionRetu
     topup,
     shouldIgnoreBalance,
     currency = STARS_CURRENCY_CODE,
+    shouldReturnToWallet,
     tabId = getCurrentTabId(),
   } = payload || {};
 
@@ -126,8 +127,11 @@ addActionHandler('openStarsBalanceModal', (global, actions, payload): ActionRetu
 
   if (!shouldIgnoreBalance && starBalance && topup && topup.balanceNeeded <= starBalance.amount) {
     actions.showNotification({
-      message: langProvider.oldTranslate('StarsTopupLinkEnough'),
-      actionText: langProvider.oldTranslate('StarsTopupLinkTopupAnyway'),
+      message: {
+        key: 'StarsTopupLinkEnough',
+        options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+      },
+      actionText: { key: 'StarsTopupLinkTopupAnyway' },
       action: {
         action: 'openStarsBalanceModal',
         payload: { topup, shouldIgnoreBalance: true, tabId },
@@ -150,6 +154,7 @@ addActionHandler('openStarsBalanceModal', (global, actions, payload): ActionRetu
       originGift,
       topup,
       currency,
+      shouldReturnToWallet,
     },
   }, tabId);
 });
@@ -259,6 +264,7 @@ addActionHandler('openGiftInfoModal', (global, actions, payload): ActionReturnTy
 
   const peerId = 'peerId' in payload ? payload.peerId : undefined;
   const recipientId = 'recipientId' in payload ? payload.recipientId : undefined;
+  const isFromMessage = 'isFromMessage' in payload ? payload.isFromMessage : undefined;
 
   return updateTabState(global, {
     giftInfoModal: {
@@ -266,6 +272,7 @@ addActionHandler('openGiftInfoModal', (global, actions, payload): ActionReturnTy
       gift,
       recipientId,
       craftSlotIndex,
+      isFromMessage,
     },
   }, tabId);
 });
@@ -540,6 +547,53 @@ addActionHandler('openGiftWithdrawModal', (global, actions, payload): ActionRetu
 });
 
 addTabStateResetterAction('closeGiftWithdrawModal', 'giftWithdrawModal');
+
+addActionHandler('openGiftMoveToWalletModal', (global, actions, payload): ActionReturnType => {
+  const { gift, tabId = getCurrentTabId() } = payload;
+
+  // The dialog shows the address when there is one: without a wallet the server creates it during the move
+  if (!selectWalletAddress(global)) {
+    actions.loadWalletState();
+  }
+  actions.loadPasswordInfo();
+
+  return updateTabState(global, {
+    giftMoveToWalletModal: {
+      gift,
+    },
+  }, tabId);
+});
+
+addTabStateResetterAction('closeGiftMoveToWalletModal', 'giftMoveToWalletModal');
+
+addActionHandler('closeGiftMoveToWalletPasswordStep', (global, actions, payload): ActionReturnType => {
+  const { tabId = getCurrentTabId() } = payload || {};
+  const giftMoveToWalletModal = selectTabState(global, tabId).giftMoveToWalletModal;
+  if (!giftMoveToWalletModal) return undefined;
+
+  return updateTabState(global, {
+    giftMoveToWalletModal: {
+      ...giftMoveToWalletModal,
+      isPasswordStep: undefined,
+      errorKey: undefined,
+      passwordErrorKey: undefined,
+    },
+  }, tabId);
+});
+
+addActionHandler('clearGiftMoveToWalletError', (global, actions, payload): ActionReturnType => {
+  const { tabId = getCurrentTabId() } = payload || {};
+  const giftMoveToWalletModal = selectTabState(global, tabId).giftMoveToWalletModal;
+  if (!giftMoveToWalletModal) return undefined;
+
+  return updateTabState(global, {
+    giftMoveToWalletModal: {
+      ...giftMoveToWalletModal,
+      errorKey: undefined,
+      passwordErrorKey: undefined,
+    },
+  }, tabId);
+});
 
 addActionHandler('openGiftStatusInfoModal', (global, actions, payload): ActionReturnType => {
   const { emojiStatus, tabId = getCurrentTabId() } = payload || {};

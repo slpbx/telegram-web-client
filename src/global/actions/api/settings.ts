@@ -1,6 +1,8 @@
-import type { ApiPrivacySettings, ApiUsername } from '../../../api/types';
+import type { ApiError, ApiPrivacySettings, ApiUsername } from '../../../api/types';
+import type { ThemeKey } from '../../../types';
 import type { ActionReturnType } from '../../types';
 import {
+  LeftColumnContent,
   ProfileEditProgress,
   SettingsScreens,
   UPLOADING_WALLPAPER_SLUG,
@@ -9,29 +11,41 @@ import {
 import {
   APP_CONFIG_REFETCH_INTERVAL,
   COUNTRIES_WITH_12H_TIME_FORMAT,
+  LANG_PACK,
   MUTE_INDEFINITE_TIMESTAMP,
   UNMUTE_TIMESTAMP,
 } from '../../../config';
 import { signalUnknownPasskey, toCredentialCreationOptions } from '../../../util/browser/passkeys';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
 import { buildCollectionByKey } from '../../../util/iteratees';
-import { requestPermission, subscribe, unsubscribe } from '../../../util/notifications';
+import { changeLanguage, getTranslationFn } from '../../../util/localization';
+import { requestPermission, subscribe } from '../../../util/notifications';
+import {
+  reconcilePushNotifications, suspendPushForPasscode, unregisterPushAccount,
+} from '../../../util/pushNotifications';
 import requestActionTimeout from '../../../util/requestActionTimeout';
 import { getServerTime } from '../../../util/serverTime';
+import { runSettingsAction } from '../../../util/settingsActions';
+import { resolveSettingsLink } from '../../../util/settingsLinks';
+import { getChatThemeEntry, RESET_WALLPAPER_SETTINGS } from '../../../util/wallpaper';
 import { callApi } from '../../../api/gramjs';
 import { buildApiInputPrivacyRules } from '../../helpers';
 import { addActionHandler, getGlobal, getPromiseActions, setGlobal } from '../../index';
 import {
   addBlockedUser, addNotifyExceptions, deletePeerPhoto,
   removeBlockedUser, replacePersonalChannelIds, replaceSettings, updateChat,
-  updateNotifyDefaults, updateSharedSettings, updateUser, updateUserFullInfo,
+  updateNotifyDefaults, updateSharedSettings, updateThemeSettings, updateUser, updateUserFullInfo,
 } from '../../reducers';
 import { updateTabState } from '../../reducers/tabs';
 import {
-  selectChat, selectIsCurrentUserFrozen,
+  selectChat, selectCurrentMessageList, selectIsCurrentUserFrozen,
+  selectLanguageCode,
   selectTabState, selectUser,
 } from '../../selectors';
 import { selectSharedSettings } from '../../selectors/sharedState';
+
+let languageSelectionRequestId = 0;
+let languageModalRequestId = 0;
 
 addActionHandler('updateProfile', async (global, actions, payload): Promise<void> => {
   const {
@@ -52,7 +66,7 @@ addActionHandler('updateProfile', async (global, actions, payload): Promise<void
   setGlobal(global);
 
   if (photo) {
-    await callApi('uploadProfilePhoto', photo);
+    await callApi('uploadProfilePhoto', { photo });
   }
 
   if (firstName || lastName || about) {
@@ -223,6 +237,49 @@ addActionHandler('loadWallpapers', async (global): Promise<void> => {
     },
   };
   setGlobal(global);
+});
+
+addActionHandler('loadChatThemes', async (global): Promise<void> => {
+  const result = await callApi('fetchChatThemes');
+  if (!result) {
+    return;
+  }
+
+  global = getGlobal();
+  global = {
+    ...global,
+    settings: {
+      ...global.settings,
+      chatThemes: result.chatThemes,
+    },
+  };
+  CHAT_THEME_KEYS.forEach((theme) => {
+    const emoticon = selectSharedSettings(global).themes[theme]?.chatThemeEmoticon;
+    const chatTheme = result.chatThemes.find((entry) => entry.emoticon === emoticon);
+    global = updateThemeSettings(global, theme, {
+      chatThemeEmoticon: chatTheme?.emoticon,
+      serverThemeSettings: chatTheme && getChatThemeEntry(chatTheme.settings, theme === 'dark'),
+    });
+  });
+  setGlobal(global);
+});
+
+const CHAT_THEME_KEYS: ThemeKey[] = ['light', 'dark'];
+
+addActionHandler('applyChatTheme', (global, actions, { emoticon, tabId = getCurrentTabId() }): ActionReturnType => {
+  const chatTheme = global.settings.chatThemes?.find((theme) => theme.emoticon === emoticon);
+  if (emoticon && !chatTheme) return global;
+
+  CHAT_THEME_KEYS.forEach((theme) => {
+    global = updateThemeSettings(global, theme, {
+      ...RESET_WALLPAPER_SETTINGS,
+      chatThemeEmoticon: emoticon,
+      serverThemeSettings: chatTheme && getChatThemeEntry(chatTheme.settings, theme === 'dark'),
+    });
+  });
+  return updateTabState(global, {
+    globalThemePreviewChatId: selectCurrentMessageList(global, tabId)?.chatId,
+  }, tabId);
 });
 
 addActionHandler('uploadWallpaper', async (global, actions, payload): Promise<void> => {
@@ -397,7 +454,13 @@ addActionHandler('updateWebNotificationSettings', async (global, actions, payloa
     await subscribe();
   }
   if (oldSettings.hasPushNotifications && !hasPushNotifications) {
-    await unsubscribe();
+    await unregisterPushAccount();
+  }
+  if (oldSettings.shouldShowPushPreviewsWhenLocked !== global.settings.byKey.shouldShowPushPreviewsWhenLocked) {
+    if (global.passcode.hasPasscode && !global.settings.byKey.shouldShowPushPreviewsWhenLocked) {
+      await suspendPushForPasscode(true);
+    }
+    await reconcilePushNotifications();
   }
   if (!oldSettings.hasWebNotifications && hasWebNotifications) {
     const isGranted = await requestPermission();
@@ -430,6 +493,65 @@ addActionHandler('loadLanguages', async (global): Promise<void> => {
 
   global = getGlobal();
   global = updateSharedSettings(global, { languages: result });
+  setGlobal(global);
+});
+
+addActionHandler('openLanguageModal', async (global, actions, payload): Promise<void> => {
+  const { langCode, tabId = getCurrentTabId() } = payload;
+  const requestId = ++languageModalRequestId;
+  const modal = { langCode, isLoading: true, requestId };
+  global = updateTabState(global, { languageModal: modal }, tabId);
+  setGlobal(global);
+
+  let language;
+  let error: 'unsupported' | 'failed' | undefined;
+  try {
+    language = await callApi('fetchLanguage', { langPack: LANG_PACK, langCode });
+    if (!language) error = 'failed';
+  } catch (err) {
+    error = ['LANG_CODE_NOT_SUPPORTED', 'LANG_CODE_INVALID'].includes((err as ApiError).message)
+      ? 'unsupported' : 'failed';
+  }
+
+  global = getGlobal();
+  if (selectTabState(global, tabId).languageModal?.requestId !== requestId) return;
+  global = updateTabState(global, { languageModal: { requestId, langCode, language, error } }, tabId);
+  setGlobal(global);
+});
+
+addActionHandler('applyLanguage', async (global, actions, payload): Promise<void> => {
+  const { language, tabId = getCurrentTabId() } = payload;
+  if (language.stringsCount === 0) return;
+  const requestId = ++languageSelectionRequestId;
+
+  const modal = selectTabState(global, tabId).languageModal;
+  const applyingModal = modal?.language?.langCode === language.langCode
+    ? { ...modal, isApplying: true } : undefined;
+  if (applyingModal) {
+    global = updateTabState(global, { languageModal: applyingModal }, tabId);
+    setGlobal(global);
+  }
+
+  const hasChanged = await changeLanguage(language);
+  global = getGlobal();
+  if (hasChanged && getTranslationFn().rawCode === language.langCode) {
+    const settings = selectSharedSettings(global);
+    const appliedLanguage = getTranslationFn().languageInfo!;
+    global = updateSharedSettings(global, {
+      language: language.langCode,
+      customLanguages: !language.isOfficial
+        ? [appliedLanguage, ...settings.customLanguages?.filter(({ langCode }) => langCode !== language.langCode) || []]
+        : settings.customLanguages,
+    });
+  } else if (requestId === languageSelectionRequestId) {
+    actions.showNotification({ message: { key: 'LanguageLoadFailed' }, tabId });
+  }
+
+  if (applyingModal && selectTabState(global, tabId).languageModal?.requestId === applyingModal.requestId) {
+    global = updateTabState(global, {
+      languageModal: hasChanged ? undefined : { ...applyingModal, isApplying: undefined },
+    }, tabId);
+  }
   setGlobal(global);
 });
 
@@ -652,7 +774,7 @@ addActionHandler('updateContentSettings', async (global, actions, payload): Prom
 
 addActionHandler('loadCountryList', async (global, actions, payload): Promise<void> => {
   let { langCode } = payload;
-  if (!langCode) langCode = selectSharedSettings(global).language;
+  if (!langCode) langCode = selectLanguageCode(global);
 
   const countryList = await callApi('fetchCountryList', { langCode });
   if (!countryList) return;
@@ -784,6 +906,21 @@ addActionHandler('loadTimezones', async (global): Promise<void> => {
     ...global,
     timezones: {
       byId: buildCollectionByKey(result.timezones, 'id'),
+      hash: result.hash,
+    },
+  };
+  setGlobal(global);
+});
+
+addActionHandler('loadShareThemeBackdrops', async (global): Promise<void> => {
+  const result = await callApi('fetchShareThemeBackdrops', global.shareThemeBackdrops?.hash);
+  if (!result) return;
+
+  global = getGlobal();
+  global = {
+    ...global,
+    shareThemeBackdrops: {
+      list: result.backdrops,
       hash: result.hash,
     },
   };
@@ -1069,4 +1206,54 @@ addActionHandler('deletePasskey', async (global, actions, payload): Promise<void
   if (isDeleted) signalUnknownPasskey(id);
 
   actions.loadPasskeys();
+});
+
+addActionHandler('loadNestedSettingsData', async (global): Promise<void> => {
+  const {
+    loadPasswordInfo, loadAuthorizations, loadBlockedUsers, loadWebAuthorizations, loadPasskeys, loadDefaultHistoryTtl,
+    loadGlobalPrivacySettings,
+  } = getPromiseActions();
+
+  const requests = [loadPasswordInfo(), loadAuthorizations()];
+  if (!selectIsCurrentUserFrozen(global)) {
+    requests.push(
+      loadBlockedUsers(), loadWebAuthorizations(), loadPasskeys(), loadDefaultHistoryTtl(),
+      loadGlobalPrivacySettings(),
+    );
+  }
+
+  await Promise.all(requests);
+});
+
+addActionHandler('openSettingsLink', async (global, actions, payload): Promise<void> => {
+  const { path, tabId = getCurrentTabId() } = payload;
+
+  const target = resolveSettingsLink(global, path);
+  if (target?.action) {
+    runSettingsAction(target.action, tabId);
+    return;
+  }
+
+  const openedScreen = target ? target.screen : selectTabState(global, tabId).leftColumn.settingsScreen;
+  if (target) {
+    actions.openSettingsScreen({ screen: target.screen, highlight: target.highlight, tabId });
+  } else {
+    actions.openLeftColumnContent({ contentKey: LeftColumnContent.Settings, tabId });
+  }
+
+  await getPromiseActions().loadNestedSettingsData();
+
+  global = getGlobal();
+  const { contentKey, settingsScreen } = selectTabState(global, tabId).leftColumn;
+  if (contentKey !== LeftColumnContent.Settings || settingsScreen !== openedScreen) return;
+
+  const loadedTarget = resolveSettingsLink(global, path);
+  if (loadedTarget?.action) {
+    runSettingsAction(loadedTarget.action, tabId);
+    return;
+  }
+
+  if (!loadedTarget || loadedTarget.screen === openedScreen) return;
+
+  actions.openSettingsScreen({ screen: loadedTarget.screen, highlight: loadedTarget.highlight, tabId });
 });

@@ -11,7 +11,6 @@ import VoiceMini from '../../../assets/tgs/calls/VoiceMini.tgs';
 import VoiceMuted from '../../../assets/tgs/calls/VoiceMuted.tgs';
 import VoiceOutlined from '../../../assets/tgs/calls/VoiceOutlined.tgs';
 import CraftProgress from '../../../assets/tgs/CraftProgress.tgs';
-import Diamond from '../../../assets/tgs/Diamond.tgs';
 import DuckNothingFound from '../../../assets/tgs/DuckNothingFound.tgs';
 import Flame from '../../../assets/tgs/general/Flame.tgs';
 import Fragment from '../../../assets/tgs/general/Fragment.tgs';
@@ -53,15 +52,18 @@ import WritingPreview from '../../../assets/tgs-previews/message/Writing.svg';
 import PausePreview from '../../../assets/tgs-previews/Pause.svg';
 import PlayPreview from '../../../assets/tgs-previews/Play.svg';
 import SearchPreview from '../../../assets/tgs-previews/Search.svg';
-import HandStopPreview from '../../../assets/tgs-previews/settings/HandStopPreview.png';
+import HandStopPreview from '../../../assets/tgs-previews/settings/HandStop.avif';
+import LockPreview from '../../../assets/tgs-previews/settings/Lock.avif';
 import PasskeysPreview from '../../../assets/tgs-previews/settings/Passkeys.svg';
 import BlueDiamondPreview from '../../../assets/tgs-previews/wallet/BlueDiamond.svg';
 import BlueDiamond3dPreview from '../../../assets/tgs-previews/wallet/BlueDiamond3d.webp';
 import GramPreview from '../../../assets/tgs-previews/wallet/Gram.svg';
 import Gram3dPreview from '../../../assets/tgs-previews/wallet/Gram3d.webp';
+import WhiteDiamond3dPreview from '../../../assets/tgs-previews/wallet/WhiteDiamond3d.webp';
 
 export const LOCAL_TGS_PREVIEW_URLS = {
   HandStop: HandStopPreview,
+  Lock: LockPreview,
   PlayPause: PlayPreview,
   PlayPausePaused: PausePreview,
   BrokenGift: BrokenGiftPreview,
@@ -74,6 +76,8 @@ export const LOCAL_TGS_PREVIEW_URLS = {
   BlueDiamond3d: BlueDiamond3dPreview,
   Gram: GramPreview,
   Gram3d: Gram3dPreview,
+  // The first frame of the white 3D diamond on the wallet card
+  WhiteDiamond3d: WhiteDiamond3dPreview,
 };
 
 export const LOCAL_TGS_URLS = {
@@ -116,7 +120,6 @@ export const LOCAL_TGS_URLS = {
   BannedDuck,
   BrokenGift,
   CraftProgress,
-  Diamond,
   Search,
   DuckNothingFound,
   Passkeys,

@@ -36,7 +36,7 @@
 }
 
 .phone, .description, .link, .miniapp, .notifications, .location, .note, .savedMessages, .botEmojiStatus,
-.botLocation, .subscribers {
+.botLocation, .botCamera, .botMicrophone, .subscribers {
   @include mixins.with-vt-type('chatExtra');
 }
 
@@ -54,6 +54,15 @@
   padding-inline: 1.25rem;
 
   @include mixins.with-vt-type('chatExtra');
+}
+
+.botManager {
+  @include mixins.with-vt-type('chatExtra');
+}
+
+.botManagerIcon {
+  margin-inline-end: 0.25rem;
+  vertical-align: -0.125rem;
 }
 
 .botVerificationIcon {

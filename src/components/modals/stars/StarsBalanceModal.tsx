@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from '@teact';
+import { setExtraStyles, toggleExtraClass } from '@teact/teact-dom';
 import { getActions, getGlobal, withGlobal } from '../../../global';
 
 import type { ApiStarTopupOption } from '../../../api/types';
@@ -6,17 +7,15 @@ import type { GlobalState, TabState } from '../../../global/types';
 import type { AnimationLevel } from '../../../types';
 import type { RegularLangKey } from '../../../types/language';
 
-import {
-  PAID_MESSAGES_PURPOSE,
-  STARS_CURRENCY_CODE,
-  TON_CURRENCY_CODE,
-} from '../../../config';
+import { PAID_MESSAGES_PURPOSE, STARS_CURRENCY_CODE, TON_CURRENCY_CODE } from '../../../config';
+import { requestMutation } from '../../../lib/fasterdom/fasterdom';
 import { getChatTitle, getUserFullName } from '../../../global/helpers';
 import { getPeerTitle } from '../../../global/helpers/peers';
 import { selectChat, selectIsPremiumPurchaseBlocked, selectUser } from '../../../global/selectors';
 import { selectSharedSettings } from '../../../global/selectors/sharedState.ts';
 import buildClassName from '../../../util/buildClassName';
-import { convertCurrencyFromBaseUnit, convertTonToUsd, formatCurrencyAsString } from '../../../util/formatCurrency';
+import { convertTonFromNanos, convertTonToUsd, formatCurrencyAsString } from '../../../util/formatCurrency';
+import { clamp } from '../../../util/math';
 import { resolveTransitionName } from '../../../util/resolveTransitionName.ts';
 import { REM } from '../../common/helpers/mediaDimensions';
 import renderText from '../../common/helpers/renderText';
@@ -24,25 +23,27 @@ import renderText from '../../common/helpers/renderText';
 import useFlag from '../../../hooks/useFlag';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
-import useOldLang from '../../../hooks/useOldLang';
 
 import GramIcon from '../../common/icons/GramIcon';
 import Icon from '../../common/icons/Icon';
 import SafeLink from '../../common/SafeLink';
 import Button from '../../ui/Button';
 import InfiniteScroll from '../../ui/InfiniteScroll';
-import Modal from '../../ui/Modal';
-import SquareTabList, { type TabWithProperties } from '../../ui/SquareTabList';
+import TabList, { type TabWithProperties } from '../../ui/TabList';
 import Transition from '../../ui/Transition';
 import ParticlesHeader from '../common/ParticlesHeader.tsx';
 import BalanceBlock from './BalanceBlock';
 import StarTopupOptionList from './StarTopupOptionList';
 import StarsSubscriptionItem from './subscription/StarsSubscriptionItem';
 import StarsTransactionItem from './transaction/StarsTransactionItem';
+import Island, { IslandDescription, IslandTitle } from '@gili/layout/Island';
+import Modal, {
+  ModalCloseButton, ModalHeader, ModalHeaderAction, ModalTitle,
+} from '@gili/modal/Modal';
 
 import styles from './StarsBalanceModal.module.scss';
 
-const HEADER_HEIGHT = 3.5 * REM;
+const HEADER_STRIP_FADE_DISTANCE = 1.5 * REM;
 const TRANSACTION_TYPES = ['all', 'inbound', 'outbound'] as const;
 const TRANSACTION_TABS_KEYS: RegularLangKey[] = [
   'StarsTransactionsAll',
@@ -60,34 +61,30 @@ type StateProps = {
   starsBalanceState?: GlobalState['stars'];
   tonBalanceState?: GlobalState['ton'];
   canBuyPremium?: boolean;
-  shouldForceHeight?: boolean;
   tonUsdRate?: number;
-  tonTopupUrl: string;
   animationLevel: AnimationLevel;
 };
 
 const StarsBalanceModal = ({
-  modal, starsBalanceState, tonBalanceState, canBuyPremium, shouldForceHeight, tonUsdRate, tonTopupUrl, animationLevel,
+  modal, starsBalanceState, tonBalanceState, canBuyPremium, tonUsdRate, animationLevel,
 }: OwnProps & StateProps) => {
   const {
     closeStarsBalanceModal, loadStarsTransactions, loadStarsSubscriptions, openStarsGiftingPickerModal, openInvoice,
-    openUrl,
+    openWalletModal,
   } = getActions();
 
-  const currency = modal?.currency || STARS_CURRENCY_CODE;
-  const currentState = currency === TON_CURRENCY_CODE ? tonBalanceState : starsBalanceState;
+  const isTon = modal?.currency === TON_CURRENCY_CODE;
+  const currentState = isTon ? tonBalanceState : starsBalanceState;
   const { balance, history } = currentState || {};
-  const { subscriptions } = (currency === STARS_CURRENCY_CODE && starsBalanceState) || {};
+  const { subscriptions } = (!isTon && starsBalanceState) || {};
 
-  const oldLang = useOldLang();
   const lang = useLang();
 
-  const [isHeaderHidden, setIsHeaderHidden] = useState(true);
-  const [areTabsPinned, pinTabs, unpinTabs] = useFlag(false);
   const [selectedTabIndex, setSelectedTabIndex] = useState(0);
   const [areBuyOptionsShown, showBuyOptions, hideBuyOptions] = useFlag();
 
-  const tabsRef = useRef<HTMLDivElement>();
+  const headerRef = useRef<HTMLDivElement>();
+  const historyRef = useRef<HTMLDivElement>();
 
   const isOpen = Boolean(modal && (starsBalanceState || tonBalanceState));
 
@@ -102,30 +99,35 @@ const StarsBalanceModal = ({
     || originReaction?.amount
     || originGift?.gift.stars
     || topup?.balanceNeeded;
-  const starsNeeded = ongoingTransactionAmount ? ongoingTransactionAmount - (balance?.amount || 0) : undefined;
+  const starsBalanceAmount = balance?.currency === STARS_CURRENCY_CODE ? balance.amount : 0;
+  const starsNeeded = ongoingTransactionAmount ? ongoingTransactionAmount - starsBalanceAmount : undefined;
+  const starsTitle = starsNeeded
+    ? lang('StarsNeededTitle', { count: ongoingTransactionAmount }, { pluralValue: ongoingTransactionAmount! })
+    : lang('TelegramStars');
+  const title = isTon ? lang('GramEarnings') : starsTitle;
   const starsNeededText = useMemo(() => {
     const global = getGlobal();
 
     if (originReaction) {
       const channel = selectChat(global, originReaction.chatId);
       if (!channel) return undefined;
-      return oldLang('StarsNeededTextReactions', getChatTitle(oldLang, channel));
+      return lang('StarsNeededTextReactions', { chat: getChatTitle(lang, channel) });
     }
 
     if (originStarsPayment) {
       const bot = originStarsPayment.form?.botId ? selectUser(global, originStarsPayment.form.botId) : undefined;
       if (!bot) return undefined;
-      return oldLang('StarsNeededText', getUserFullName(bot));
+      return lang('StarsNeededText', { user: getUserFullName(lang, bot) });
     }
 
     if (originGift) {
       const peer = selectUser(global, originGift.peerId);
       if (!peer) return undefined;
-      return oldLang('StarsNeededTextGift', getPeerTitle(lang, peer));
+      return lang('StarsNeededTextGift', { peer: getPeerTitle(lang, peer) });
     }
 
     if (topup?.purpose === SUBSCRIPTION_PURPOSE) {
-      return oldLang('StarsNeededTextLink');
+      return lang('StarsNeededTextLink');
     }
 
     if (topup?.purpose === PAID_MESSAGES_PURPOSE) {
@@ -136,24 +138,11 @@ const StarsBalanceModal = ({
     }
 
     return undefined;
-  }, [originReaction, originStarsPayment, originGift, topup?.purpose, lang, oldLang]);
+  }, [originReaction, originStarsPayment, originGift, topup?.purpose, lang]);
 
-  const shouldShowItems = Boolean(history?.all?.transactions.length && !shouldOpenOnBuy);
+  const hasHistory = Boolean(history?.all?.transactions.length);
+  const shouldShowItems = hasHistory && !shouldOpenOnBuy;
   const shouldSuggestGifting = !shouldOpenOnBuy;
-
-  const modalHeight = useMemo(() => {
-    const transactionCount = history?.all?.transactions.length || 0;
-    if (transactionCount === 1) {
-      return '35.5rem';
-    }
-    if (transactionCount === 2) {
-      return '39.25rem';
-    }
-    if (transactionCount === 3) {
-      return '43rem';
-    }
-    return '45rem';
-  }, [history?.all?.transactions.length]);
 
   const transactionTabs: TabWithProperties[] = useMemo(() => {
     return TRANSACTION_TABS_KEYS.map((key) => ({
@@ -163,10 +152,8 @@ const StarsBalanceModal = ({
 
   useEffect(() => {
     if (!isOpen) {
-      setIsHeaderHidden(true);
       setSelectedTabIndex(0);
       hideBuyOptions();
-      unpinTabs();
     }
   }, [isOpen]);
 
@@ -182,14 +169,10 @@ const StarsBalanceModal = ({
   const tosText = useMemo(() => {
     if (!isOpen) return undefined;
 
-    const text = oldLang('lng_credits_summary_options_about');
-    const parts = text.split('{link}');
-    return [
-      parts[0],
-      <SafeLink url={oldLang('StarsTOSLink')} text={oldLang('lng_credits_summary_options_about_link')} />,
-      parts[1],
-    ];
-  }, [isOpen, oldLang]);
+    return lang('CreditsSummaryOptionsAbout', {
+      link: <SafeLink url={lang('StarsTOSLink')} text={lang('CreditsSummaryOptionsAboutLink')} />,
+    }, { withNodes: true });
+  }, [isOpen, lang]);
 
   const renderStarsHeaderSection = () => {
     return (
@@ -197,108 +180,116 @@ const StarsBalanceModal = ({
         <ParticlesHeader
           model="swaying-star"
           color="gold"
-          title={starsNeeded ? oldLang('StarsNeededTitle', ongoingTransactionAmount) : oldLang('TelegramStars')}
+          title={title}
           description={renderText(
-            starsNeededText || oldLang('TelegramStarsInfo'),
+            starsNeededText || lang('TelegramStarsInfo'),
             ['simple_markdown', 'emoji'],
           )}
           isDisabled={!isOpen}
+          className={styles.particlesHeader}
+          titleClassName={styles.heroTitle}
         />
         {canBuyPremium && !areBuyOptionsShown && (
-          <Button
-            className={styles.starButton}
-            onClick={showBuyOptions}
-            fluid
-          >
-            {oldLang('Star.List.BuyMoreStars')}
+          <Button pill onClick={showBuyOptions}>
+            {lang('StarListBuyMoreStars')}
           </Button>
         )}
         {canBuyPremium && !areBuyOptionsShown && shouldSuggestGifting && (
           <Button
             isText
-            noForcedUpperCase
-            className={styles.starButton}
-            fluid
+            pill
+            className={styles.giftButton}
             onClick={openStarsGiftingPickerModalHandler}
           >
-            {oldLang('TelegramStarsGift')}
+            {lang('TelegramStarsGift')}
           </Button>
         )}
         {areBuyOptionsShown && starsBalanceState?.topupOptions && (
-          <StarTopupOptionList
-            starsNeeded={starsNeeded}
-            options={starsBalanceState.topupOptions}
-            onClick={handleBuyStars}
-          />
+          <Island>
+            <StarTopupOptionList
+              starsNeeded={starsNeeded}
+              options={starsBalanceState.topupOptions}
+              onClick={handleBuyStars}
+            />
+          </Island>
         )}
+        {areBuyOptionsShown && <IslandDescription>{tosText}</IslandDescription>}
       </>
     );
   };
 
   const renderTonHeaderSection = () => {
-    const tonAmount = convertCurrencyFromBaseUnit(balance?.amount || 0, TON_CURRENCY_CODE);
+    const tonNanos = balance?.currency === TON_CURRENCY_CODE ? balance.amount : 0n;
     return (
       <>
         <ParticlesHeader
-          model="speeding-diamond"
+          model="diamond-3d"
           color="blue"
-          title={lang('GramEarnings')}
+          title={title}
           description={lang('GramEarningsText')}
           isDisabled={!isOpen}
+          className={styles.particlesHeader}
+          titleClassName={styles.heroTitle}
         />
-        <div className={styles.tonBalanceContainer}>
-          <div className={styles.tonBalance}>
-            <GramIcon className={styles.tonIconBalance} />
-            {tonAmount}
-          </div>
-          {Boolean(tonUsdRate) && (
-            <span className={styles.tonInUsd}>
-              {`≈ ${formatCurrencyAsString(
-                convertTonToUsd(balance?.amount || 0, tonUsdRate, true),
-                'USD',
-                lang.code,
-              )}`}
-            </span>
-          )}
+        <div className={styles.tonBalance}>
+          <GramIcon className={styles.tonIconBalance} />
+          {convertTonFromNanos(tonNanos)}
         </div>
-        <Button
-          className={styles.topUpButton}
-          onClick={handleTonTopUp}
-          fluid
-        >
-          {lang('ButtonTopUpViaFragment')}
-        </Button>
-
-        {currency === TON_CURRENCY_CODE && (
-          <div className={styles.hint}>
-            {lang('GramEarningsHint')}
+        {Boolean(tonUsdRate) && (
+          <div className={styles.tonInUsd}>
+            {`≈ ${formatCurrencyAsString(
+              convertTonToUsd(tonNanos, tonUsdRate),
+              'USD',
+              lang.code,
+            )}`}
           </div>
         )}
       </>
     );
   };
 
-  function handleScroll(e: React.UIEvent<HTMLDivElement>) {
-    const { scrollTop } = e.currentTarget;
+  const handleScroll = useLastCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const scroller = e.currentTarget;
+    const { scrollTop } = scroller;
+    const heroTitleElement = scroller.querySelector<HTMLElement>(`.${styles.heroTitle}`)!;
+    const headerElement = headerRef.current!;
+    const distance = getCenterY(heroTitleElement) - getCenterY(headerElement);
+    const progress = clamp(scrollTop / (scrollTop + distance), 0, 1);
+    const stripOpacity = clamp(-distance / HEADER_STRIP_FADE_DISTANCE, 0, 1);
+    const isCollapsed = distance <= 0;
 
-    setIsHeaderHidden(scrollTop <= 150);
+    requestMutation(() => {
+      setExtraStyles(heroTitleElement, { '--hero-title-progress': String(progress) });
+      setExtraStyles(headerElement, { '--header-strip-opacity': String(stripOpacity) });
+      toggleExtraClass(heroTitleElement, styles.heroTitleHidden, isCollapsed);
+      toggleExtraClass(headerElement, styles.headerCollapsed, isCollapsed);
+    });
+  });
 
-    if (tabsRef.current) {
-      const { top: tabsTop } = tabsRef.current.getBoundingClientRect();
-      const { top: scrollerTop } = e.currentTarget.getBoundingClientRect();
-      const isPinned = tabsTop - scrollerTop <= HEADER_HEIGHT;
-      if (isPinned) {
-        pinTabs();
-      } else {
-        unpinTabs();
-      }
-    }
-  }
+  // The wallet's native dialog would cover this modal, so the wallet is closed while it is open. When the wallet
+  // opened it, leaving reopens the wallet.
+  const handleClose = useLastCallback(() => {
+    closeStarsBalanceModal();
+
+    if (modal?.shouldReturnToWallet) openWalletModal();
+  });
+
+  const handleSwitchTab = useLastCallback((index: number) => {
+    setSelectedTabIndex(index);
+
+    const historyElement = historyRef.current!;
+    const offset = historyElement.getBoundingClientRect().top - headerRef.current!.getBoundingClientRect().bottom;
+    if (offset >= 0) return;
+
+    requestMutation(() => {
+      historyElement.closest(`.${styles.main}`)!.scrollBy({ top: offset, behavior: 'smooth' });
+    });
+  });
 
   const handleLoadMoreTransactions = useLastCallback(() => {
     loadStarsTransactions({
       type: TRANSACTION_TYPES[selectedTabIndex],
-      isTon: currency === TON_CURRENCY_CODE,
+      isTon,
     });
   });
 
@@ -307,6 +298,7 @@ const StarsBalanceModal = ({
   });
 
   const openStarsGiftingPickerModalHandler = useLastCallback(() => {
+    closeStarsBalanceModal();
     openStarsGiftingPickerModal({});
   });
 
@@ -341,120 +333,126 @@ const StarsBalanceModal = ({
     });
   });
 
-  const handleTonTopUp = useLastCallback(() => {
-    openUrl({ url: tonTopupUrl });
-  });
+  const header = (
+    <ModalHeader ref={headerRef} className={styles.header} noMask>
+      <ModalCloseButton onBack={modal?.shouldReturnToWallet ? handleClose : undefined} />
+      <ModalTitle>
+        <span className={styles.headerTitle}>{title}</span>
+      </ModalTitle>
+      {!isTon && (
+        <ModalHeaderAction>
+          <BalanceBlock balance={balance} className={styles.headerBalance} />
+        </ModalHeaderAction>
+      )}
+    </ModalHeader>
+  );
 
   return (
     <Modal
-      className={buildClassName(styles.root, !shouldForceHeight && !areBuyOptionsShown && styles.minimal)}
       isOpen={isOpen}
-      onClose={closeStarsBalanceModal}
-      dialogStyle={`--modal-height: ${modalHeight}`}
-      hasAbsoluteCloseButton
+      header={header}
+      width="slim"
+      height="auto"
+      dialogClassName={styles.dialog}
+      noContentInlinePadding
+      noScrollable
+      onClose={handleClose}
     >
-      <div className={buildClassName(styles.main, 'custom-scroll')} onScroll={handleScroll}>
-        {currency !== TON_CURRENCY_CODE && <BalanceBlock balance={balance} className={styles.modalBalance} />}
-        <div
-          className={buildClassName(
-            styles.header, isHeaderHidden && styles.hiddenHeader, areTabsPinned && styles.noSeparator,
+      <div
+        className={buildClassName(
+          styles.main, 'custom-scroll', (hasHistory || areBuyOptionsShown) && styles.fixedHeight,
+        )}
+        onScroll={handleScroll}
+      >
+        <div className={styles.content}>
+          <div className={styles.intro}>
+            {isTon ? renderTonHeaderSection() : renderStarsHeaderSection()}
+          </div>
+          {shouldShowItems && Boolean(subscriptions?.list.length) && (
+            <div>
+              <IslandTitle>{lang('StarMySubscriptions')}</IslandTitle>
+              <Island>
+                {subscriptions?.list.map((subscription) => (
+                  <StarsSubscriptionItem
+                    key={subscription.id}
+                    subscription={subscription}
+                  />
+                ))}
+                {subscriptions?.nextOffset && (
+                  <Button
+                    isText
+                    disabled={subscriptions.isLoading}
+                    size="smaller"
+                    noForcedUpperCase
+                    className={styles.loadMore}
+                    onClick={handleLoadMoreSubscriptions}
+                  >
+                    <Icon name="down" className={styles.loadMoreIcon} />
+                    {lang('ShowMore')}
+                  </Button>
+                )}
+              </Island>
+            </div>
           )}
-        >
-          <h2 className={styles.starHeaderText}>
-            {oldLang('TelegramStars')}
-          </h2>
-        </div>
-        <div className={styles.section}>
-          {currency === TON_CURRENCY_CODE ? renderTonHeaderSection() : renderStarsHeaderSection()}
-        </div>
-        {areBuyOptionsShown && (
-          <div className={styles.tos}>
-            {tosText}
-          </div>
-        )}
-        {shouldShowItems && Boolean(subscriptions?.list.length) && (
-          <div className={styles.section}>
-            <h3 className={styles.sectionTitle}>{oldLang('StarMySubscriptions')}</h3>
-            <div className={styles.subscriptions}>
-              {subscriptions?.list.map((subscription) => (
-                <StarsSubscriptionItem
-                  key={subscription.id}
-                  subscription={subscription}
-                />
-              ))}
-              {subscriptions?.nextOffset && (
-                <Button
-                  isText
-                  disabled={subscriptions.isLoading}
-                  size="smaller"
-                  noForcedUpperCase
-                  className={styles.loadMore}
-                  onClick={handleLoadMoreSubscriptions}
+          {shouldShowItems && (
+            <div ref={historyRef} className={styles.history}>
+              <TabList
+                className={styles.tabList}
+                fadeMaskClassName={styles.tabs}
+                activeTab={selectedTabIndex}
+                tabs={transactionTabs}
+                stretched
+                withFadeMask
+                onSwitchTab={handleSwitchTab}
+              />
+              <Island className={styles.historyIsland}>
+                <Transition
+                  name={resolveTransitionName('slideOptimized', animationLevel, undefined, lang.isRtl)}
+                  activeKey={selectedTabIndex}
+                  renderCount={TRANSACTION_TABS_KEYS.length}
+                  shouldRestoreHeight
+                  className={styles.transition}
                 >
-                  <Icon name="down" className={styles.loadMoreIcon} />
-                  {oldLang('StarMySubscriptionsExpand')}
-                </Button>
-              )}
+                  <InfiniteScroll
+                    onLoadMore={handleLoadMoreTransactions}
+                    items={history?.[TRANSACTION_TYPES[selectedTabIndex]]?.transactions}
+                    scrollContainerClosest={`.${styles.main}`}
+                    itemSelector={`.${TRANSACTION_ITEM_CLASS}`}
+                    className={styles.transactions}
+                    noFastList
+                    noScrollRestore
+                  >
+                    {history?.[TRANSACTION_TYPES[selectedTabIndex]]?.transactions.map((transaction) => (
+                      <StarsTransactionItem
+                        key={`${transaction.id}-${transaction.isRefund}`}
+                        transaction={transaction}
+                        className={buildClassName(TRANSACTION_ITEM_CLASS, styles.transactionItem)}
+                      />
+                    ))}
+                  </InfiniteScroll>
+                </Transition>
+              </Island>
             </div>
-          </div>
-        )}
-        {shouldShowItems && (
-          <div className={styles.container}>
-            <div className={styles.lastSection}>
-              <Transition
-                name={resolveTransitionName('slideOptimized', animationLevel, undefined, lang.isRtl)}
-                activeKey={selectedTabIndex}
-                renderCount={TRANSACTION_TABS_KEYS.length}
-                shouldRestoreHeight
-                className={styles.transition}
-              >
-                <InfiniteScroll
-                  onLoadMore={handleLoadMoreTransactions}
-                  items={history?.[TRANSACTION_TYPES[selectedTabIndex]]?.transactions}
-                  scrollContainerClosest={`.${styles.main}`}
-                  itemSelector={`.${TRANSACTION_ITEM_CLASS}`}
-                  className={styles.transactions}
-                  noFastList
-                  noScrollRestoreOnTop
-                >
-                  {history?.[TRANSACTION_TYPES[selectedTabIndex]]?.transactions.map((transaction) => (
-                    <StarsTransactionItem
-                      key={`${transaction.id}-${transaction.isRefund}`}
-                      transaction={transaction}
-                      className={TRANSACTION_ITEM_CLASS}
-                    />
-                  ))}
-                </InfiniteScroll>
-              </Transition>
-            </div>
-            <SquareTabList
-              ref={tabsRef}
-              className={buildClassName(styles.tabs, areTabsPinned && styles.pinned)}
-              tabClassName={styles.tab}
-              activeTab={selectedTabIndex}
-              tabs={transactionTabs}
-              onSwitchTab={setSelectedTabIndex}
-            />
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </Modal>
   );
 };
 
-export default memo(withGlobal<OwnProps>(
-  (global, { modal }): Complete<StateProps> => {
-    const shouldForceHeight = modal?.currency === TON_CURRENCY_CODE
-      ? Boolean(global.ton?.history?.all?.transactions.length)
-      : Boolean(global.stars?.history?.all?.transactions.length);
+function getCenterY(element: HTMLElement) {
+  const { top, height } = element.getBoundingClientRect();
 
+  return top + height / 2;
+}
+
+export default memo(withGlobal<OwnProps>(
+  (global): Complete<StateProps> => {
     return {
-      shouldForceHeight,
       starsBalanceState: global.stars,
       tonBalanceState: global.ton,
       canBuyPremium: !selectIsPremiumPurchaseBlocked(global),
       tonUsdRate: global.appConfig.tonUsdRate,
-      tonTopupUrl: global.appConfig.tonTopupUrl,
       animationLevel: selectSharedSettings(global).animationLevel,
     };
   },

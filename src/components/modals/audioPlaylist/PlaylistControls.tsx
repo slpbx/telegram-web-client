@@ -10,26 +10,26 @@ import {
 } from '../../../global/helpers';
 import { getPeerTitle } from '../../../global/helpers/peers';
 import {
-  selectActiveDownloads, selectCanForwardMessage, selectChatMessageOrEphemeral, selectIsMessageProtected, selectSender,
+  selectActiveDownloads, selectCanForwardMessage, selectIsMessageProtected, selectSender,
   selectTabState,
 } from '../../../global/selectors';
 import {
-  selectCanGoNext, selectCanGoPrev, selectPlaybackMedia, selectPlaybackSource,
+  selectCanGoNext, selectCanGoPrev, selectPlaybackMedia, selectPlaybackMessage, selectPlaybackSource,
 } from '../../../global/selectors/audioPlayer';
 import { getProgressSignal } from '../../../util/audioPlayback/playbackController';
 import buildClassName from '../../../util/buildClassName';
-import { formatMediaDuration } from '../../../util/dates/oldDateFormat';
+import { formatMediaDuration } from '../../../util/dates/duration';
 import { getOrderButtonIcon, ORDER_BUTTON_ICONS } from '../../common/helpers/playbackOrder';
 import renderText from '../../common/helpers/renderText';
 
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 import useMedia from '../../../hooks/useMedia';
-import useOldLang from '../../../hooks/useOldLang';
 
 import Icon from '../../common/icons/Icon';
 import PlayPauseIcon from '../../common/PlayPauseIcon';
 import Island from '../../gili/layout/Island';
+import { useModalContext } from '../../gili/modal/Modal';
 import PlayerSeekLine from '../../middle/panes/PlayerSeekLine';
 import PlayerTime from '../../middle/panes/PlayerTime';
 import Button from '../../ui/Button';
@@ -100,7 +100,7 @@ const PlaylistControls = ({
   } = getActions();
 
   const lang = useLang();
-  const oldLang = useOldLang();
+  const isPictureInPicture = useModalContext()?.isPictureInPicture;
 
   const { voice, video } = message ? getMessageContent(message) : {};
   const coverBlobUrl = useMedia(audio && getMediaHash(audio, 'pictogram'), false, ApiMediaFormat.BlobUrl);
@@ -112,7 +112,7 @@ const PlaylistControls = ({
   const canDownload = Boolean(audio) && (!message || (!isMessageLocal(message) && !isMessageProtected));
   const canForward = canShareTrack || Boolean(savedMusicPeerId && audio);
 
-  const title = audio ? (audio.title || audio.fileName) : (sender && getPeerTitle(oldLang, sender));
+  const title = audio ? (audio.title || audio.fileName) : (sender && getPeerTitle(lang, sender));
   const subtitle = audio?.performer;
 
   const orderIcon = getOrderButtonIcon(orderMode, repeatMode);
@@ -238,6 +238,7 @@ const PlaylistControls = ({
         <div className={styles.buttonsRow}>
           <DropdownMenu
             className={buildClassName(styles.orderMenu, 'with-menu-transitions')}
+            withPortal
             positionX="left"
             positionY="bottom"
             trigger={OrderButton}
@@ -286,6 +287,7 @@ const PlaylistControls = ({
             round
             color="translucent"
             className={buildClassName(styles.transportButton, styles.playButton)}
+            autoFocus={isPictureInPicture}
             onClick={onPlayPause}
             ariaLabel={lang(isPlaying ? 'AudioPause' : 'AudioPlay')}
           >
@@ -303,6 +305,7 @@ const PlaylistControls = ({
 
           <DropdownMenu
             className={buildClassName(styles.orderMenu, 'with-menu-transitions')}
+            withPortal
             positionX="right"
             positionY="bottom"
             trigger={MoreButton}
@@ -326,7 +329,7 @@ const PlaylistControls = ({
         </div>
 
       </Island>
-      {canSaveToProfile && (
+      {canSaveToProfile && !isPictureInPicture && (
         <Button
           className={styles.profileButton}
           disabled={isSavedMusicLoading}
@@ -350,8 +353,7 @@ const PlaylistControls = ({
 export default memo(withGlobal<OwnProps>(
   (global): Complete<StateProps> => {
     const { activeItem } = selectTabState(global).audioPlayer;
-    const message = activeItem?.type === 'message'
-      ? selectChatMessageOrEphemeral(global, activeItem.chatId, activeItem.messageId) : undefined;
+    const message = selectPlaybackMessage(global, activeItem);
     const playbackMedia = selectPlaybackMedia(global, activeItem);
     const audio = playbackMedia?.mediaType === 'audio' ? playbackMedia : undefined;
     const source = selectPlaybackSource(global);
@@ -371,7 +373,7 @@ export default memo(withGlobal<OwnProps>(
       isMessageProtected: selectIsMessageProtected(global, message),
       playbackItem: activeItem,
       savedMusicPeerId: source?.type === 'savedMusic' ? source.peerId : undefined,
-      threadId: source?.type === 'chat' || source?.type === 'richMessage' ? source.threadId : undefined,
+      threadId: source?.type === 'chat' ? source.threadId : undefined,
     };
   },
 )(PlaylistControls));

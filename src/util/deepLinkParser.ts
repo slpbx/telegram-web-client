@@ -1,6 +1,9 @@
 import type { ThreadId } from '../types';
 
-import { RE_TG_LINK, RE_TME_LINK, WALLET_SEND_LINK_DOMAIN } from '../config';
+import {
+  RE_TG_LINK, RE_TME_LINK, TME_WEB_DOMAINS, WALLET_SEND_LINK_DOMAIN,
+} from '../config';
+import { MAX_COINS } from '../lib/ton/cell';
 import { IS_BAD_URL_PARSER } from './browser/globalEnvironment';
 import { ensureProtocol } from './browser/url';
 import { parseTimestampDuration } from './dates/timestamp';
@@ -14,7 +17,7 @@ export type DeepLinkMethod = 'resolve' | 'login' | 'passport' | 'settings' | 'jo
   'setlanguage' | 'addtheme' | 'addstyle' | 'confirmphone' | 'socks' | 'proxy' | 'privatepost' | 'bg' | 'share' |
   'msg' | 'msg_url' | 'invoice' | 'addlist' | 'boost' | 'giftcode' | 'message' | 'premium_offer' |
   'premium_multigift' | 'stars_topup' | 'nft' | 'stars' | 'ton' | 'stargift_auction' | 'premium' | 'oauth' |
-  typeof WALLET_SEND_LINK_DOMAIN;
+  'newbot' | 'contact' | typeof WALLET_SEND_LINK_DOMAIN;
 
 interface PublicMessageLink {
   type: 'publicMessageLink';
@@ -52,6 +55,11 @@ interface LoginCodeLink {
   code: string;
 }
 
+interface LanguageLink {
+  type: 'languageLink';
+  langCode: string;
+}
+
 interface TelegramPassportLink {
   type: 'telegramPassportLink';
   botId: number;
@@ -76,6 +84,13 @@ interface PublicUsernameOrBotLink {
   text?: string;
   choose?: string;
   isDirect?: boolean;
+  noPaidMessagesToken?: string;
+}
+
+interface GroupCallLink {
+  type: 'groupCallLink';
+  username: string;
+  inviteHash?: string;
 }
 
 interface PrivateChannelLink {
@@ -92,6 +107,12 @@ interface ChatBoostLink {
 interface BusinessChatLink {
   type: 'businessChatLink';
   slug: string;
+}
+
+interface ContactLink {
+  type: 'contactLink';
+  token: string;
+  noPaidMessagesToken?: string;
 }
 
 interface PremiumReferrerLink {
@@ -127,7 +148,7 @@ interface SendGramsLink {
   // A wallet address or a `@username`
   to?: string;
   // Nanotons
-  amount?: number;
+  amount?: bigint;
   comment?: string;
   isCommentEncrypted?: boolean;
   startApp?: string;
@@ -135,7 +156,7 @@ interface SendGramsLink {
 
 interface SettingsScreenLink {
   type: 'settings';
-  screen?: 'devices' | 'folders' | 'language' | 'privacy' | 'editProfile' | 'theme';
+  path?: string;
 }
 
 interface OAuthLink {
@@ -143,7 +164,15 @@ interface OAuthLink {
   url: string;
 }
 
+interface NewBotLink {
+  type: 'newBotLink';
+  managerUsername: string;
+  username?: string;
+  name?: string;
+}
+
 type DeepLink =
+  LanguageLink |
   TelegramPassportLink |
   LoginCodeLink |
   PublicMessageLink |
@@ -151,8 +180,10 @@ type DeepLink =
   ShareLink |
   ChatFolderLink |
   PublicUsernameOrBotLink |
+  GroupCallLink |
   PrivateChannelLink |
   BusinessChatLink |
+  ContactLink |
   PremiumReferrerLink |
   PremiumMultigiftLink |
   ChatBoostLink |
@@ -162,7 +193,8 @@ type DeepLink =
   TonModalLink |
   SendGramsLink |
   SettingsScreenLink |
-  OAuthLink;
+  OAuthLink |
+  NewBotLink;
 
 type BuilderParams<T extends DeepLink> = Record<keyof Omit<T, 'type'>, string | undefined>;
 type BuilderReturnType<T extends DeepLink> = T | undefined;
@@ -189,7 +221,11 @@ type OAuthLinkBuilderParams = Omit<BuilderParams<OAuthLink>, 'url'> & {
   url: string;
 };
 
-const ELIGIBLE_HOSTNAMES = new Set(['t.me', 'telegram.me', 'telegram.dog']);
+const TME_HOSTNAMES = new Set([...TME_WEB_DOMAINS, 'www.t.me']);
+const RE_HTTP_PROTOCOL = /^https?:/i;
+const RE_TG_SLASHES_PROTOCOL = /^tg:\/\//i;
+const TME_SUBDOMAIN_SUFFIX = '.t.me';
+const SUBDOMAIN_LINK_TYPES = new Set<DeepLinkType>(['publicUsernameOrBotLink', 'publicMessageLink', 'groupCallLink']);
 const MAX_BOT_START_PARAMETER_LENGTH = 64;
 // Up to nine decimals: a finer amount would round into one the link does not name
 const RE_GRAMS_AMOUNT = /^\d+(\.\d{1,9})?$/;
@@ -224,12 +260,12 @@ function parseDeepLink(url: string) {
   if (!correctUrl) {
     return undefined;
   }
-  if (correctUrl.startsWith('https:') || correctUrl.startsWith('http:')) {
+  if (RE_HTTP_PROTOCOL.test(correctUrl)) {
     const urlParsed = new URL(correctUrl);
     return parseHttpLink(urlParsed);
   }
-  if (correctUrl.startsWith('tg:')) {
-    const urlToParse = IS_BAD_URL_PARSER ? correctUrl.replace(/^tg:\/\//, 'https://') : correctUrl;
+  if (RE_TG_LINK.test(correctUrl)) {
+    const urlToParse = IS_BAD_URL_PARSER ? correctUrl.replace(RE_TG_SLASHES_PROTOCOL, 'https://') : correctUrl;
     const urlParsed = new URL(urlToParse);
     return parseTgLink(urlParsed);
   }
@@ -244,6 +280,8 @@ function parseTgLink(url: URL) {
 
   const deepLinkType = getTgDeepLinkType(queryParams, pathParams, method);
   switch (deepLinkType) {
+    case 'languageLink':
+      return buildLanguageLink({ langCode: queryParams.lang });
     case 'publicMessageLink': {
       const {
         domain, post, single, thread, comment, t,
@@ -299,12 +337,20 @@ function parseTgLink(url: URL) {
         choose: queryParams.choose,
         ref: queryParams.ref,
         direct: queryParams.direct,
+        noPaidMessagesToken: queryParams.free,
+      });
+    case 'groupCallLink':
+      return buildGroupCallLink({
+        username: queryParams.domain,
+        inviteHash: getGroupCallInviteHash(queryParams),
       });
     case 'privateChannelLink': {
       return buildPrivateChannelLink({ channelId: queryParams.channel });
     }
     case 'businessChatLink':
       return buildBusinessChatLink({ slug: queryParams.slug });
+    case 'contactLink':
+      return buildContactLink({ token: queryParams.token, noPaidMessagesToken: queryParams.free });
     case 'premiumReferrerLink':
       return buildPremiumReferrerLink({ ref: queryParams.ref });
     case 'premiumMultigiftLink':
@@ -329,24 +375,37 @@ function parseTgLink(url: URL) {
         startApp: queryParams.startapp,
       });
     case 'settings':
-      return buildSettingsScreenLink({ screen: pathParams.length === 1 ? pathParams[0] : undefined });
+      return { type: 'settings', path: pathParams.join('/').toLowerCase() || undefined } satisfies SettingsScreenLink;
     case 'oauth':
       return buildOAuthLink({ url: url.toString() });
+    case 'newBotLink':
+      return buildNewBotLink({
+        managerUsername: queryParams.manager,
+        username: queryParams.username,
+        name: queryParams.name,
+      });
     default:
       break;
   }
   return undefined;
 }
 
-function parseHttpLink(url: URL) {
-  if (!ELIGIBLE_HOSTNAMES.has(url.hostname)) {
-    return undefined;
+function parseHttpLink(url: URL): DeepLink | undefined {
+  if (!TME_HOSTNAMES.has(url.hostname)) {
+    const subdomainUsername = getTmeSubdomainUsername(url.hostname);
+    if (!subdomainUsername) {
+      return undefined;
+    }
+    const link = parseHttpLink(new URL(`https://t.me/${subdomainUsername}${url.pathname}${url.search}`));
+    return link && SUBDOMAIN_LINK_TYPES.has(link.type) ? link : undefined;
   }
   const queryParams = getQueryParams(url);
   const pathParams = getPathParams(url);
 
   const deepLinkType = getHttpDeepLinkType(queryParams, pathParams);
   switch (deepLinkType) {
+    case 'languageLink':
+      return buildLanguageLink({ langCode: pathParams[1] });
     case 'publicMessageLink': {
       const {
         single, comment, t,
@@ -420,12 +479,20 @@ function parseHttpLink(url: URL) {
         choose: queryParams.choose,
         ref: queryParams.ref,
         direct: queryParams.direct,
+        noPaidMessagesToken: queryParams.free,
+      });
+    case 'groupCallLink':
+      return buildGroupCallLink({
+        username: pathParams[0],
+        inviteHash: getGroupCallInviteHash(queryParams),
       });
     case 'privateChannelLink': {
       return buildPrivateChannelLink({ channelId: pathParams[1] });
     }
     case 'businessChatLink':
       return buildBusinessChatLink({ slug: pathParams[1] });
+    case 'contactLink':
+      return buildContactLink({ token: pathParams[1], noPaidMessagesToken: queryParams.free });
     case 'chatBoostLink': {
       if (pathParams[0] === 'boost') {
         return buildChatBoostLink({ username: pathParams[1], id: queryParams.c });
@@ -456,6 +523,12 @@ function parseHttpLink(url: URL) {
         encrypted: queryParams.encrypted,
         startApp: queryParams.startapp,
       });
+    case 'newBotLink':
+      return buildNewBotLink({
+        managerUsername: pathParams[1],
+        username: pathParams[2],
+        name: queryParams.name,
+      });
     default:
       break;
   }
@@ -468,6 +541,8 @@ function getHttpDeepLinkType(
 ): DeepLinkType {
   const len = pathParams.length;
   const method = pathParams[0];
+  const hasGroupCall = getGroupCallInviteHash(queryParams) !== undefined;
+  if (method === 'setlanguage') return len === 2 ? 'languageLink' : 'unknown';
   if (len === 1) {
     if (method === 'share') return 'shareLink';
 
@@ -476,12 +551,13 @@ function getHttpDeepLinkType(
     if (method === 'boost' || queryParams.boost !== undefined) return 'chatBoostLink';
 
     if (isUsernameValid(method)) {
-      return 'publicUsernameOrBotLink';
+      return hasGroupCall ? 'groupCallLink' : 'publicUsernameOrBotLink';
     }
   } else if (len === 2) {
     if (method === 'addlist') return 'chatFolderLink';
     if (method === 'login') return 'loginCodeLink';
     if (method === 'm') return 'businessChatLink';
+    if (method === 'contact') return 'contactLink';
     if (method === 'boost') return 'chatBoostLink';
     if (method === 'nft') return 'giftUniqueLink';
     if (method === 'auction') return 'giftAuctionLink';
@@ -491,16 +567,18 @@ function getHttpDeepLinkType(
     }
 
     if (isUsernameValid(pathParams[0]) && isNumber(pathParams[1])) {
-      return 'publicMessageLink';
+      return hasGroupCall ? 'groupCallLink' : 'publicMessageLink';
     }
+    if (method === 'newbot') return 'newBotLink';
   } else if (len === 3) {
     if (method === 'c' && pathParams.slice(1).every(isNumber)) {
       return 'privateMessageLink';
     }
     if (isUsernameValid(pathParams[0]) && pathParams.slice(1).every(isNumber)) {
-      return 'publicMessageLink';
+      return hasGroupCall ? 'groupCallLink' : 'publicMessageLink';
     }
     if (method === 'nft') return 'giftUniqueLink';
+    if (method === 'newbot') return 'newBotLink';
   } else if (len === 4) {
     if (method === 'c' && pathParams.slice(1).every(isNumber)) {
       return 'privateMessageLink';
@@ -515,6 +593,8 @@ function getTgDeepLinkType(
   method: DeepLinkMethod,
 ): DeepLinkType {
   switch (method) {
+    case 'setlanguage':
+      return 'languageLink';
     case 'resolve': {
       const {
         domain, post, bot_id, scope, public_key, nonce, startapp,
@@ -531,11 +611,9 @@ function getTgDeepLinkType(
         return 'sendGramsLink';
       }
 
-      if (domain && post) {
-        return 'publicMessageLink';
-      }
-      if (isUsernameValid(domain)) {
-        return 'publicUsernameOrBotLink';
+      if (domain && isUsernameValid(domain)) {
+        if (getGroupCallInviteHash(queryParams) !== undefined) return 'groupCallLink';
+        return post ? 'publicMessageLink' : 'publicUsernameOrBotLink';
       }
       break;
     }
@@ -557,6 +635,8 @@ function getTgDeepLinkType(
       return 'telegramPassportLink';
     case 'message':
       return 'businessChatLink';
+    case 'contact':
+      return 'contactLink';
     case 'premium_offer':
     case 'premium':
       return 'premiumReferrerLink';
@@ -579,6 +659,8 @@ function getTgDeepLinkType(
     }
     case 'oauth':
       return 'oauth';
+    case 'newbot':
+      return 'newBotLink';
     default:
       break;
   }
@@ -677,6 +759,13 @@ function buildLoginCodeLink(params: BuilderParams<LoginCodeLink>): BuilderReturn
   };
 }
 
+function buildLanguageLink(params: BuilderParams<LanguageLink>): BuilderReturnType<LanguageLink> {
+  const { langCode } = params;
+  if (!langCode?.trim()) return undefined;
+
+  return { type: 'languageLink', langCode };
+}
+
 function buildTelegramPassportLink(
   params: BuilderParams<TelegramPassportLink>,
 ): BuilderReturnType<TelegramPassportLink> {
@@ -718,6 +807,7 @@ function buildPublicUsernameOrBotLink(
     choose,
     ref,
     direct,
+    noPaidMessagesToken,
   } = params;
   if (!username) {
     return undefined;
@@ -740,6 +830,7 @@ function buildPublicUsernameOrBotLink(
     choose,
     ref,
     isDirect: direct === '',
+    noPaidMessagesToken: noPaidMessagesToken || undefined,
   };
 }
 
@@ -749,6 +840,19 @@ function normalizeBotStartGroup(startGroup?: string) {
   }
 
   return '';
+}
+
+function buildGroupCallLink(params: BuilderParams<GroupCallLink>): BuilderReturnType<GroupCallLink> {
+  const { username, inviteHash } = params;
+  if (!username || !isUsernameValid(username)) {
+    return undefined;
+  }
+
+  return {
+    type: 'groupCallLink',
+    username,
+    inviteHash: inviteHash || undefined,
+  };
 }
 
 function buildPrivateChannelLink(params: BuilderParams<PrivateChannelLink>): BuilderReturnType<PrivateChannelLink> {
@@ -779,6 +883,20 @@ function buildChatBoostLink(params: BuilderParams<ChatBoostLink>): BuilderReturn
     type: 'chatBoostLink',
     username,
     id: id ? toChannelId(id) : undefined,
+  };
+}
+
+function buildContactLink(params: BuilderParams<ContactLink>): BuilderReturnType<ContactLink> {
+  const { token, noPaidMessagesToken } = params;
+
+  if (!token) {
+    return undefined;
+  }
+
+  return {
+    type: 'contactLink',
+    token,
+    noPaidMessagesToken: noPaidMessagesToken || undefined,
   };
 }
 
@@ -827,37 +945,6 @@ function buildGiftAuctionLink(params: BuilderParams<GiftAuctionLink>): BuilderRe
   };
 }
 
-function buildSettingsScreen(screenParam: string) {
-  switch (screenParam) {
-    case 'devices':
-      return 'devices';
-    case 'folders':
-      return 'folders';
-    case 'language':
-      return 'language';
-    case 'privacy':
-      return 'privacy';
-    case 'edit_profile':
-      return 'editProfile';
-    case 'theme':
-      return 'theme';
-    default:
-      break;
-  }
-  return undefined;
-}
-
-function buildSettingsScreenLink(params: BuilderParams<SettingsScreenLink>): BuilderReturnType<SettingsScreenLink> {
-  const {
-    screen,
-  } = params;
-
-  return {
-    type: 'settings',
-    screen: screen ? buildSettingsScreen(screen) : undefined,
-  };
-}
-
 function buildSendGramsLink(params: SendGramsLinkBuilderParams): BuilderReturnType<SendGramsLink> {
   const {
     to, amount, text, comment, encrypted, startApp,
@@ -867,16 +954,16 @@ function buildSendGramsLink(params: SendGramsLinkBuilderParams): BuilderReturnTy
     return undefined;
   }
 
-  const nanos = amount === undefined ? 0 : parseTonToNanos(amount);
+  const nanos = amount === undefined ? undefined : parseTonToNanos(amount);
 
-  if (!Number.isSafeInteger(nanos)) {
+  if (nanos !== undefined && nanos >= MAX_COINS) {
     return undefined;
   }
 
   return {
     type: 'sendGramsLink',
     to: to || undefined,
-    amount: nanos > 0 ? nanos : undefined,
+    amount: nanos || undefined,
     ...parseTransferComment(text, comment, encrypted),
     startApp: startApp || undefined,
   };
@@ -891,6 +978,26 @@ function buildOAuthLink(params: OAuthLinkBuilderParams): BuilderReturnType<OAuth
     url,
   };
 }
+
+function buildNewBotLink(params: BuilderParams<NewBotLink>): BuilderReturnType<NewBotLink> {
+  const {
+    managerUsername,
+    username,
+    name,
+  } = params;
+
+  if (!managerUsername || !isUsernameValid(managerUsername)) {
+    return undefined;
+  }
+
+  return {
+    type: 'newBotLink',
+    managerUsername,
+    username,
+    name,
+  };
+}
+
 function buildPremiumReferrerLink(params: BuilderParams<PremiumReferrerLink>): BuilderReturnType<PremiumReferrerLink> {
   const {
     ref,
@@ -921,6 +1028,18 @@ function buildPremiumMultigiftLink(
 
 function isNumber(s: string) {
   return /^-?\d+$/.test(s);
+}
+
+function getGroupCallInviteHash(queryParams: Record<string, string>) {
+  return queryParams.livestream ?? queryParams.videochat ?? queryParams.voicechat;
+}
+
+function getTmeSubdomainUsername(hostname: string) {
+  if (!hostname.endsWith(TME_SUBDOMAIN_SUFFIX)) {
+    return undefined;
+  }
+  const subdomain = hostname.slice(0, -TME_SUBDOMAIN_SUFFIX.length);
+  return isUsernameValid(subdomain) ? subdomain : undefined;
 }
 
 function getPathParams(url: URL) {

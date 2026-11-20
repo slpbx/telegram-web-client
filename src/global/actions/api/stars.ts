@@ -23,9 +23,11 @@ import { addActionHandler, getGlobal, getPromiseActions, setGlobal } from '../..
 import {
   appendStarsSubscriptions,
   appendStarsTransactions,
+  removePeerSavedGift,
   replaceGiftAuction,
   replacePeerSavedGifts,
   updateChats,
+  updatePeerFullInfo,
   updatePeerStarGiftCollections,
   updateStarsBalance,
   updateStarsSubscriptionLoading,
@@ -39,9 +41,13 @@ import {
   selectGiftProfileFilter,
   selectPeer,
   selectPeerCollectionSavedGifts,
+  selectPeerFullInfo,
   selectPeerSavedGifts,
+  selectPeerStarGiftCollections,
   selectTabState,
 } from '../../selectors';
+
+const loadingQrCodeGiftsKeys = new Set<string>();
 
 addActionHandler('loadStarStatus', async (global): Promise<void> => {
   const currentStarsStatus = global.stars;
@@ -333,6 +339,60 @@ addActionHandler('resetResaleGifts', (global, actions, payload): ActionReturnTyp
   }, tabId);
 });
 
+addActionHandler('loadQrCodeUniqueGifts', async (global, actions, payload): Promise<void> => {
+  const { tabId = getCurrentTabId() } = payload || {};
+
+  const modal = selectTabState(global, tabId).qrCodeModal;
+  if (!modal || (modal.uniqueGifts && !modal.uniqueGiftsNextOffset)) return;
+
+  const loadingKey = `${tabId}_${modal.peerId}`;
+  const peer = selectPeer(global, modal.peerId);
+  if (!peer || loadingQrCodeGiftsKeys.has(loadingKey)) return;
+
+  loadingQrCodeGiftsKeys.add(loadingKey);
+  const result = await callApi('fetchSavedStarGifts', {
+    peer,
+    offset: modal.uniqueGiftsNextOffset,
+    filter: {
+      sortType: 'byDate',
+      shouldIncludeUnique: true,
+      shouldIncludeUnlimited: false,
+      shouldIncludeUpgradable: false,
+      shouldIncludeLimited: false,
+      shouldIncludeDisplayed: true,
+      shouldIncludeHidden: true,
+    },
+  });
+  loadingQrCodeGiftsKeys.delete(loadingKey);
+  if (!result) return;
+
+  global = getGlobal();
+  const currentModal = selectTabState(global, tabId).qrCodeModal;
+  if (currentModal?.peerId !== modal.peerId) return;
+  // The modal was reopened while a later page was loading
+  if (currentModal.uniqueGiftsNextOffset !== modal.uniqueGiftsNextOffset) {
+    actions.loadQrCodeUniqueGifts({ tabId });
+    return;
+  }
+
+  // A gift without an input can't be set as a theme
+  const gifts = result.gifts.filter(({ gift, inputGift }) => (
+    gift.type === 'starGiftUnique' && !gift.isBurned && Boolean(inputGift)
+  ));
+  const giftsById = buildCollectionByCallback((currentModal.uniqueGifts || []).concat(gifts), (savedGift) => (
+    [savedGift.gift.id, savedGift]
+  ));
+
+  global = updateTabState(global, {
+    qrCodeModal: {
+      ...currentModal,
+      uniqueGifts: Object.values(giftsById),
+      uniqueGiftsNextOffset: result.nextOffset,
+    },
+  }, tabId);
+  setGlobal(global);
+});
+
 addActionHandler('loadPeerSavedGifts', async (global, actions, payload): Promise<void> => {
   const {
     peerId, shouldRefresh, tabId = getCurrentTabId(),
@@ -498,6 +558,43 @@ addActionHandler('convertGiftToStars', async (global, actions, payload): Promise
   const peerId = gift.type === 'user' ? global.currentUserId! : gift.chatId;
   actions.reloadPeerSavedGifts({ peerId });
   actions.openStarsBalanceModal({ tabId });
+});
+
+addActionHandler('deleteSavedGift', async (global, actions, payload): Promise<void> => {
+  const { gift, tabId = getCurrentTabId() } = payload;
+  const inputGift = gift.inputGift!;
+
+  const requestInputGift = getRequestInputSavedStarGift(global, inputGift);
+  if (!requestInputGift) return;
+
+  const result = await callApi('deleteStarGift', {
+    inputSavedGift: requestInputGift,
+  });
+
+  if (!result) {
+    return;
+  }
+
+  global = getGlobal();
+  const peerId = inputGift.type === 'user' ? global.currentUserId! : inputGift.chatId;
+  Object.values(global.byTabId).forEach(({ id }) => {
+    global = removePeerSavedGift(global, peerId, inputGift, id);
+  });
+
+  // User profiles count only displayed gifts, while channel owners see all of them
+  const isCounted = inputGift.type === 'chat' || !gift.isUnsaved;
+  const starGiftCount = selectPeerFullInfo(global, peerId)?.starGiftCount;
+  if (isCounted && starGiftCount) {
+    global = updatePeerFullInfo(global, peerId, { starGiftCount: starGiftCount - 1 });
+  }
+  setGlobal(global);
+
+  // Collection icons come from their first gift
+  if (selectPeerStarGiftCollections(global, peerId)?.length) {
+    actions.loadStarGiftCollections({ peerId, tabId });
+  }
+
+  actions.showNotification({ icon: 'delete', message: { key: 'NotificationGiftDeleted' }, tabId });
 });
 
 addActionHandler('openGiftUpgradeModal', async (global, actions, payload): Promise<void> => {
@@ -806,6 +903,7 @@ addActionHandler('openGiftInfoModalFromMessage', async (global, actions, payload
     starsToConvert: starGift?.starsToConvert,
     isNameHidden: action.isNameHidden,
     isUnsaved: !action.isSaved,
+    isRefunded: action.isRefunded,
     fromId,
     messageId: message.id,
     isConverted: starGift?.isConverted,
@@ -821,7 +919,9 @@ addActionHandler('openGiftInfoModalFromMessage', async (global, actions, payload
     canCraftAt: uniqueGift?.canCraftAt,
   };
 
-  actions.openGiftInfoModal({ peerId: giftReceiverId, gift, tabId });
+  actions.openGiftInfoModal({
+    peerId: giftReceiverId, gift, isFromMessage: true, tabId,
+  });
 });
 
 addActionHandler('openGiftInfoValueModal', async (global, actions, payload): Promise<void> => {

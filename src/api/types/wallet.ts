@@ -1,5 +1,6 @@
 import type { ApiWebDocument } from './bots';
-import type { ApiTonAmount } from './stars';
+import type { ApiStarGiftUnique } from './stars';
+import type { ApiMediaAreaCoordinates } from './stories';
 
 export interface ApiTonConnectManifest {
   url: string;
@@ -57,6 +58,8 @@ export type ApiTonConnectError = ExportSecretPhraseError | 'TONCONNECT_FAILED' |
   | 'LOOKUP_INVALID' | 'TONCONNECT_CLIENT_ID_INVALID' | 'TONCONNECT_CLIENT_ID_OCCUPIED' | 'CHALLENGE_INVALID'
   | 'BODY_INVALID' | 'WALLET_UNAVAILABLE' | 'UNSUPPORTED_WALLET' | 'INVALID_REQUEST' | 'INSUFFICIENT_FUNDS'
   | 'INACTIVE_ADDRESS' | 'TRANSFER_PENDING' | 'SEND_FAILED' | 'WALLET_CHANGED'
+  // Past the broadcast: the transfer may have been sent
+  | 'SEND_UNCERTAIN'
   // A login through Telegram got a session other than the one it named
   | 'SESSION_CHANGED'
   // The same session or request is being answered already
@@ -64,14 +67,46 @@ export type ApiTonConnectError = ExportSecretPhraseError | 'TONCONNECT_FAILED' |
 
 export type ApiTonConnectResult<T> = T | { error: ApiTonConnectError };
 
+// What an emulated action does to the wallet. All other actions from the emulator are `unknown`.
+export type ApiTonConnectEmulatedActionType = 'withdraw' | 'deposit' | 'transfer' | 'excess' | 'callContract'
+  | 'deployContract' | 'nftTransfer' | 'jettonTransfer' | 'unknown';
+
+export interface ApiTonConnectEmulatedAction {
+  type: ApiTonConnectEmulatedActionType;
+  // Nanotons
+  amount?: string;
+  // The other side of the action
+  address?: string;
+}
+
+export interface ApiTonConnectEmulation {
+  actions: ApiTonConnectEmulatedAction[];
+  // The emulated trace failed, or did not run to its end
+  isFailed?: boolean;
+  isIncomplete?: boolean;
+}
+
 export interface ApiTonConnectRequestPreview {
   request: ApiTonConnectAppRequest;
   transaction?: ApiTonConnectTransaction;
   signData?: ApiTonConnectSignData;
-  fee?: number;
-  expires: number;
+  fee?: bigint;
+  // Absent when the emulation could not run
+  emulation?: ApiTonConnectEmulation;
+  // Absent for a widget's transaction without `valid_until`
+  expires?: number;
   isInvalid?: boolean;
 }
+
+// A widget's wallet call (widget-sandbox sdk-v1 §2.18): TON Connect's `sendTransaction` request or `signData` payload, as the
+// framework checked it, and the label the bot gets with the outcome
+export type ApiWidgetWalletCall = {
+  method: 'sendTransaction' | 'signData';
+  params: object;
+  data: string;
+};
+
+export type ApiWidgetWalletAnswer = { result?: string; error?: 'TIMEOUT' | 'RATE_LIMITED' | 'FAILED' };
 
 export interface ApiWalletUserAddress {
   // Named only to a user who has a contact or a chat with the owner
@@ -86,7 +121,8 @@ export interface ApiWalletState {
   // Non-bounceable form, `UQ...`
   address: string;
   publicKey: string;
-  balance: ApiTonAmount;
+  // Nanotons
+  balance: bigint;
   isBackupEnabled?: boolean;
   canExportPhrase?: boolean;
   canEnableBackup?: boolean;
@@ -102,12 +138,25 @@ export type ApiWalletTransactionPeer =
   | { type: 'user'; userId: string; address: string; domain?: string }
   | { type: 'address'; address: string; domain?: string }
   | { type: 'onramp'; address: string; domain?: string; providerName: string }
+  | { type: 'channel'; channelId: string; address: string; domain?: string }
+  // The other side is Telegram itself; `isOwnProfile` marks a gift moved between the wallet and the user's profile
+  | { type: 'telegramGift'; isOwnProfile?: boolean }
   | { type: 'unsupported' };
 
 export interface ApiWalletTransaction {
   id: string;
   // Set for a transfer sent from this device, see `ApiWalletSentTransfer`
   msgHash?: string;
+  // Set instead of `msgHash` for a transfer that the server did not answer, see `SendTonTransferResult`
+  bodyHashes?: string[];
+  // The local id of the chat card sent with the transfer. The card finds this row by it.
+  localMessageId?: number;
+  // A transfer sent from this device keeps it from the moment it is queued, while `id` changes as the server
+  // takes it and the chain confirms it
+  localId?: string;
+  // Nanotons this device took off the balance when it sent the transfer, until a failure gives them back. It moves with
+  // `localId`, as the id changes.
+  balanceDeduction?: bigint;
   seqno?: number;
   validUntil?: number;
   isIncoming: boolean;
@@ -117,9 +166,9 @@ export interface ApiWalletTransaction {
   isKeyChange?: boolean;
   peer: ApiWalletTransactionPeer;
   // Nanotons, always positive; sign is derived from `isIncoming`
-  amount: number;
+  amount: bigint;
   // Nanotons; absent on a local pending entry
-  fee?: number;
+  fee?: bigint;
   comment?: string;
   // Base64; `decryptWalletComment` yields the text
   encryptedComment?: string;
@@ -137,7 +186,7 @@ export interface ApiTonConnectSentTransfer {
   seqno: number;
   validUntil: number;
   // Nanotons
-  amount: number;
+  amount: bigint;
   // The first recipient stands for the batch in the history
   toAddress: string;
 }
@@ -159,7 +208,7 @@ export interface ApiWalletSentTransfer {
 export interface ApiWalletSavedWallet {
   address: string;
   // Nanotons; absent until the chain answers
-  balance?: number;
+  balance?: bigint;
 }
 
 export interface ApiWalletGaslessInfo {
@@ -168,7 +217,7 @@ export interface ApiWalletGaslessInfo {
   // Unix seconds
   resetAt: number;
   // Nanotons
-  minAmount: number;
+  minAmount: bigint;
 }
 
 // `type` is what Fragment sells the item as; an item from elsewhere is `other`
@@ -182,56 +231,35 @@ export type ApiWalletCollectible = {
   // The item's Fragment page, or the Fragment home page when the metadata names none
   fragmentUrl: string;
 } & (
-  | { type: 'gift'; model?: string; backdrop?: string }
+  // `gift` is set for a Telegram gift, which can move to the account, show on a profile or go on the card
+  | { type: 'gift'; gift?: ApiStarGiftUnique }
   | { type: 'username' | 'number' | 'other' }
 );
 
-export interface ApiOnrampProvider {
-  id: string;
-  name: string;
-  cryptoCurrencies: string[];
-  hasBaseCurrencies?: boolean;
-  hasLimits?: boolean;
-  hasQuote?: boolean;
+export interface ApiWalletCardSticker {
+  // The NFT address
+  address: string;
+  coordinates: ApiMediaAreaCoordinates;
+  gift: ApiStarGiftUnique;
 }
 
-interface ApiOnrampMethod {
-  paymentMethod: string;
-  isAvailable?: boolean;
+export interface ApiWalletCard {
+  address: string;
+  // Nanotons
+  balance: bigint;
+  stickers?: ApiWalletCardSticker[];
+  // One of the stickers, whose gift colors the card
+  backgroundAddress?: string;
 }
 
-export interface ApiOnrampAvailability {
-  isAllowed?: boolean;
-  isBuyAllowed?: boolean;
-  // ISO alpha-2, e.g. `DE`
-  countryCode: string;
-  state?: string;
-  methods: ApiOnrampMethod[];
-}
-
-// Amounts are kept as the provider's decimal strings, so no precision is lost
-export interface ApiOnrampLimits {
-  baseCurrency: string;
-  baseMinAmount: string;
-  baseMaxAmount: string;
-  cryptoMinAmount: string;
-  cryptoMaxAmount: string;
-  paymentMethod: string;
-}
-
-export interface ApiOnrampQuote {
-  baseCurrency: string;
-  baseAmount: string;
-  cryptoCurrency: string;
-  cryptoAmount: string;
-  cryptoPrice: string;
-  feeAmount: string;
-  extraFeeAmount: string;
-  networkFeeAmount: string;
-  totalAmount: string;
-  paymentMethod: string;
-  // Unix seconds
-  expiresDate: number;
+// The server's transfer of a gift NFT to its escrow, which puts the gift on the account. Amounts are in nanotons.
+export interface ApiWalletGiftDeposit {
+  escrowAddress: string;
+  // Base64 BOC of the transfer body
+  payload: string;
+  amount: bigint;
+  forwardAmount: bigint;
+  fee?: bigint;
 }
 
 export interface ApiOnrampSession {
@@ -266,9 +294,14 @@ export type ReplaceWalletError = 'PROOF_INVALID' | 'REPLACE_FAILED' | 'KEEP_FAIL
   | WalletBackupError;
 export type ReplaceWalletResult = { state: ApiWalletStateResult } | { error: ReplaceWalletError };
 
+// `CARD_STICKER_INVALID` covers every reason a sticker NFT is rejected, as the iOS app shows them alike
+export type SetWalletCardStickersError = 'CARD_STICKER_LIMIT' | 'CARD_SAVED_PROFILE' | 'CARD_BACKGROUND_NOT_ALLOWED'
+  | 'CARD_STICKER_INVALID' | 'FLOOD' | 'CARD_SAVE_FAILED';
+export type SetWalletCardStickersResult = { card: ApiWalletCard } | { error: SetWalletCardStickersError };
+
 export interface ApiWalletTransferFee {
   // Nanotons
-  fee: number;
+  fee: bigint;
   canEncryptComment?: boolean;
   // A wallet not deployed yet sends its state init in an external message, which the relayer cannot carry
   canUseRelayer: boolean;
@@ -281,4 +314,12 @@ export type SendTonTransferError =
   | 'NFT_NOT_OWNED' | 'NFT_ON_SALE' | 'NFT_NOT_INITIALIZED' | 'NFT_UNAVAILABLE'
   // The key was changed elsewhere since the transfer was signed
   | 'KEY_MISMATCH' | ExportSecretPhraseError;
-export type SendTonTransferResult = ApiWalletSentTransfer | { error: SendTonTransferError };
+// `isSent` means the error happened after the transfer was sent, so the transfer may still go through. The chain then
+// shows it under one of `bodyHashes`: base64 hashes of the message bodies that the server may have sent.
+export type SendTonTransferResult = ApiWalletSentTransfer
+  | { error: SendTonTransferError; isSent?: true; bodyHashes?: string[] };
+
+// `sendTonTransfer` reports these steps before it answers. First: the transfer is in the queue. Then: the transfer is
+// given to the server. After this step the transfer can be sent even when no answer comes.
+export type ApiWalletTransferProgress = { localMessageId?: number }
+  | { broadcast: { bodyHashes: string[]; seqno: number; validUntil: number } };

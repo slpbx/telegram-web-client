@@ -1,5 +1,6 @@
 import type { ApiGroupCall, ApiPhoneCallDiscardReason } from './calls';
 import type { ApiBotApp, ApiFormattedText, ApiPhoto, ApiPollAnswer, ApiTodoItem } from './messages';
+import type { ApiWallpaper } from './misc';
 import type { ApiStarGiftRegular, ApiStarGiftUnique, ApiTypeCurrencyAmount } from './stars';
 import type { ApiBirthday } from './users';
 
@@ -82,6 +83,19 @@ export interface ApiMessageActionSetMessagesTtl extends ActionMediaType {
   autoSettingFromId?: string;
 }
 
+export interface ApiMessageActionSetChatTheme extends ActionMediaType {
+  type: 'setChatTheme';
+  emoticon?: string;
+  gift?: Pick<ApiStarGiftUnique, 'title' | 'number'>;
+}
+
+export interface ApiMessageActionSetChatWallpaper extends ActionMediaType {
+  type: 'setChatWallpaper';
+  isSame?: true;
+  isForBoth?: true;
+  wallpaper?: ApiWallpaper;
+}
+
 export interface ApiMessageActionGameScore extends ActionMediaType {
   type: 'gameScore';
   gameId: string;
@@ -128,6 +142,11 @@ export interface ApiMessageActionRequestedPeer extends ActionMediaType {
   peerIds: string[];
 }
 
+export interface ApiMessageActionManagedBotCreated extends ActionMediaType {
+  type: 'managedBotCreated';
+  botId: string;
+}
+
 export interface ApiMessageActionContactSignUp extends ActionMediaType {
   type: 'contactSignUp';
 }
@@ -165,7 +184,7 @@ export interface ApiMessageActionGiftPremium extends ActionMediaType {
   amount: number;
   days: number;
   cryptoCurrency?: string;
-  cryptoAmount?: number;
+  cryptoAmount?: bigint;
   message?: ApiFormattedText;
 }
 
@@ -204,7 +223,7 @@ export interface ApiMessageActionGiftCode extends ActionMediaType {
   currency?: string;
   amount?: number;
   cryptoCurrency?: string;
-  cryptoAmount?: number;
+  cryptoAmount?: bigint;
   message?: ApiFormattedText;
 }
 
@@ -238,7 +257,7 @@ export interface ApiMessageActionGiftStars extends ActionMediaType {
   amount: number;
   stars: number;
   cryptoCurrency?: string;
-  cryptoAmount?: number;
+  cryptoAmount?: bigint;
   transactionId?: string;
 }
 
@@ -247,7 +266,7 @@ export interface ApiMessageActionGiftTon extends ActionMediaType {
   currency: string;
   amount: number;
   cryptoCurrency: string;
-  cryptoAmount: number;
+  cryptoAmount: bigint;
   transactionId?: string;
 }
 
@@ -266,7 +285,7 @@ export interface ApiMessageActionWalletTonConnectRequest extends ActionMediaType
 export interface ApiMessageActionGramTransfer extends ActionMediaType {
   type: 'gramTransfer';
   // Nanotons, always positive
-  amount: number;
+  amount: bigint;
   peerAddress: string;
   transactionId: string;
   comment?: string;
@@ -344,6 +363,10 @@ export interface ApiMessageActionPaidMessagesRefunded extends ActionMediaType {
   type: 'paidMessagesRefunded';
   count: number;
   stars: number;
+}
+
+export interface ApiMessageActionNoPaidMessagesTokenUsed extends ActionMediaType {
+  type: 'noPaidMessagesTokenUsed';
 }
 
 export interface ApiMessageActionPaidMessagesPrice extends ActionMediaType {
@@ -440,10 +463,11 @@ export type ApiMessageAction = ApiMessageActionUnsupported | ApiMessageActionCha
   | ApiMessageActionChatDeleteUser | ApiMessageActionChatJoinedByLink | ApiMessageActionChannelCreate
   | ApiMessageActionChatMigrateTo | ApiMessageActionChannelMigrateFrom | ApiMessageActionPinMessage
   | ApiMessageActionHistoryClear | ApiMessageActionSetMessagesTtl
+  | ApiMessageActionSetChatTheme | ApiMessageActionSetChatWallpaper
   | ApiMessageActionGameScore | ApiMessageActionPaymentSent | ApiMessageActionPhoneCall
   | ApiMessageActionScreenshotTaken | ApiMessageActionCustomAction | ApiMessageActionBotAllowed
   | ApiMessageActionBoostApply | ApiMessageActionContactSignUp | ApiMessageActionExpiredContent
-  | ApiMessageActionRequestedPeer
+  | ApiMessageActionRequestedPeer | ApiMessageActionManagedBotCreated
   | ApiMessageActionGroupCall | ApiMessageActionInviteToGroupCall | ApiMessageActionGroupCallScheduled
   | ApiMessageActionChatJoinedByRequest | ApiMessageActionChatJoinedViaCommunity
   | ApiMessageActionWebViewDataSent | ApiMessageActionGiftPremium
@@ -452,7 +476,8 @@ export type ApiMessageAction = ApiMessageActionUnsupported | ApiMessageActionCha
   | ApiMessageActionChannelJoined | ApiMessageActionGiftCode | ApiMessageActionGiveawayLaunch
   | ApiMessageActionGiveawayResults | ApiMessageActionPaymentRefunded | ApiMessageActionGiftStars
   | ApiMessageActionGiftTon | ApiMessageActionPrizeStars | ApiMessageActionStarGift | ApiMessageActionStarGiftUnique
-  | ApiMessageActionPaidMessagesRefunded | ApiMessageActionPaidMessagesPrice | ApiMessageActionSuggestedPostApproval
+  | ApiMessageActionPaidMessagesRefunded | ApiMessageActionNoPaidMessagesTokenUsed | ApiMessageActionPaidMessagesPrice
+  | ApiMessageActionSuggestedPostApproval
   | ApiMessageActionSuggestedPostSuccess | ApiMessageActionSuggestedPostRefund | ApiMessageActionTodoCompletions
   | ApiMessageActionTodoAppendTasks | ApiMessageActionPollAppendAnswer | ApiMessageActionPollDeleteAnswer
   | ApiMessageActionStarGiftPurchaseOffer

@@ -9,6 +9,7 @@ import type { ApiChatFullInfo, ApiSessionData, ApiUserFullInfo } from '../api/ty
 import type { ActionPayloads, GlobalState } from '../global/types';
 import { MAIN_THREAD_ID } from '../api/types';
 
+import { CRM_TELEGRAM_WORKER_QUERY } from '../config';
 import { getChatAvatarHash } from '../global/helpers';
 import { selectThreadReadState } from '../global/selectors/threads';
 import { callApi } from '../api/gramjs';
@@ -236,10 +237,15 @@ addActionHandler('apiUpdate', (global, actions, update): void => {
 
 const dcDomain = new URLSearchParams(self.location.search).get('dcDomain') ?? 'dc';
 
-// Patch Worker constructor to pass variables to workers
+// Pass CRM connection parameters to the Telegram API worker
 const OriginalWorker = window.Worker;
 window.Worker = class PatchedWorker extends OriginalWorker {
   constructor(url: string | URL, options?: WorkerOptions) {
+    if (!new URLSearchParams(options?.name).has(CRM_TELEGRAM_WORKER_QUERY)) {
+      super(url, options);
+      return;
+    }
+
     const newUrl = url instanceof URL ? url : new URL(url, self.location.href);
     newUrl.searchParams.set('accountId', new URLSearchParams(self.location.search).get('accountId') ?? '');
     newUrl.searchParams.set('_dcAuth', dcAuthParams ?? '');

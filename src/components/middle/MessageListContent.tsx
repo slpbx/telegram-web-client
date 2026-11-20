@@ -25,21 +25,19 @@ import { getPeerTitle } from '../../global/helpers/peers';
 import { getMessageForumTopicId, isMessageInForumTopic } from '../../global/helpers/replies';
 import { selectChatMessage, selectSender } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
-import { formatHumanDate, formatScheduledDateTime } from '../../util/dates/oldDateFormat';
 import { isUserId } from '../../util/entities/ids';
-import { convertTonFromNanos } from '../../util/formatCurrency';
 import { compact } from '../../util/iteratees';
-import { formatMessageListDate } from '../../util/localization/dateFormat';
+import { formatCalendarDate, formatMessageListDate, secondsToDate } from '../../util/localization/dateFormat';
 import { formatStarsAsText, formatTonAsText } from '../../util/localization/format';
 import { isAlbum, isDocumentGroup } from './helpers/groupMessages';
 import { consumePendingTopGrowth } from './helpers/messageListReserves';
+import { consumeMessageWidgetResize } from './helpers/messageWidgetResize';
 import { preventMessageInputBlur } from './helpers/preventMessageInputBlur';
 import { renderPeerLink } from './message/helpers/messageActions';
 
 import useDerivedSignal from '../../hooks/useDerivedSignal';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
-import useOldLang from '../../hooks/useOldLang';
 import useResizeObserver from '../../hooks/useResizeObserver';
 import useMessageObservers from './hooks/useMessageObservers';
 import useScrollHooks from './hooks/useScrollHooks';
@@ -76,6 +74,8 @@ interface OwnProps {
   isComments?: boolean;
   noAvatars: boolean;
   containerRef: ElementRef<HTMLDivElement>;
+  bubbleCanvasRef?: ElementRef<HTMLCanvasElement>;
+  hasOwnGradient?: boolean;
   anchorIdRef: { current: string | undefined };
   memoUnreadDividerBeforeIdRef: { current: number | undefined };
   memoFirstUnreadIdRef: { current: number | undefined };
@@ -158,6 +158,8 @@ const MessageListContent = ({
   isBotForum,
   noAvatars,
   containerRef,
+  bubbleCanvasRef,
+  hasOwnGradient,
   anchorIdRef,
   memoUnreadDividerBeforeIdRef,
   memoFirstUnreadIdRef,
@@ -194,13 +196,14 @@ const MessageListContent = ({
     const newHeight = entry.contentRect.height;
     const prevHeight = prevContentHeightRef.current;
     prevContentHeightRef.current = newHeight;
+    const widgetGrowth = consumeMessageWidgetResize(entry.target);
     if (prevHeight === undefined) {
       consumePendingTopGrowth(entry.target.closest<HTMLElement>('.MessageList')!);
       return;
     }
 
-    const growth = newHeight - prevHeight;
-    if (growth > 0) onContentResize?.(growth);
+    const growth = newHeight - prevHeight - widgetGrowth;
+    onContentResize?.(growth);
   });
 
   useResizeObserver(messagesContainerRef, handleContentResize);
@@ -245,12 +248,11 @@ const MessageListContent = ({
     onScrollDownToggle,
   });
 
-  const oldLang = useOldLang();
   const lang = useLang();
 
   const unreadDivider = (
     <div className={buildClassName(UNREAD_DIVIDER_CLASS, 'local-action-message')} key="unread-messages">
-      <span>{oldLang('UnreadMessages')}</span>
+      <span>{lang('UnreadMessages')}</span>
     </div>
   );
   const renderPaidMessageAction = (message: ApiMessage, album?: IAlbum) => {
@@ -304,11 +306,11 @@ const MessageListContent = ({
 
       const tableData: TableEntry[] = compact([
         [lang('TitlePrice'), price ? (price.currency === 'TON'
-          ? formatTonAsText(lang, convertTonFromNanos(price.amount))
+          ? formatTonAsText(lang, price.amount)
           : formatStarsAsText(lang, price.amount)) : lang('SuggestMessageNoPrice')],
         [lang('TitleTime'),
           scheduleDate
-            ? formatScheduledDateTime(scheduleDate, lang, oldLang)
+            ? formatCalendarDate(lang, secondsToDate(scheduleDate), { isShort: true, withTime: true })
             : lang('SuggestMessageAnytime'),
         ],
       ]);
@@ -565,7 +567,7 @@ const MessageListContent = ({
         isThreadTopMessage && (
           <div className="local-action-message" key={`discussion-started-${lastMessageId}`}>
             <span>
-              {oldLang(isEmptyThread
+              {lang(isEmptyThread
                 ? (isComments ? 'NoComments' : 'NoReplies') : 'DiscussionStarted')}
             </span>
           </div>
@@ -584,10 +586,12 @@ const MessageListContent = ({
       >
         <span dir="auto">
           {isSchedule && dateGroup.originalDate === SCHEDULED_WHEN_ONLINE && (
-            oldLang('MessageScheduledUntilOnline')
+            lang('MessageScheduledUntilOnline')
           )}
           {isSchedule && dateGroup.originalDate !== SCHEDULED_WHEN_ONLINE && (
-            oldLang('MessageScheduledOn', formatHumanDate(oldLang, dateGroup.datetime, undefined, true))
+            lang('MessageScheduledOn', {
+              date: formatCalendarDate(lang, new Date(dateGroup.datetime), { variant: 'absolute' }),
+            })
           )}
           {!isSchedule && formatMessageListDate(lang, new Date(dateGroup.datetime))}
         </span>
@@ -736,7 +740,16 @@ const MessageListContent = ({
   });
 
   return (
-    <div ref={messagesContainerRef} className="messages-container" teactFastList>
+    <div
+      ref={messagesContainerRef}
+      className={buildClassName(
+        'messages-container', bubbleCanvasRef && 'with-bubble-canvas', hasOwnGradient && 'with-own-gradient',
+      )}
+      teactFastList
+    >
+      {bubbleCanvasRef && (
+        <canvas ref={bubbleCanvasRef} key="bubble-canvas" className="bubble-canvas" />
+      )}
       {withHistoryTriggers && <div ref={backwardsTriggerRef} key="backwards-trigger" className="backwards-trigger" />}
       {shouldRenderAccountInfo
         && <MessageListAccountInfo key={`account_info_${chatId}`} chatId={chatId} hasMessages />}

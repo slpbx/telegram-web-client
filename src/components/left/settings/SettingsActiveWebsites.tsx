@@ -1,4 +1,3 @@
-import type { FC } from '../../../lib/teact/teact';
 import {
   memo, useCallback, useEffect, useState,
 } from '../../../lib/teact/teact';
@@ -7,16 +6,15 @@ import { getActions, getGlobal, withGlobal } from '../../../global';
 import type { ApiWebSession } from '../../../api/types';
 
 import buildClassName from '../../../util/buildClassName';
-import { formatPastTimeShort } from '../../../util/dates/oldDateFormat';
+import { formatCompactTimestamp, secondsToDate } from '../../../util/localization/dateFormat';
 
 import useFlag from '../../../hooks/useFlag';
 import useHistoryBack from '../../../hooks/useHistoryBack';
-import useOldLang from '../../../hooks/useOldLang';
+import useLang from '../../../hooks/useLang';
 
 import Avatar from '../../common/Avatar';
 import FullNameTitle from '../../common/FullNameTitle';
 import Island, { IslandDescription, IslandTitle } from '../../gili/layout/Island';
-import ConfirmDialog from '../../ui/ConfirmDialog';
 import ListItem from '../../ui/ListItem';
 import SettingsActiveWebsite from './SettingsActiveWebsite';
 
@@ -32,30 +30,21 @@ type StateProps = {
   orderedHashes: string[];
 };
 
-const SettingsActiveWebsites: FC<OwnProps & StateProps> = ({
+const SettingsActiveWebsites = ({
   isActive,
   byHash,
   orderedHashes,
   onReset,
-}) => {
-  const {
-    terminateWebAuthorization,
-    terminateAllWebAuthorizations,
-  } = getActions();
+}: OwnProps & StateProps) => {
+  const { terminateWebAuthorization, openSettingsConfirmation } = getActions();
 
-  const lang = useOldLang();
-  const [isConfirmTerminateAllDialogOpen, openConfirmTerminateAllDialog, closeConfirmTerminateAllDialog] = useFlag();
+  const lang = useLang();
   const [openedWebsiteHash, setOpenedWebsiteHash] = useState<string | undefined>();
   const [isModalOpen, openModal, closeModal] = useFlag();
 
   const handleTerminateAuthClick = useCallback((hash: string) => {
     terminateWebAuthorization({ hash });
   }, [terminateWebAuthorization]);
-
-  const handleTerminateAllAuth = useCallback(() => {
-    closeConfirmTerminateAllDialog();
-    terminateAllWebAuthorizations();
-  }, [closeConfirmTerminateAllDialog, terminateAllWebAuthorizations]);
 
   const handleOpenSessionModal = useCallback((hash: string) => {
     setOpenedWebsiteHash(hash);
@@ -69,10 +58,10 @@ const SettingsActiveWebsites: FC<OwnProps & StateProps> = ({
 
   // Close when empty
   useEffect(() => {
-    if (!orderedHashes.length) {
+    if (isActive && !orderedHashes.length) {
       onReset();
     }
-  }, [onReset, orderedHashes]);
+  }, [isActive, onReset, orderedHashes]);
 
   useHistoryBack({
     isActive,
@@ -116,7 +105,7 @@ const SettingsActiveWebsites: FC<OwnProps & StateProps> = ({
         <div className="multiline-item full-size" dir="auto">
           <div className="title title-with-date">
             {bot && <FullNameTitle className={styles.title} peer={bot} />}
-            <span className="date">{formatPastTimeShort(lang, session.dateActive * 1000)}</span>
+            <span className="date">{formatCompactTimestamp(lang, secondsToDate(session.dateActive))}</span>
           </div>
           <span className={buildClassName('subtitle', 'black', 'tight', styles.platform)}>
             {session.domain}
@@ -145,23 +134,15 @@ const SettingsActiveWebsites: FC<OwnProps & StateProps> = ({
           icon="stop"
           ripple
           narrow
-          onClick={openConfirmTerminateAllDialog}
+          onClick={() => openSettingsConfirmation({ confirmation: 'terminateAllWebSessions' })}
         >
-          {lang('AuthSessions.LogOutApplications')}
+          {lang('AuthSessionsLogOutApplications')}
         </ListItem>
       </Island>
       <IslandDescription className={styles.clearHelp}>
         {lang('ClearOtherWebSessionsHelp')}
       </IslandDescription>
       {renderSessions(orderedHashes)}
-      <ConfirmDialog
-        isOpen={isConfirmTerminateAllDialogOpen}
-        onClose={closeConfirmTerminateAllDialog}
-        title={lang('AuthSessions.LogOutApplications')}
-        text={lang('AreYouSureWebSessions')}
-        confirmHandler={handleTerminateAllAuth}
-        confirmIsDestructive
-      />
       <SettingsActiveWebsite isOpen={isModalOpen} hash={openedWebsiteHash} onClose={handleCloseWebsiteModal} />
     </div>
   );

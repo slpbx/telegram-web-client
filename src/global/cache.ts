@@ -7,8 +7,11 @@ import type {
   ApiKeyboardButton,
   ApiMessage,
   ApiPhoto,
+  ApiTonAmount,
+  ApiTypeCurrencyAmount,
   ApiVideo,
 } from '../api/types';
+import type { ApiMessageAction } from '../api/types/messageActions';
 import type {
   IThemeSettings, MessageList, PerformanceType, ThemeKey, ThreadId, TopicsInfo,
 } from '../types';
@@ -31,28 +34,30 @@ import {
   IS_SCREEN_LOCKED_CACHE_KEY,
   SAVED_FOLDER_ID,
   SHARED_STATE_CACHE_KEY,
+  TON_CURRENCY_CODE,
 } from '../config';
+import { buildColor, serializeColor } from '../lib/color';
+import { toRawAddress } from '../lib/ton/address';
 import { MAIN_IDB_STORE } from '../util/browser/idb';
 import { isUserId } from '../util/entities/ids';
 import { getOrderedIds } from '../util/folderManager';
 import {
-  compact, pick, pickTruthy, unique,
+  compact, omit, pick, pickTruthy, unique,
 } from '../util/iteratees';
 import { ACCOUNT_SLOT, getGlobalStateCacheKey, GLOBAL_STATE_CACHE_KEY } from '../util/multiaccount';
+import { parseJsonWithBigInt, stringifyJsonWithBigInt } from '../util/numbers';
 import { getDek, writeGlobalsVaultForSlot } from '../util/passcode';
 import { onBeforeUnload, throttle } from '../util/schedulers';
 import { getServerTime } from '../util/serverTime';
 import { hasStoredSession } from '../util/sessions';
 import { getSystemTheme } from '../util/systemTheme';
-import { getDefaultPatternColor } from '../util/wallpaper';
-import { migrateLegacyWallpaperBlobs, prefetchWallpaperUrl } from '../util/wallpaperStorage';
+import { getDefaultPatternColor, getThemeWallpaper } from '../util/wallpaper';
+import { migrateLegacyWallpaperBlobs, prefetchWallpaperUrl } from '../util/wallpaper/storage';
 import { buildPageAudioById } from './helpers/buildPageAudioById';
 import { selectSharedSettings } from './selectors/sharedState';
 import { selectThreadInfo } from './selectors/threads';
 import { addActionHandler, getGlobal } from './index';
-import {
-  INITIAL_GLOBAL_STATE, SHARED_STATE_CACHE_VERSION,
-} from './initialState';
+import { INITIAL_GLOBAL_STATE, SHARED_STATE_CACHE_VERSION } from './initialState';
 import { clearGlobalForLockScreen, updatePasscodeSettings } from './reducers';
 import {
   selectChatLastMessageId,
@@ -63,6 +68,7 @@ import {
   selectTopicsInfo,
   selectViewportIds,
   selectVisibleUsers,
+  selectWalletTransactions,
 } from './selectors';
 
 import { getIsMobile } from '../hooks/useAppLayout';
@@ -70,11 +76,21 @@ import { getIsMobile } from '../hooks/useAppLayout';
 const UPDATE_THROTTLE = 5000;
 // The cached history is only a head start; the first page from the server replaces it
 const WALLET_TRANSACTIONS_CACHE_LIMIT = 20;
+const APP_CONFIG_NANOTON_KEYS = [
+  'tonSuggestedPostAmountMax', 'tonSuggestedPostAmountMin', 'tonStargiftResaleAmountMax', 'tonStargiftResaleAmountMin',
+  'walletTransferMinNanos',
+] as const;
 
 // `patternColor` values the cache migration recognizes as defaults and replaces with the
 // wallpaper-derived ones
 const LEGACY_DEFAULT_PATTERN_COLOR = '#4A8E3A8C';
 const LEGACY_DARK_THEME_PATTERN_COLOR = '#48576166';
+
+// Bump `SHARED_STATE_CACHE_VERSION` in `initialState.ts` alongside the newest step here
+const SHARED_STATE_PATTERN_COLORS_CACHE_VERSION = 3;
+const SHARED_STATE_V1_LIGHT_PATTERN_COLOR = '#77854b66';
+const SHARED_STATE_V1_DARK_PATTERN_COLOR = '#27308a66';
+const SHARED_STATE_HEX_PATTERN_COLORS_CACHE_VERSION = 5;
 const updateCacheThrottled = throttle(() => onFullyIdle(() => updateCache()), UPDATE_THROTTLE, false);
 const updateCacheForced = () => updateCache(true);
 
@@ -100,11 +116,26 @@ export function loadCachedGlobal() {
 }
 
 export function loadCachedGlobalForSlot(slot: number | undefined) {
-  return MAIN_IDB_STORE.get<GlobalState>(getGlobalStateCacheKey(slot));
+  return readCachedState<GlobalState>(getGlobalStateCacheKey(slot));
 }
 
 export function loadCachedSharedState() {
-  return MAIN_IDB_STORE.get<SharedState>(SHARED_STATE_CACHE_KEY);
+  return readCachedState<SharedState>(SHARED_STATE_CACHE_KEY);
+}
+
+async function readCachedState<T>(key: string): Promise<T | undefined> {
+  try {
+    return await MAIN_IDB_STORE.get<T>(key);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'NotReadableError') {
+      // A missing backing file invalidates only this disposable cache record.
+      // Cleanup failure must not prevent startup from using fresh state.
+      await MAIN_IDB_STORE.del(key).catch(() => undefined);
+      return undefined;
+    }
+
+    throw err;
+  }
 }
 
 export function removeGlobalFromCache() {
@@ -200,7 +231,7 @@ async function readCache(initialState: GlobalState): Promise<GlobalState> {
   }
 
   const json = localStorage.getItem(GLOBAL_STATE_CACHE_KEY);
-  const cachedFromLocalStorage = json ? JSON.parse(json) as GlobalState : undefined;
+  const cachedFromLocalStorage = json ? parseJsonWithBigInt<GlobalState>(json) : undefined;
   if (cachedFromLocalStorage) localStorage.removeItem(GLOBAL_STATE_CACHE_KEY);
 
   let cached = cachedFromLocalStorage || await loadCachedGlobal();
@@ -266,7 +297,10 @@ export function migrateSharedCache(
   let migrated = cached || initialState;
 
   if (cacheVersion < SHARED_STATE_CACHE_VERSION) {
-    const { messageBlur, ...performance } = settings.performance as PerformanceType & { messageBlur?: boolean };
+    const { messageBlur, snapEffect, ...performance } = settings.performance as PerformanceType & {
+      messageBlur?: boolean;
+      snapEffect?: boolean;
+    };
 
     migrated = {
       ...migrated,
@@ -280,13 +314,59 @@ export function migrateSharedCache(
     };
   }
 
+  if (cacheVersion < SHARED_STATE_PATTERN_COLORS_CACHE_VERSION) {
+    const themes = cloneThemeSettings(migrated.settings.themes);
+    if (themes.light?.patternColor === SHARED_STATE_V1_LIGHT_PATTERN_COLOR) {
+      themes.light.patternColor = getDefaultPatternColor('light');
+    }
+
+    if (themes.dark?.patternColor === SHARED_STATE_V1_DARK_PATTERN_COLOR) {
+      themes.dark.patternColor = getDefaultPatternColor('dark');
+    }
+
+    migrated = {
+      ...migrated,
+      settings: {
+        ...migrated.settings,
+        themes,
+      },
+    };
+  }
+
+  if (cacheVersion < SHARED_STATE_HEX_PATTERN_COLORS_CACHE_VERSION) {
+    // Older versions saved `patternColor` as `hsla(...)`, while the wallpaper helpers expect hex
+    const themes = cloneThemeSettings(migrated.settings.themes);
+    (['light', 'dark'] as const).forEach((theme) => {
+      const patternColor = themes[theme]?.patternColor;
+      if (!patternColor || patternColor.startsWith('#')) return;
+
+      try {
+        themes[theme]!.patternColor = serializeColor(
+          buildColor(patternColor), { format: 'hex', collapse: false, alpha: true },
+        );
+      } catch {
+        themes[theme]!.patternColor = getDefaultPatternColor(theme);
+      }
+    });
+
+    migrated = {
+      ...migrated,
+      settings: {
+        ...migrated.settings,
+        themes,
+      },
+    };
+  }
+
   return migrated;
 }
 
 function prefetchCurrentWallpaperUrl(global: GlobalState) {
   const { theme, themes, shouldUseSystemTheme } = selectSharedSettings(global);
   const currentTheme = shouldUseSystemTheme ? getSystemTheme() : theme;
-  return prefetchWallpaperUrl(themes[currentTheme]?.background);
+  const settings = themes[currentTheme];
+  const wallpaper = getThemeWallpaper(settings);
+  return prefetchWallpaperUrl(settings?.background ?? (wallpaper?.document ? wallpaper.slug : undefined));
 }
 
 export function migrateCache(cached: GlobalState, initialState: GlobalState) {
@@ -313,6 +393,10 @@ function pruneExpiredEphemeralMessages(cached: GlobalState) {
 
 function unsafeMigrateCache(cached: GlobalState, initialState: GlobalState) {
   const untypedCached = cached as any;
+  // Push registrations are reconciled against the shared subscription registry
+  delete untypedCached.push;
+
+  cached.messageWidgetStorage ||= {};
   Object.values(cached.chats.fullInfoById).forEach((fullInfo) => {
     fullInfo.isCache = true;
   });
@@ -365,6 +449,10 @@ function unsafeMigrateCache(cached: GlobalState, initialState: GlobalState) {
 
   if (cachedSharedSettings.shouldReplaceTextShortcuts === undefined) {
     cachedSharedSettings.shouldReplaceTextShortcuts = true;
+  }
+
+  if (!cachedSharedSettings.keyboardShortcuts) {
+    cachedSharedSettings.keyboardShortcuts = {};
   }
 
   if (cached.appConfig.webAppAllowedProtocols === undefined) {
@@ -426,6 +514,16 @@ function unsafeMigrateCache(cached: GlobalState, initialState: GlobalState) {
   if (cached.cacheVersion < 7) {
     migrateButtonActions(cached);
     cached.cacheVersion = 7;
+  }
+
+  if (cached.cacheVersion < 8) {
+    migrateNanotonsToBigInt(cached);
+    cached.cacheVersion = 8;
+  }
+
+  if (cached.cacheVersion < 9) {
+    migrateWalletNftAddresses(cached);
+    cached.cacheVersion = 9;
   }
 
   if (!cached.auth) {
@@ -528,9 +626,9 @@ function reduceGlobal<T extends GlobalState>(global: T) {
       'recentEmojis',
       'recentCustomEmojis',
       'emojiGroups',
-      'push',
       'serviceNotifications',
       'attachmentSettings',
+      'mediaEditorSettings',
       'leftColumnWidth',
       'archiveSettings',
       'mediaViewer',
@@ -538,9 +636,11 @@ function reduceGlobal<T extends GlobalState>(global: T) {
       'shouldShowContextMenuHint',
       'trustedBotIds',
       'recentlyFoundChatIds',
+      'recentlyFoundSettingIds',
       'peerColors',
       'savedReactionTags',
       'timezones',
+      'shareThemeBackdrops',
       'availableEffectById',
       'walletCurrency',
       'currencyRates',
@@ -551,6 +651,7 @@ function reduceGlobal<T extends GlobalState>(global: T) {
     users: reduceUsers(global),
     chats: reduceChats(global),
     messages: reduceMessages(global),
+    messageWidgetStorage: reduceMessageWidgetStorage(global),
     settings: reduceSettings(global),
     chatFolders: reduceChatFolders(global),
     groupCalls: reduceGroupCalls(global),
@@ -589,12 +690,27 @@ function reduceSharedState(sharedState: SharedState): SharedState {
   };
 }
 
-export function serializeGlobal<T extends GlobalState>(global: T) {
-  return JSON.stringify(reduceGlobal(global));
+function reduceMessageWidgetStorage(global: GlobalState): GlobalState['messageWidgetStorage'] {
+  const result: GlobalState['messageWidgetStorage'] = {};
+  Object.entries(global.messageWidgetStorage).forEach(([chatId, byId]) => {
+    Object.entries(byId).forEach(([messageId, {
+      senderId, threadId, storage: { local }, lastSeenAt, height, resizeAnchor,
+    }]) => {
+      const hasLocal = Boolean(local && Object.keys(local).length);
+      const isLoaded = Boolean(global.messages.byChatId[chatId]?.byId[Number(messageId)]);
+      if (!hasLocal && (!height || !isLoaded)) return;
+      result[chatId] ||= {};
+      result[chatId][Number(messageId)] = {
+        senderId, threadId, storage: hasLocal ? { local } : {}, lastSeenAt: hasLocal ? lastSeenAt : undefined,
+        height, resizeAnchor,
+      };
+    });
+  });
+  return result;
 }
 
-export function serializeShared(sharedState: SharedState) {
-  return JSON.stringify(reduceSharedState(sharedState));
+export function serializeGlobal<T extends GlobalState>(global: T) {
+  return stringifyJsonWithBigInt(reduceGlobal(global));
 }
 
 function reduceStickers<T extends GlobalState>(global: T): GlobalState['stickers'] {
@@ -665,6 +781,9 @@ function reduceUsers<T extends GlobalState>(global: T): GlobalState['users'] {
     ...getOrderedIds(ARCHIVED_FOLDER_ID)?.slice(0, GLOBAL_STATE_CACHE_ARCHIVED_CHAT_LIST_LIMIT).filter(isUserId) || [],
     ...getOrderedIds(ALL_FOLDER_ID)?.filter(isUserId) || [],
     ...global.contactList?.userIds || [],
+    // The cached wallet history shows its peers by name
+    ...selectWalletTransactions(global)?.slice(0, WALLET_TRANSACTIONS_CACHE_LIMIT)
+      .flatMap(({ peer }) => (peer.type === 'user' ? [peer.userId] : [])) || [],
     ...Object.keys(byId),
   ]).slice(0, GLOBAL_STATE_CACHE_USER_LIST_LIMIT);
 
@@ -708,6 +827,10 @@ function reduceChats<T extends GlobalState>(global: T): GlobalState['chats'] {
     ...currentChatIds,
     ...messagesChatIds,
     ...topPeerIds,
+    // The cached wallet history shows its channels by name. They go before the folders, whose long lists are cut by
+    // the chat limit.
+    ...selectWalletTransactions(global)?.slice(0, WALLET_TRANSACTIONS_CACHE_LIMIT)
+      .flatMap(({ peer }) => (peer.type === 'channel' ? [peer.channelId] : [])) || [],
     ...global.recentlyFoundChatIds || [],
     ...getOrderedIds(ARCHIVED_FOLDER_ID)?.slice(0, GLOBAL_STATE_CACHE_ARCHIVED_CHAT_LIST_LIMIT) || [],
     ...getOrderedIds(ALL_FOLDER_ID) || [],
@@ -839,6 +962,7 @@ function reduceMessages<T extends GlobalState>(global: T): GlobalState['messages
           ...thread.localState,
           listedIds: thread.localState?.lastViewportIds,
           draft: thread.localState?.draft,
+          webPagePreviewId: undefined,
           typingStatusByPeerId: undefined,
         },
       };
@@ -952,6 +1076,7 @@ function omitLocalVideo(video: ApiVideo): ApiVideo {
     ...video,
     blobUrl: undefined,
     previewBlobUrl: undefined,
+    editPreview: undefined,
   };
 }
 
@@ -964,9 +1089,10 @@ function omitLocalDocument(document: ApiDocument): ApiDocument {
 
 function reduceSettings<T extends GlobalState>(global: T): GlobalState['settings'] {
   const {
-    byKey, botVerificationShownPeerIds, notifyDefaults, lastPremiumBandwithNotificationDate, accountDaysTtl,
+    byKey, botVerificationShownPeerIds, notifyDefaults, lastPremiumBandwithNotificationDate, accountDaysTtl, chatThemes,
   } = global.settings;
 
+  // Cached palettes remain usable offline; the catalog refresh restores wallpaper documents in the worker
   return {
     byKey,
     privacy: {},
@@ -974,6 +1100,7 @@ function reduceSettings<T extends GlobalState>(global: T): GlobalState['settings
     lastPremiumBandwithNotificationDate,
     notifyDefaults,
     accountDaysTtl,
+    chatThemes,
   };
 }
 
@@ -1004,10 +1131,15 @@ function reduceWallet<T extends GlobalState>(global: T): GlobalState['wallet'] {
     state: wallet.state,
     // The logout warning counts their last known balances while the network has not answered
     savedWallets: wallet.savedWallets,
-    // Sent transfers keep their hash and seqno; the cursor is reset to the stale marker
+    // Kept to be saved after a reload
+    cardDraft: wallet.cardDraft,
+    // Sent transfers are kept with their hash and seqno, and transfers without an answer with their body hashes. A
+    // transfer that did not reach the server is not kept. The history cursor is reset to the stale marker.
+    // The chat card of a pending transfer is not cached, and after a reload its local id can go to another message
     transactions: wallet.transactions
-      ?.filter(({ isPending, msgHash }) => !isPending || msgHash)
-      .slice(0, WALLET_TRANSACTIONS_CACHE_LIMIT),
+      ?.filter((item) => item.msgHash || item.bodyHashes || (!item.isPending && item.id !== item.localId))
+      .slice(0, WALLET_TRANSACTIONS_CACHE_LIMIT)
+      .map((item) => (item.localMessageId === undefined ? item : omit(item, ['localMessageId']))),
     nextOffset: '',
   };
 }
@@ -1040,4 +1172,87 @@ function migrateButtonActions(cached: GlobalState) {
       });
     });
   });
+}
+
+// A cache saved by an earlier app version holds TON amounts as plain numbers, and the wallet balance is an
+// `ApiTonAmount` object
+// Collectibles compare by the raw NFT address. A cached card has its stickers without one and comes again with the
+// profile.
+function migrateWalletNftAddresses(cached: GlobalState) {
+  Object.values(cached.users.fullInfoById).forEach((fullInfo) => {
+    delete fullInfo.walletCard;
+  });
+
+  cached.wallet?.transactions?.forEach(({ collectible }) => {
+    if (collectible) collectible.address = toRawAddress(collectible.address) ?? collectible.address;
+  });
+}
+
+function migrateNanotonsToBigInt(cached: GlobalState) {
+  const { wallet, appConfig } = cached;
+
+  if (wallet?.state) {
+    const balance = wallet.state.balance as bigint | number | ApiTonAmount;
+    wallet.state.balance = BigInt(typeof balance === 'object' ? balance.amount : balance);
+  }
+
+  wallet?.transactions?.forEach((transaction) => {
+    transaction.amount = BigInt(transaction.amount);
+    if (transaction.fee !== undefined) transaction.fee = BigInt(transaction.fee);
+  });
+
+  wallet?.savedWallets?.forEach((savedWallet) => {
+    if (savedWallet.balance !== undefined) savedWallet.balance = BigInt(savedWallet.balance);
+  });
+
+  APP_CONFIG_NANOTON_KEYS.forEach((key) => {
+    const value = appConfig?.[key];
+    if (value !== undefined) appConfig[key] = BigInt(value);
+  });
+
+  Object.values(cached.messages.byChatId).forEach(({ byId, ephemeralById, threadsById }) => {
+    [...Object.values(byId), ...Object.values(ephemeralById)].forEach(({ content: { action }, suggestedPostInfo }) => {
+      migrateCurrencyAmountToBigInt(suggestedPostInfo?.price);
+      if (action) migrateActionNanotonsToBigInt(action);
+    });
+
+    Object.values(threadsById).forEach(({ localState }) => {
+      migrateCurrencyAmountToBigInt(localState?.draft?.suggestedPostInfo?.price);
+    });
+  });
+
+  Object.values(cached.messages.webPageById).forEach((webPage) => {
+    if (webPage.webpageType === 'full') webPage.gift?.resellPrice?.forEach(migrateCurrencyAmountToBigInt);
+  });
+}
+
+function migrateActionNanotonsToBigInt(action: ApiMessageAction) {
+  switch (action.type) {
+    case 'gramTransfer':
+      action.amount = BigInt(action.amount);
+      break;
+    case 'giftPremium':
+    case 'giftCode':
+    case 'giftStars':
+    case 'giftTon':
+      if (action.cryptoAmount !== undefined) action.cryptoAmount = BigInt(action.cryptoAmount);
+      break;
+    case 'starGiftUnique':
+      migrateCurrencyAmountToBigInt(action.resaleAmount);
+      action.gift.resellPrice?.forEach(migrateCurrencyAmountToBigInt);
+      break;
+    case 'suggestedPostApproval':
+    case 'suggestedPostSuccess':
+      migrateCurrencyAmountToBigInt(action.amount);
+      break;
+    case 'starGiftPurchaseOffer':
+    case 'starGiftPurchaseOfferDeclined':
+      migrateCurrencyAmountToBigInt(action.price);
+      action.gift.resellPrice?.forEach(migrateCurrencyAmountToBigInt);
+      break;
+  }
+}
+
+function migrateCurrencyAmountToBigInt(currencyAmount?: ApiTypeCurrencyAmount) {
+  if (currencyAmount?.currency === TON_CURRENCY_CODE) currencyAmount.amount = BigInt(currencyAmount.amount);
 }

@@ -2,6 +2,7 @@ import type { ActionReturnType } from '../../types';
 
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
 import { throttle } from '../../../util/schedulers';
+import { getIsWalletGiftDepositConfirmed } from '../../helpers/wallet';
 import { addActionHandler, getActions } from '../../index';
 import {
   clearWalletRecords,
@@ -11,6 +12,8 @@ import {
   updateWalletServerState,
   updateWalletTonConnectSession,
 } from '../../reducers/wallet';
+import { selectWalletTransactions } from '../../selectors';
+import { removeSentCardStickers } from '../api/wallet';
 
 // The server reports each step of a transfer, and a burst of them is one history change
 const HISTORY_REFRESH_THROTTLE_MS = 2000;
@@ -51,7 +54,7 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
         actions.loadSavedWallets();
       } else {
         // A transfer may have taken a collectible with it
-        if (global.wallet?.transactions) {
+        if (selectWalletTransactions(global)) {
           refreshTransactions();
         }
 
@@ -73,7 +76,7 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
     case 'updateWalletActivity': {
       refreshState();
 
-      if (global.wallet?.transactions) {
+      if (selectWalletTransactions(global)) {
         refreshTransactions();
       }
 
@@ -86,26 +89,25 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
     // The update does not name the sending wallet, so only a local record it confirms is replaced
     case 'updateWalletSentTransaction': {
       const { msgHash, transaction } = update;
-      const isPendingHere = global.wallet?.transactions?.some(({ id, isPending }) => id === msgHash && isPending);
+      const isPendingHere = selectWalletTransactions(global)?.some(({ id, isPending }) => id === msgHash && isPending);
       if (!transaction || !isPendingHere) break;
 
-      return replacePendingWalletTransaction(global, msgHash, { ...transaction, msgHash });
+      if (getIsWalletGiftDepositConfirmed(transaction)) {
+        actions.reloadPeerSavedGifts({ peerId: global.currentUserId! });
+      }
+
+      const previous = selectWalletTransactions(global);
+      global = replacePendingWalletTransaction(global, msgHash, { ...transaction, msgHash });
+
+      return removeSentCardStickers(global, previous);
     }
 
     case 'updateWalletGaslessInfo':
       return updateWallet(global, { gaslessInfo: update.gaslessInfo });
 
-    case 'updateWalletTonConnectSession': {
-      const { session } = update;
-      const isConnectPrompt = session.isPending && session.manifest && !session.manifestError
-        && !session.isClosed && !session.isClosing;
-
-      if (isConnectPrompt) {
-        actions.openWalletTonConnectSession({ session, tabId: getCurrentTabId() });
-      }
-
-      return updateWalletTonConnectSession(global, session);
-    }
+    // A connection is approved only from the link it starts with, which names the host the manifest came from
+    case 'updateWalletTonConnectSession':
+      return updateWalletTonConnectSession(global, update.session);
 
     case 'updateWalletTonConnectPendingDisconnect': {
       actions.finishWalletTonConnectDisconnects({ sessionIds: update.sessionIds });

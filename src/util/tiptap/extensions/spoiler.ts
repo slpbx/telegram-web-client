@@ -4,6 +4,7 @@ import { ApiMessageEntityTypes } from '../../../api/types';
 
 import styles from '../styling.module.scss';
 
+// Also replayed for opener-last typing by `RichEditorReverseMarkdown`; keep it `$`-anchored with content captured last
 const INPUT_REGEX = /(?:^|\s)(\|\|(?=\S)(.*?\S)\|\|)$/;
 const TOKEN_REGEX = /^\|\|(?=\S)(.*?\S)\|\|/;
 
@@ -56,18 +57,5 @@ export const SpoilerMark = Mark.create({
       find: INPUT_REGEX,
       type: this.type,
     })];
-  },
-
-  addKeyboardShortcuts() {
-    return {
-      'Mod-p': () => {
-        if (this.editor.state.selection.empty && !this.editor.isActive(this.name)) {
-          return false;
-        }
-
-        return this.editor.commands.toggleMark(this.name);
-      },
-      'Mod-P': () => this.editor.commands.toggleMark(this.name),
-    };
   },
 });

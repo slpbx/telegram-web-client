@@ -9,6 +9,8 @@ import { type Target, viteStaticCopy } from 'vite-plugin-static-copy';
 import { watchAndRun } from 'vite-plugin-watch-and-run';
 
 import buildGitInfoPlugin from './plugins/gitInfo.ts';
+import buildWebManifestPlugin from './plugins/webManifest.ts';
+import { createWidgetSandbox } from './src/lib/widget-sandbox/vite.ts';
 import packageJson from './package.json' with { type: 'json' };
 
 const DIR_NAME = dirname(fileURLToPath(import.meta.url));
@@ -65,7 +67,7 @@ type BundleReportHook = (
   isWrite: boolean,
 ) => void | Promise<void>;
 
-export default defineConfig(({ mode }): UserConfig => {
+export default defineConfig(async ({ mode }): Promise<UserConfig> => {
   const env = loadEnv(mode, process.cwd(), '');
   setViteEnv(env);
   const {
@@ -77,25 +79,36 @@ export default defineConfig(({ mode }): UserConfig => {
     HTTPS_KEY_PATH: httpsKeyPath = '',
   } = env;
   const appEnv = env.APP_ENV || (mode === 'development' ? 'development' : 'production');
-  const appMockedClient = env.APP_MOCKED_CLIENT || '';
   const defaultAppTitle = `CRMchat TG Client${appEnv !== 'production' ? ' Beta' : ''}`;
   const baseUrl = env.BASE_URL || PRODUCTION_URL;
   const appTitle = env.APP_TITLE || defaultAppTitle;
   const isProductionApp = appEnv === 'production';
   const appleIcon = isProductionApp ? 'apple-touch-icon' : 'apple-touch-icon-dev';
-  const mainIcon = isProductionApp ? 'icon-192x192' : 'icon-dev-192x192';
-  const manifest = isProductionApp ? 'site.webmanifest' : 'site_dev.webmanifest';
+  const publicUrl = new URL(baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`);
+  const socialImageUrl = new URL(isProductionApp ? 'icon-512x512.png' : 'icon-dev-512x512.png', publicUrl).href;
+  const widgetSandbox = await createWidgetSandbox();
   const csp = buildCsp(appEnv);
+  const responseHeaders = {
+    'Content-Security-Policy': csp,
+    'Service-Worker-Allowed': '/',
+  };
   const isDevelopmentMode = mode === 'development';
   const telegramApiId = env.TELEGRAM_API_ID || '';
   const telegramApiHash = env.TELEGRAM_API_HASH || '';
   const workerReportBundles: OutputBundle[] = [];
   const plugins: PluginOption[] = [
+    widgetSandbox.plugin,
     buildGitInfoPlugin({
       appEnv,
       head: HEAD,
       isDevelopmentMode,
       rootDir: DIR_NAME,
+    }),
+    buildWebManifestPlugin({
+      // Matches the identity browsers already derive from `start_url` for installed production apps
+      id: isProductionApp ? publicUrl.pathname : undefined,
+      isProductionApp,
+      appTitle,
     }),
     viteStaticCopy({ targets: WATCHED_STATIC_COPY_TARGETS }),
     viteStaticCopy({
@@ -173,16 +186,15 @@ export default defineConfig(({ mode }): UserConfig => {
 
   setViteEnv({
     TG_APP_ENV: appEnv,
-    TG_APP_MOCKED_CLIENT: appMockedClient,
     TG_APP_NAME: env.APP_NAME || '',
     TG_APP_TITLE: appTitle,
     TG_PUBLIC_URL: baseUrl,
     TG_CSP: csp,
     TG_APPLE_ICON: appleIcon,
-    TG_MAIN_ICON: mainIcon,
-    TG_MANIFEST: manifest,
+    TG_SOCIAL_IMAGE_URL: socialImageUrl,
     TG_TELEGRAM_API_ID: telegramApiId,
     TG_TELEGRAM_API_HASH: telegramApiHash,
+    TG_VAPID_KEY: env.VAPID_KEY || '',
     TG_TEST_SESSION: env.TEST_SESSION || '',
   });
 
@@ -190,20 +202,13 @@ export default defineConfig(({ mode }): UserConfig => {
     base: './',
     envPrefix: ['VITE_', 'TG_'],
     assetsInclude: ['**/*.tgs'],
-    optimizeDeps: {
-      exclude: ['temml'],
-    },
     define: {
       APP_VERSION: JSON.stringify(APP_VERSION),
     },
     resolve: {
       tsconfigPaths: true,
-      alias: [
-        ...(appMockedClient === '1' ? [{
-          find: /^(?:\.\/client|(?:\.\.\/)*lib\/gramjs\/client)\/TelegramClient$/,
-          replacement: resolve(DIR_NAME, 'src/lib/gramjs/client/MockClient.ts'),
-        }] : []),
-      ],
+      // `lowlight` pins its own nested copy, while `@tiptap/extension-code-block-lowlight` uses the root one
+      dedupe: ['highlight.js'],
     },
     css: {
       modules: {
@@ -215,10 +220,7 @@ export default defineConfig(({ mode }): UserConfig => {
       host: '0.0.0.0',
       port: 1234,
       strictPort: true,
-      headers: {
-        'Content-Security-Policy': csp,
-        'Service-Worker-Allowed': '/',
-      },
+      headers: responseHeaders,
       https: getHttpsConfig(httpsCertPath, httpsKeyPath),
       warmup: {
         clientFiles: DEV_BUNDLE_WARMUP_CLIENT_FILES,
@@ -227,14 +229,18 @@ export default defineConfig(({ mode }): UserConfig => {
         ignored: DEV_SERVER_WATCH_IGNORES,
       },
     },
+    preview: {
+      headers: responseHeaders,
+    },
     build: {
       sourcemap: true,
       assetsInlineLimit: (filePath) => (IMAGE_ASSET_RE.test(filePath) ? false : undefined),
     },
     worker: {
-      plugins: shouldCollectWorkerReportBundles ? () => [
-        createWorkerBundleCollectorPlugin(workerReportBundles),
-      ] : undefined,
+      plugins: () => [
+        widgetSandbox.workerPlugin,
+        ...(shouldCollectWorkerReportBundles ? [createWorkerBundleCollectorPlugin(workerReportBundles)] : []),
+      ],
       rolldownOptions: {
         output: {
           entryFileNames: '[name]-[hash].js',

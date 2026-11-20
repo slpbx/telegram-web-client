@@ -5,94 +5,87 @@
   <meta charset="UTF-8">
 
   <title>
-    CRMchat TG Client
+    Telegram
   </title>
 
-  <meta name="title" content="CRMchat TG Client">
   <meta name="description"
-    content="CRMchat is the best CRM for TG">
+    content="Telegram is a cloud-based mobile and desktop messaging app with a focus on security and speed.">
   <meta name="viewport"
-        content="width=device-width, initial-scale=1, maximum-scale=1.0, user-scalable=no, shrink-to-fit=no, viewport-fit=cover">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="mobile-web-app-title" content="CRMchat TG Client">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="CRMchat TG Client">
-  <meta name="application-name" content="CRMchat TG Client">
-  <meta name="msapplication-TileColor" content="#2b5797">
-  <meta name="msapplication-config" content="./browserconfig.xml">
+        content="width=device-width, initial-scale=1, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="application-name" content="Telegram">
   <meta name="theme-color" content="#ffffff">
   <meta name="google" content="notranslate">
 
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' wss://*.dc.crmchat.ai wss://*.dcx.crmchat.ai wss://*.ru-dc.crmchat.ai blob: http: https: wss: ; script-src 'self' 'wasm-unsafe-eval' https://t.me/_websync_ https://telegram.me/_websync_ https://telegram.dog/_websync_; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https://ss3.4sqi.net/img/categories_v2/; media-src 'self' blob: data:; object-src 'none'; frame-src http: https: bitkeep: bnc: bybitapp: echooo: imtokenv2: mytonwallet-tc: nicegram-tc: safepal-tc: tonkeeper-pro-tc: tonkeeper-tc:; base-uri 'none'; form-action 'none';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' wss://*.web.telegram.org blob: http: https: wss: ; script-src 'self' 'wasm-unsafe-eval' https://t.me/_websync_ https://telegram.me/_websync_ https://telegram.dog/_websync_; worker-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https://ss3.4sqi.net/img/categories_v2/; media-src 'self' blob: data:; object-src 'none'; frame-src http: https: bitkeep: bnc: bybitapp: echooo: imtokenv2: mytonwallet-tc: nicegram-tc: safepal-tc: tonkeeper-pro-tc: tonkeeper-tc:; base-uri 'none'; form-action 'none';">
 
   <!-- Open Graph / Facebook -->
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://tg-client.crmchat.ai/">
-  <meta property="og:title" content="CRMchat TG Client">
+  <meta property="og:url" content="https://web.telegram.org/a">
+  <meta property="og:title" content="Telegram">
   <meta property="og:description"
-        content="CRMchat is the best CRM for TG">
-  <!-- <meta property="og:image" content="./icon-192x192.png"> -->
+        content="Telegram is a cloud-based mobile and desktop messaging app with a focus on security and speed.">
+  <meta property="og:image" content="https://web.telegram.org/a/icon-512x512.png">
 
   <!-- Twitter -->
-  <meta property="twitter:card" content="summary_large_image">
-  <meta property="twitter:url" content="https://tg-client.crmchat.ai/">
-  <meta property="twitter:title" content="CRMchat TG Client">
+  <meta property="twitter:card" content="summary">
+  <meta property="twitter:url" content="https://web.telegram.org/a">
+  <meta property="twitter:title" content="Telegram">
   <meta property="twitter:description"
-    content="CRMchat is the best CRM for TG">
-  <!-- <meta property="twitter:image" content="./icon-192x192.png"> -->
+    content="Telegram is a cloud-based mobile and desktop messaging app with a focus on security and speed.">
+  <meta property="twitter:image" content="https://web.telegram.org/a/icon-512x512.png">
 
-  <link rel="canonical" href="https://tg-client.crmchat.ai/">
-  <!-- <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+  <link rel="canonical" href="https://web.telegram.org/a">
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+  <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png">
-  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png">
-  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192x192.png">
-  <link rel="alternate icon" href="./favicon.ico" type="image/x-icon">
-  <link rel="manifest" id="the-manifest-placeholder" href="./site.webmanifest"> -->
+  <link rel="manifest" id="the-manifest-placeholder" href="./site.webmanifest" >
 
   <!-- Navigation opt-in must apply before parser-blocking scripts allow the first render -->
   <link rel="stylesheet" href="./view-transitions.css">
+  <!-- The last main wallpaper, served by the service worker, so the first paint already has it -->
+  <link rel="stylesheet" href="./wallpaper-snapshot.css">
+  <!-- The last islands layout, served the same way, for the elements at the start of `body` -->
+  <link rel="stylesheet" href="./skeleton-snapshot.css">
   <script  src="./redirect.js"></script>
+  <script  src="./initialChat.js"></script>
   <style>@layer reset,variables;@layer ui{@layer tablist,spinner,button,input,layout;}@layer components;</style>
-  <script type="module" crossorigin src="./assets/index-3C7UpUG8.js"></script>
+  <script type="module" crossorigin src="./assets/index-DorksKzN.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/rolldown-runtime-hePW80VL.js">
   <link rel="modulepreload" crossorigin href="./assets/core-wqAUrhUS.js">
-  <link rel="modulepreload" crossorigin href="./assets/fasterdom-BjW4mpPM.js">
-  <link rel="modulepreload" crossorigin href="./assets/teact-YLizUEpn.js">
-  <link rel="modulepreload" crossorigin href="./assets/colors-kc_hZAMr.js">
-  <link rel="modulepreload" crossorigin href="./assets/buffer-Bxh69E6y.js">
-  <link rel="modulepreload" crossorigin href="./assets/base64-_GGUqvD_.js">
-  <link rel="modulepreload" crossorigin href="./assets/useBackgroundMode-BN3ZfWMK.js">
-  <link rel="modulepreload" crossorigin href="./assets/preload-helper-uBIymjUX.js">
-  <link rel="modulepreload" crossorigin href="./assets/usePriorityPlaybackCheck-BAuFYllF.js">
-  <link rel="modulepreload" crossorigin href="./assets/InputText-DGg7Ln9o.js">
-  <link rel="modulepreload" crossorigin href="./assets/animation-CHhowEqk.js">
-  <link rel="modulepreload" crossorigin href="./assets/Transition-OA7D6Z0x.js">
-  <link rel="modulepreload" crossorigin href="./assets/codeLanguages-ammzPL0d.js">
-  <link rel="modulepreload" crossorigin href="./assets/useDebouncedCallback-DafE_Ei7.js">
-  <link rel="modulepreload" crossorigin href="./assets/Loading-BmolJUAG.js">
-  <link rel="modulepreload" crossorigin href="./assets/usePrevious-BzddYQ2b.js">
-  <link rel="modulepreload" crossorigin href="./assets/wallpaperStorage-B21EaRGZ.js">
-  <link rel="modulepreload" crossorigin href="./assets/Checkbox-CsXGzwoe.js">
-  <link rel="modulepreload" crossorigin href="./assets/messageSummary-D8mi-zc6.js">
-  <link rel="modulepreload" crossorigin href="./assets/DropdownMenu-Cg-bikhI.js">
-  <link rel="modulepreload" crossorigin href="./assets/launchMediaWorkers-DC6HcG84.js">
-  <link rel="modulepreload" crossorigin href="./assets/lock-DYzRW8n9.js">
-  <link rel="stylesheet" crossorigin href="./assets/InputText-Cj69WUze.css">
-  <link rel="stylesheet" crossorigin href="./assets/Transition-giLYO1y3.css">
-  <link rel="stylesheet" crossorigin href="./assets/Loading-CzX-7jrR.css">
-  <link rel="stylesheet" crossorigin href="./assets/usePrevious-DnHdxjhC.css">
-  <link rel="stylesheet" crossorigin href="./assets/wallpaperStorage-EsrHDrpR.css">
-  <link rel="stylesheet" crossorigin href="./assets/Checkbox-BGTxtSJ6.css">
-  <link rel="stylesheet" crossorigin href="./assets/DropdownMenu-Dcls08u0.css">
-  <link rel="stylesheet" crossorigin href="./assets/lock-CFec2QyT.css">
-  <link rel="stylesheet" crossorigin href="./assets/index-CbEMdS9q.css">
+  <link rel="modulepreload" crossorigin href="./assets/teact-2njdWJTE.js">
+  <link rel="modulepreload" crossorigin href="./assets/colors-DFlv_YSz.js">
+  <link rel="modulepreload" crossorigin href="./assets/buffer-CJ4aTzVB.js">
+  <link rel="modulepreload" crossorigin href="./assets/base64-NShRejUv.js">
+  <link rel="modulepreload" crossorigin href="./assets/useBackgroundMode-D6OxcJPZ.js">
+  <link rel="modulepreload" crossorigin href="./assets/preload-helper-CRzLMJPS.js">
+  <link rel="modulepreload" crossorigin href="./assets/math-BFWfKrQs.js">
+  <link rel="modulepreload" crossorigin href="./assets/usePriorityPlaybackCheck-BQ6D5oiz.js">
+  <link rel="modulepreload" crossorigin href="./assets/InputText-BNmmusFw.js">
+  <link rel="modulepreload" crossorigin href="./assets/device-DtUaxcTW.js">
+  <link rel="modulepreload" crossorigin href="./assets/gpuCanvas-C6qp7skC.js">
+  <link rel="modulepreload" crossorigin href="./assets/animation-Dfb4_KSt.js">
+  <link rel="modulepreload" crossorigin href="./assets/Transition-DD5iNpFO.js">
+  <link rel="modulepreload" crossorigin href="./assets/registry-D_TDb4Xy.js">
+  <link rel="modulepreload" crossorigin href="./assets/captureEscKeyListener-BOoDIXp2.js">
+  <link rel="modulepreload" crossorigin href="./assets/cycleRestrict-Bb2qNUJe.js">
+  <link rel="modulepreload" crossorigin href="./assets/useMultiaccountInfo-wqXT40ms.js">
+  <link rel="modulepreload" crossorigin href="./assets/codeLanguages-CQGpvknJ.js">
+  <link rel="modulepreload" crossorigin href="./assets/useModuleLoader-ClK6Yp1R.js">
+  <link rel="modulepreload" crossorigin href="./assets/Checkbox-qOvP2esB.js">
+  <link rel="modulepreload" crossorigin href="./assets/messageSummary-DgUMKww1.js">
+  <link rel="stylesheet" crossorigin href="./assets/InputText-CmlujDKi.css">
+  <link rel="stylesheet" crossorigin href="./assets/Transition-Cj4B4ITA.css">
+  <link rel="stylesheet" crossorigin href="./assets/Checkbox-BHMhHuvQ.css">
+  <link rel="stylesheet" crossorigin href="./assets/index-BDwqW33i.css">
 </head>
 
 <body id="root">
+  <div class="initial-folders-sidebar" aria-hidden="true"></div>
+  <div class="initial-left-column" aria-hidden="true"></div>
+  <div class="initial-right-column" aria-hidden="true"></div>
   <noscript>
     <video src="./nojs.mp4" class="nojs-video" muted loop autoplay playsinline disablePictureInPicture></video>
-    <h1>CRMchat TG Client</h1>
+    <h1>Telegram Web</h1>
     <p>Please, enable JavaScript to open the app.</p>
   </noscript>
   <div id="portals"></div>

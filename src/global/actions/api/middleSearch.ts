@@ -2,7 +2,7 @@ import type {
   ChatMediaSearchParams, ChatMediaSearchSegment, LoadingState, SharedMediaType, ThreadId,
 } from '../../../types';
 import type { ActionReturnType, GlobalState, TabArgs } from '../../types';
-import { type ApiPeer, MAIN_THREAD_ID } from '../../../api/types';
+import { type ApiMessage, type ApiPeer, MAIN_THREAD_ID } from '../../../api/types';
 import { LoadMoreDirection } from '../../../types';
 
 import {
@@ -13,11 +13,15 @@ import {
   PLAYLIST_OLDEST_ANCHOR_ID,
   SHARED_MEDIA_SLICE,
 } from '../../../config';
+import { tryParseDeepLink } from '../../../util/deepLinkParser';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
 import { buildCollectionByKey, isInsideSortedArrayRange } from '../../../util/iteratees';
 import { getSearchResultKey } from '../../../util/keys/searchResultKey';
 import { callApi } from '../../../api/gramjs';
-import { getIsSavedDialog, getMessageContentIds, isSameReaction } from '../../helpers';
+import {
+  getIsSavedDialog, getSharedMediaKeys, isSameReaction, parseSharedMediaKey,
+} from '../../helpers';
+import { isApiPeerChat } from '../../helpers/peers';
 import {
   addActionHandler, getActions, getGlobal, setGlobal,
 } from '../../index';
@@ -36,13 +40,19 @@ import {
 } from '../../reducers';
 import {
   selectChat,
+  selectChatByUsername,
   selectChatMediaSearch,
+  selectChatMessage,
   selectCurrentMessageList,
   selectCurrentMiddleSearch,
   selectCurrentSharedMediaSearch,
   selectPeer,
 } from '../../selectors';
 import { selectPlaybackSource } from '../../selectors/audioPlayer';
+import { selectThreadIdFromMessage } from '../../selectors/threads';
+
+// Searched for the media viewer, not the audio player
+const VIEWER_MEDIA_TYPES = new Set<SharedMediaType>(['media', 'gif']);
 
 addActionHandler('performMiddleSearch', async (global, actions, payload): Promise<void> => {
   const {
@@ -106,6 +116,26 @@ addActionHandler('performMiddleSearch', async (global, actions, payload): Promis
       savedTag,
       fromPeer,
     });
+
+    if (result && query && !isHashtag && !isSavedDialog && isApiPeerChat(peer)) {
+      global = getGlobal();
+      const link = tryParseDeepLink(query.trim());
+      if ((link?.type === 'privateMessageLink' && link.channelId === peer.id)
+        || (link?.type === 'publicMessageLink' && selectChatByUsername(global, link.username)?.id === peer.id)) {
+        let message = selectChatMessage(global, peer.id, link.messageId);
+        if (!message) {
+          const messageResult = await callApi('fetchMessage', { chat: peer, messageId: link.messageId });
+          message = messageResult !== 'MESSAGE_DELETED' ? messageResult?.message : undefined;
+        }
+
+        global = getGlobal();
+        result.messages = message && (!fromPeerId || message.senderId === fromPeerId)
+          && (threadId === MAIN_THREAD_ID || selectThreadIdFromMessage(global, message) === threadId)
+          ? [message] : [];
+        result.totalCount = result.messages.length;
+        result.nextOffsetId = undefined;
+      }
+    }
   }
 
   if (type === 'myChats') {
@@ -329,10 +359,18 @@ async function searchSharedMedia<T extends GlobalState>(
     global, resultChatId, threadId, type, newFoundIds, totalCount, nextOffsetId, tabId,
   );
   setGlobal(global);
+  loadPartialRichMessages(resultChatId, messages);
 
   if (!isBudgetPreload) {
     void searchSharedMedia(global, peer, threadId, type, nextOffsetId, true, isSavedDialog, tabId);
   }
+}
+
+// Search returns long rich messages cut short, and their matching media can be past the cutoff
+function loadPartialRichMessages(chatId: string, messages: ApiMessage[]) {
+  messages.forEach(({ id, content }) => {
+    if (content.richMessage?.isPart) getActions().loadRichMessage({ chatId, messageId: id });
+  });
 }
 
 function findChatMediaSearchSegment(
@@ -520,7 +558,11 @@ async function searchChatMedia<T extends GlobalState>(
     if (currentMediaMessageId === PLAYLIST_NEWEST_ANCHOR_ID) loadingState.areAllItemsLoadedForwards = true;
   }
 
-  const filteredIds = getMessageContentIds(byId, newFoundIds, mediaType);
+  const matchingIds = new Set(
+    getSharedMediaKeys(byId, newFoundIds, mediaType).map((key) => parseSharedMediaKey(key).messageId),
+  );
+  // The server matched partial rich messages by media that can be past their cutoff
+  const filteredIds = newFoundIds.filter((id) => matchingIds.has(id) || byId[id].content.richMessage?.isPart);
   currentSegment = mergeWithChatMediaSearchSegment(
     filteredIds,
     loadingState,
@@ -534,10 +576,11 @@ async function searchChatMedia<T extends GlobalState>(
   );
   global = setChatMediaSearchLoading(global, resultChatId, threadId, mediaType, false, tabId);
   setGlobal(global);
+  loadPartialRichMessages(resultChatId, messages);
 
   const hasQueuedRequest = runPendingChatMediaRequest(global, sourceChatId, resultChatId, threadId, mediaType, tabId);
 
-  if (mediaType === 'media') return;
+  if (VIEWER_MEDIA_TYPES.has(mediaType)) return;
 
   if (global.audioPlayer.orderMode === 'shuffle') {
     getActions().loadShufflePlaylist({ tabId });
@@ -580,7 +623,7 @@ function settlePlayerStepForSearch(
   tabId: number,
   shouldContinue: boolean,
 ) {
-  if (mediaType === 'media') return;
+  if (VIEWER_MEDIA_TYPES.has(mediaType)) return;
 
   const global = getGlobal();
   const source = selectPlaybackSource(global, tabId);

@@ -19,13 +19,13 @@ import { getCurrentTabId } from '../../../util/establishMultitabRole';
 import { pick } from '../../../util/iteratees.ts';
 import { type AdvancedLangFnParameters, getTranslationFn } from '../../../util/localization';
 import { formatStarsAsText } from '../../../util/localization/format';
-import { oldTranslate } from '../../../util/oldLangProvider';
 import requestActionTimeout from '../../../util/requestActionTimeout';
 import { debounce } from '../../../util/schedulers';
 import { extractCurrentThemeParams } from '../../../util/themeStyle';
 import { callApi } from '../../../api/gramjs';
 import {
   getMainUsername,
+  getUserFullName,
   getWebAppKey,
   isChatAdmin,
   isKeyboardButtonUnsupportedForEphemeral,
@@ -35,6 +35,7 @@ import {
   resolveEphemeralCommand,
 } from '../../helpers';
 import { isButtonUnsupported } from '../../helpers/buttons';
+import { getPeerFullTitle } from '../../helpers/peers';
 import {
   addActionHandler, getActions, getGlobal, setGlobal,
 } from '../../index';
@@ -61,10 +62,11 @@ import {
   selectChatMessage,
   selectChatMessageOrEphemeral,
   selectCurrentChat,
-  selectCurrentMessageList,
   selectEphemeralMessage,
   selectIsCurrentUserFrozen,
+  selectIsCurrentUserPremium,
   selectIsTrustedBot,
+  selectLanguageCode,
   selectMessageReplyInfo,
   selectPeer,
   selectSendAs,
@@ -74,8 +76,8 @@ import {
   selectUserFullInfo,
   selectWebApp,
 } from '../../selectors';
-import { selectSharedSettings } from '../../selectors/sharedState';
-import { selectDraft } from '../../selectors/threads.ts';
+import { selectCurrentLimit, selectPremiumLimit } from '../../selectors/limits';
+import { selectDraft, selectThreadIdFromMessage } from '../../selectors/threads.ts';
 import { fetchChatByUsername } from './chats';
 import { getPeerStarsForMessage, sendEphemeralMessages } from './messages';
 
@@ -123,7 +125,13 @@ addActionHandler('clickBotInlineButton', (global, actions, payload): ActionRetur
 
     case 'copy': {
       copyTextToClipboard(button.action.copyText);
-      actions.showNotification({ message: oldTranslate('ExactTextCopied', button.action.copyText), tabId });
+      actions.showNotification({ message: {
+        key: 'ExactTextCopied',
+        variables: {
+          text: button.action.copyText,
+        },
+        options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+      }, tabId });
       return;
     }
 
@@ -145,6 +153,8 @@ addActionHandler('clickBotInlineButton', (global, actions, payload): ActionRetur
     case 'command':
       actions.sendBotCommand({
         command: button.text,
+        chatId: chat.id,
+        threadId: threadId ?? selectThreadIdFromMessage(global, message),
         botId: message.ephemeralBotId || message.senderId,
         tabId,
       });
@@ -154,6 +164,7 @@ addActionHandler('clickBotInlineButton', (global, actions, payload): ActionRetur
       void answerCallbackButton(global, {
         chat,
         messageId: message.ephemeralId || message.id,
+        botId: message.viaBotId || message.ephemeralBotId || message.senderId || chatId,
         threadId,
         data: button.action.data,
         isEphemeral: message.isEphemeral,
@@ -227,6 +238,7 @@ addActionHandler('clickBotInlineButton', (global, actions, payload): ActionRetur
       void answerCallbackButton(global, {
         chat,
         messageId,
+        botId: message.viaBotId || message.ephemeralBotId || message.senderId || chatId,
         threadId,
         isGame: true,
         isEphemeral: message.isEphemeral,
@@ -244,14 +256,14 @@ addActionHandler('clickBotInlineButton', (global, actions, payload): ActionRetur
 
     case 'simpleWebView': {
       const { url } = button.action;
-      const sender = selectSender(global, message);
-      if (!sender) {
+      const botId = message.ephemeralBotId || selectSender(global, message)?.id;
+      if (!botId) {
         return;
       }
 
       const theme = extractCurrentThemeParams();
       actions.requestSimpleWebView({
-        url, botId: sender.id, theme, buttonText: button.text, tabId,
+        url, botId, theme, buttonText: button.text, tabId,
       });
       break;
     }
@@ -259,7 +271,7 @@ addActionHandler('clickBotInlineButton', (global, actions, payload): ActionRetur
     case 'webView': {
       const { url } = button.action;
       const sender = selectSender(global, message);
-      const botId = message.viaBotId || sender?.id;
+      const botId = message.ephemeralBotId || message.viaBotId || sender?.id;
       if (!botId) {
         return;
       }
@@ -268,6 +280,7 @@ addActionHandler('clickBotInlineButton', (global, actions, payload): ActionRetur
         url,
         botId,
         peerId: chat.id,
+        threadId: threadId ?? selectThreadIdFromMessage(global, message),
         theme,
         buttonText: button.text,
         tabId,
@@ -291,19 +304,16 @@ addActionHandler('clickBotInlineButton', (global, actions, payload): ActionRetur
 
 addActionHandler('sendBotCommand', (global, actions, payload): ActionReturnType => {
   const {
-    command, chatId, botId, tabId = getCurrentTabId(),
+    command, chatId, threadId, botId,
   } = payload;
-  const chat = chatId ? selectChat(global, chatId) : selectCurrentChat(global, tabId);
-  const currentMessageList = selectCurrentMessageList(global, tabId);
-
-  if (!chat || !currentMessageList) {
+  const chat = selectChat(global, chatId);
+  if (!chat) {
     return;
   }
 
-  const { threadId } = currentMessageList;
   const draftReplyInfo = selectDraft(global, chat.id, threadId)?.replyInfo;
-  actions.resetDraftReplyInfo({ tabId });
-  actions.clearWebPagePreview({ tabId });
+  actions.resetDraftReplyInfo({ chatId, threadId });
+  actions.clearWebPagePreview({ chatId, threadId });
 
   const lastMessageId = selectChatLastMessageId(global, chat.id);
   const ephemeralCommand = draftReplyInfo?.type !== 'ephemeral'
@@ -356,6 +366,8 @@ addActionHandler('restartBot', async (global, actions, payload): Promise<void> =
   }
 
   const lastMessageId = selectChatLastMessageId(global, chat.id);
+  const { pendingBotStart } = selectTabState(global, tabId);
+  const startParam = pendingBotStart?.botId === bot.id ? pendingBotStart.param : undefined;
 
   const result = await callApi('unblockUser', { user: bot });
   if (!result) {
@@ -364,7 +376,12 @@ addActionHandler('restartBot', async (global, actions, payload): Promise<void> =
 
   global = getGlobal();
   global = removeBlockedUser(global, bot.id);
+  global = updateTabState(global, { pendingBotStart: undefined }, tabId);
   setGlobal(global);
+  if (startParam) {
+    void callApi('startBot', { bot, startParam });
+    return;
+  }
   void sendBotCommand(chat, MAIN_THREAD_ID, '/start', undefined, selectSendAs(global, chatId), lastMessageId);
 });
 
@@ -498,8 +515,8 @@ addActionHandler('sendInlineBotResult', async (global, actions, payload): Promis
   const replyInfo = selectMessageReplyInfo(global, chatId, threadId, draftReplyInfo);
   if (replyInfo?.type === 'ephemeral') return;
 
-  actions.resetDraftReplyInfo({ tabId });
-  actions.clearWebPagePreview({ tabId });
+  actions.resetDraftReplyInfo({ chatId, threadId });
+  actions.clearWebPagePreview({ chatId, threadId });
 
   const starsForOneMessage = await getPeerStarsForMessage(global, chatId);
   const params = {
@@ -574,10 +591,10 @@ addActionHandler('resetAllInlineBots', (global, actions, payload): ActionReturnT
 
 addActionHandler('startBot', async (global, actions, payload): Promise<void> => {
   const {
-    botId, chatId, param,
+    botId, chatId, param, tabId = getCurrentTabId(),
   } = payload;
 
-  const bot = selectUser(global, botId);
+  const bot = selectBot(global, botId);
   const chat = chatId ? selectChat(global, chatId) : undefined;
   if (!bot || (chatId && !chat)) {
     return;
@@ -594,6 +611,9 @@ addActionHandler('startBot', async (global, actions, payload): Promise<void> => 
   }
 
   if (!chat) {
+    global = getGlobal();
+    global = updateTabState(global, { pendingBotStart: undefined }, tabId);
+    setGlobal(global);
     await callApi('startBot', {
       bot,
       startParam: param,
@@ -705,7 +725,7 @@ addActionHandler('requestSimpleWebView', async (global, actions, payload): Promi
 
 addActionHandler('requestWebView', async (global, actions, payload): Promise<void> => {
   const {
-    url, botId, peerId, theme, isSilent, buttonText, isFromBotMenu, startParam, isFullscreen,
+    url, botId, peerId, threadId, theme, isSilent, buttonText, isFromBotMenu, startParam, isFullscreen,
     tabId = getCurrentTabId(),
   } = payload;
 
@@ -731,15 +751,12 @@ addActionHandler('requestWebView', async (global, actions, payload): Promise<voi
     return;
   }
 
-  const currentMessageList = selectCurrentMessageList(global, tabId);
-
-  const { chatId, threadId = MAIN_THREAD_ID } = currentMessageList || {};
-  const draftReplyInfo = chatId ? selectDraft(global, chatId, threadId)?.replyInfo : undefined;
-  const replyInfo = chatId && draftReplyInfo?.type !== 'ephemeral'
-    ? selectMessageReplyInfo(global, chatId, threadId, draftReplyInfo) : undefined;
+  const draftReplyInfo = selectDraft(global, peerId, threadId)?.replyInfo;
+  const replyInfo = draftReplyInfo?.type !== 'ephemeral'
+    ? selectMessageReplyInfo(global, peerId, threadId, draftReplyInfo) : undefined;
   if (replyInfo?.type === 'ephemeral') return;
 
-  const sendAs = chatId ? selectSendAs(global, chatId) : undefined;
+  const sendAs = selectSendAs(global, peerId);
   const result = await callApi('requestWebView', {
     url,
     bot,
@@ -767,6 +784,7 @@ addActionHandler('requestWebView', async (global, actions, payload): Promise<voi
     appName: bot.firstName,
     botId,
     peerId,
+    threadId,
     queryId,
     isSameOrigin,
     replyInfo,
@@ -1043,7 +1061,10 @@ addActionHandler('requestAppWebView', async (global, actions, payload): Promise<
   global = getGlobal();
 
   if (!botApp) {
-    actions.showNotification({ message: oldTranslate('lng_username_app_not_found'), tabId });
+    actions.showNotification({ message: {
+      key: 'UsernameAppNotFound',
+      options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+    }, tabId });
     return;
   }
 
@@ -1243,6 +1264,7 @@ addActionHandler('callAttachBot', (global, actions, payload): ActionReturnType =
     actions.requestWebView({
       url,
       peerId: chatId,
+      threadId,
       botId: (isFromBotMenu ? chatId : bot.id),
       theme,
       buttonText: '',
@@ -1596,10 +1618,11 @@ async function sendBotCommand(
 async function answerCallbackButton<T extends GlobalState>(
   global: T,
   {
-    chat, messageId, threadId, data, isGame, isEphemeral,
+    chat, messageId, botId, threadId, data, isGame, isEphemeral,
   }: {
     chat: ApiChat;
     messageId: number;
+    botId?: string;
     threadId?: ThreadId;
     data?: string;
     isGame?: true;
@@ -1630,8 +1653,16 @@ async function answerCallbackButton<T extends GlobalState>(
   }
   const { message, alert: isError, url } = result;
 
-  if (isError) {
-    showDialog({ data: { type: 'error', message: message || 'Error' }, tabId });
+  if (isError && message) {
+    // Attribute the alert to the bot so it can't pose as a client error
+    global = getGlobal();
+    const lang = getTranslationFn();
+    const bot = botId ? selectPeer(global, botId) : undefined;
+    const title = (bot && getPeerFullTitle(lang, bot)) || lang('Bot');
+    showDialog({
+      data: { type: 'message', title, text: { text: message } },
+      tabId,
+    });
   } else if (message) {
     showNotification({ message, tabId });
   } else if (url) {
@@ -1652,7 +1683,7 @@ addActionHandler('setBotInfo', async (global, actions, payload): Promise<void> =
   } = payload;
 
   let { langCode } = payload;
-  if (!langCode) langCode = selectSharedSettings(global).language;
+  if (!langCode) langCode = selectLanguageCode(global);
 
   const { currentUserId } = global;
   if (!currentUserId || !bot) {
@@ -1725,6 +1756,12 @@ addActionHandler('toggleUserLocationPermission', (global, actions, payload): Act
   setGlobal(global);
 });
 
+addActionHandler('toggleUserMediaPermission', (global, actions, payload): ActionReturnType => {
+  const { botId, kind, isAccessGranted } = payload;
+
+  return updateBotAppPermissions(global, botId, { [kind]: isAccessGranted });
+});
+
 addActionHandler('startBotFatherConversation', async (global, actions, payload): Promise<void> => {
   const {
     param,
@@ -1779,5 +1816,105 @@ addActionHandler('sendBotRequestedPeer', async (global, actions, payload): Promi
     messageId,
     buttonId,
     requestedPeers,
+  });
+});
+
+addActionHandler('openBotCreationModal', async (global, actions, payload): Promise<void> => {
+  const {
+    managerUsername, suggestedName, suggestedUsername, tabId = getCurrentTabId(),
+  } = payload;
+
+  const { user: manager } = await callApi('getChatByUsername', managerUsername) || {};
+  if (!manager) {
+    actions.showNotification({ message: { key: 'NoUsernameFound' }, tabId });
+    return;
+  }
+
+  if (!manager.canManageBots) {
+    actions.showNotification({
+      message: {
+        key: 'CreateBotUnsupported',
+        variables: { bot: `@${managerUsername}` },
+        options: { withNodes: true, withMarkdown: true },
+      },
+      tabId,
+    });
+    return;
+  }
+
+  global = getGlobal();
+  if (selectTabState(global, tabId).botCreationModal) return;
+
+  global = updateUser(global, manager.id, manager);
+  global = updateTabState(global, {
+    botCreationModal: {
+      managerId: manager.id,
+      suggestedName,
+      suggestedUsername,
+    },
+  }, tabId);
+  setGlobal(global);
+});
+
+addActionHandler('createBot', async (global, actions, payload): Promise<void> => {
+  const { name, username, tabId = getCurrentTabId() } = payload;
+
+  const modal = selectTabState(global, tabId).botCreationModal;
+  const manager = modal && selectUser(global, modal.managerId);
+  if (!manager) return;
+
+  const result = await callApi('createBot', {
+    manager, name, username, isViaDeepLink: true,
+  });
+  if (!result) return;
+
+  global = getGlobal();
+  const isSameModal = selectTabState(global, tabId).botCreationModal === modal;
+
+  if ('error' in result) {
+    if (result.errorMessage === 'BOT_CREATE_LIMIT_EXCEEDED') {
+      const limit = selectCurrentLimit(global, 'botsCreate');
+      const isPremium = selectIsCurrentUserPremium(global);
+      actions.showNotification({
+        title: { key: 'CreateBotLimitTitle' },
+        message: isPremium ? {
+          key: 'CreateBotLimitText', variables: { count: limit }, options: { pluralValue: limit },
+        } : {
+          key: 'CreateBotLimitTextPremium',
+          variables: { limit, premiumLimit: selectPremiumLimit(global, 'botsCreate') },
+          options: { withNodes: true, withMarkdown: true },
+        },
+        action: isPremium ? undefined : { action: 'openPremiumModal', payload: { tabId } },
+        actionText: isPremium ? undefined : { key: 'PremiumMore' },
+        tabId,
+      });
+      return;
+    }
+
+    if (result.errorMessage === 'USERNAME_OCCUPIED' && isSameModal) {
+      global = updateTabState(global, { botCreationModal: { ...modal, occupiedUsername: username } }, tabId);
+      setGlobal(global);
+      return;
+    }
+
+    actions.showNotification({ message: result.messageKey, tabId });
+    return;
+  }
+
+  global = updateUser(global, result.id, result);
+  setGlobal(global);
+
+  if (isSameModal) actions.closeBotCreationModal({ tabId });
+  actions.openChat({ id: result.id, tabId });
+
+  const lang = getTranslationFn();
+  actions.showNotification({
+    title: { key: 'CreateBotCreatedTitle', variables: { name: getUserFullName(lang, result) } },
+    message: {
+      key: 'CreateBotCreatedText',
+      variables: { bot: getUserFullName(lang, manager) },
+      options: { withNodes: true, withMarkdown: true },
+    },
+    tabId,
   });
 });

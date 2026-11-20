@@ -1,4 +1,3 @@
-import type { ElementRef, FC } from '../../../lib/teact/teact';
 import {
   memo, useEffect, useMemo, useRef,
 } from '../../../lib/teact/teact';
@@ -16,9 +15,11 @@ import useCoordsInSharedCanvas from '../../../hooks/useCoordsInSharedCanvas';
 import useLastCallback from '../../../hooks/useLastCallback';
 import useMedia from '../../../hooks/useMedia';
 import useMediaTransitionDeprecated from '../../../hooks/useMediaTransitionDeprecated';
+import useDevicePixelRatio from '../../../hooks/window/useDevicePixelRatio';
 
 import AnimatedIconWithPreview from '../AnimatedIconWithPreview';
 import CustomEmoji from '../CustomEmoji';
+import SelectionOrderBadge from '../SelectionOrderBadge';
 
 import styles from './ReactionEmoji.module.scss';
 
@@ -27,27 +28,25 @@ type OwnProps = {
   availableReactions?: ApiAvailableReaction[];
   className?: string;
   isSelected?: boolean;
+  selectionOrder?: number;
   loadAndPlay?: boolean;
   observeIntersection?: ObserveFn;
-  sharedCanvasRef?: ElementRef<HTMLCanvasElement>;
-  sharedCanvasHqRef?: ElementRef<HTMLCanvasElement>;
   forcePlayback?: boolean;
   onClick: (reaction: ApiReactionWithPaid) => void;
   onContextMenu?: (reaction: ApiReactionWithPaid) => void;
 };
 
-const ReactionEmoji: FC<OwnProps> = ({
+const ReactionEmoji = ({
   reaction,
   availableReactions,
   isSelected,
+  selectionOrder,
   loadAndPlay,
   observeIntersection,
-  sharedCanvasRef,
-  sharedCanvasHqRef,
   forcePlayback,
   onClick,
   onContextMenu,
-}) => {
+}: OwnProps) => {
   const ref = useRef<HTMLDivElement>();
   const isCustom = reaction.type === 'custom';
   const availableReaction = useMemo(() => (
@@ -55,7 +54,8 @@ const ReactionEmoji: FC<OwnProps> = ({
   ), [availableReactions, reaction]);
   const thumbDataUri = availableReaction?.staticIcon?.thumbnail?.dataUri;
   const animationId = availableReaction?.selectAnimation?.id;
-  const coords = useCoordsInSharedCanvas(ref, sharedCanvasRef);
+  const { sharedCanvasRef, coords } = useCoordsInSharedCanvas(ref);
+  const dpr = useDevicePixelRatio();
   const mediaData = useMedia(
     availableReaction?.selectAnimation ? getDocumentMediaHash(availableReaction.selectAnimation, 'full') : undefined,
     !animationId,
@@ -107,13 +107,12 @@ const ReactionEmoji: FC<OwnProps> = ({
           size={EMOJI_SIZE_PICKER}
           noPlay={!loadAndPlay}
           observeIntersectionForPlaying={observeIntersection}
-          sharedCanvasRef={sharedCanvasRef}
-          sharedCanvasHqRef={sharedCanvasHqRef}
           withTranslucentThumb
           forceAlways={forcePlayback}
         />
       ) : (
         <AnimatedIconWithPreview
+          key={dpr}
           tgsUrl={tgsUrl}
           thumbDataUri={thumbDataUri}
           play={loadAndPlay}
@@ -121,11 +120,12 @@ const ReactionEmoji: FC<OwnProps> = ({
           size={EMOJI_SIZE_PICKER}
           isLowPriority
           className={transitionClassNames}
-          sharedCanvas={sharedCanvasRef!.current || undefined}
+          sharedCanvas={sharedCanvasRef?.current || undefined}
           sharedCanvasCoords={coords}
           forceAlways={forcePlayback}
         />
       )}
+      {selectionOrder !== undefined && <SelectionOrderBadge order={selectionOrder} />}
     </div>
   );
 };

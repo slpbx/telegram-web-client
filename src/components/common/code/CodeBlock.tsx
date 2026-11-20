@@ -6,6 +6,7 @@ import buildClassName from '../../../util/buildClassName';
 import { getPrettyCodeLanguageName } from '../../../util/codeLanguages';
 
 import useAsync from '../../../hooks/useAsync';
+import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 
 import PeerColorWrapper from '../PeerColorWrapper';
@@ -17,9 +18,12 @@ export type OwnProps = {
   text: string;
   language?: string;
   noCopy?: boolean;
+  richQuoteIndex?: number;
 };
 
-const CodeBlock = ({ text, language, noCopy }: OwnProps) => {
+const CodeBlock = ({ text, language, noCopy, richQuoteIndex }: OwnProps) => {
+  const lang = useLang();
+
   const [isWordWrap, setIsWordWrap] = useState(true);
 
   const { result: highlighted } = useAsync(() => {
@@ -41,8 +45,13 @@ const CodeBlock = ({ text, language, noCopy }: OwnProps) => {
     <PeerColorWrapper
       className="CodeBlock"
     >
-      {language && (<p className="code-title">{getPrettyCodeLanguageName(language)}</p>)}
-      <pre className={blockClass} data-entity-type={ApiMessageEntityTypes.Pre} data-language={language}>
+      {language && (<p className="code-title">{getPrettyCodeLanguageName(lang, language)}</p>)}
+      <pre
+        className={blockClass}
+        data-entity-type={ApiMessageEntityTypes.Pre}
+        data-language={language}
+        data-rich-quote-index={richQuoteIndex}
+      >
         {highlighted ?? text}
         <CodeOverlay
           text={text}

@@ -2,7 +2,7 @@ import type { ActionReturnType } from '../../types';
 import { ManagementProgress } from '../../../types';
 
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
-import * as langProvider from '../../../util/oldLangProvider';
+import { getTranslationFn } from '../../../util/localization';
 import { callApi } from '../../../api/gramjs';
 import { getUserFirstOrLastName } from '../../helpers';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
@@ -423,7 +423,7 @@ addActionHandler('hidePeerSettingsBar', async (global, actions, payload): Promis
 
 addActionHandler('uploadContactProfilePhoto', async (global, actions, payload): Promise<void> => {
   const {
-    userId, file, isSuggest, tabId = getCurrentTabId(),
+    userId, photo, isSuggest, tabId = getCurrentTabId(),
   } = payload;
 
   const user = selectUser(global, userId);
@@ -434,7 +434,7 @@ addActionHandler('uploadContactProfilePhoto', async (global, actions, payload): 
 
   const result = await callApi('uploadContactProfilePhoto', {
     user,
-    file,
+    photo,
     isSuggest,
   });
 
@@ -464,9 +464,15 @@ addActionHandler('uploadContactProfilePhoto', async (global, actions, payload): 
   global = updateManagementProgress(global, ManagementProgress.Complete, tabId);
   setGlobal(global);
 
-  if (file && !isSuggest) {
+  if (photo && !isSuggest) {
     actions.showNotification({
-      message: langProvider.oldTranslate('UserInfo.SetCustomPhoto.SuccessPhotoText', getUserFirstOrLastName(user)),
+      message: {
+        key: 'UserInfoSetCustomPhotoSuccessPhotoText',
+        variables: {
+          user: getUserFirstOrLastName(getTranslationFn(), user),
+        },
+        options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+      },
       tabId,
     });
   }

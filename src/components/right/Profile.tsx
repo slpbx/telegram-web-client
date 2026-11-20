@@ -34,10 +34,14 @@ import {
   getIsSavedDialog,
   getMessageDocument,
   getMessageHtmlId,
+  getRichMediaMessage,
+  isChatBasicGroup,
   isChatChannel,
   isChatGroup,
   isUserBot,
   isUserRightBanned,
+  parseSharedMediaKey,
+  type SharedMediaKey,
 } from '../../global/helpers';
 import { getSavedGiftKey } from '../../global/helpers/stars';
 import {
@@ -50,6 +54,7 @@ import {
   selectChatMessages,
   selectCurrentSharedMediaSearch,
   selectIsChatRestricted,
+  selectIsCurrentUserFrozen,
   selectIsCurrentUserPremium,
   selectIsRightColumnShown,
   selectMonoforumChannel,
@@ -94,7 +99,7 @@ import useFlag from '../../hooks/useFlag';
 import { useIntersectionObserver } from '../../hooks/useIntersectionObserver';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
-import useOldLang from '../../hooks/useOldLang';
+import useMediaTransition from '../../hooks/useMediaTransition';
 import useSyncEffect from '../../hooks/useSyncEffect';
 import useSyncEffectWithPrevDeps from '../../hooks/useSyncEffectWithPrevDeps.ts';
 import useAsyncRendering from './hooks/useAsyncRendering';
@@ -159,6 +164,7 @@ type StateProps = {
   hasMembersTab?: boolean;
   hasPreviewMediaTab?: boolean;
   hasGiftsTab?: boolean;
+  areProfileTabsKnown?: boolean;
   gifts?: ApiSavedStarGift[];
   storyAlbums?: ApiStoryAlbum[];
   giftCollections?: ApiStarGiftCollection[];
@@ -290,6 +296,7 @@ const Profile = ({
   hasMembersTab,
   hasPreviewMediaTab,
   hasGiftsTab,
+  areProfileTabsKnown,
   gifts,
   storyAlbums,
   giftCollections,
@@ -358,7 +365,6 @@ const Profile = ({
 
   const shouldSkipTransitionRef = useRef(false);
 
-  const oldLang = useOldLang();
   const lang = useLang();
 
   const [isGiftTransitionEnabled, enableGiftTransition, disableGiftTransition] = useFlag();
@@ -475,6 +481,10 @@ const Profile = ({
     setSharedMediaSearchType({ mediaType: SHARED_MEDIA_TYPES.has(type) ? type as SharedMediaType : undefined });
   });
 
+  const isSharedMediaReady = Boolean(profileTab || areProfileTabsKnown);
+  const { ref: sharedMediaTabsRef } = useMediaTransition({ hasMediaData: isSharedMediaReady });
+  const { ref: sharedMediaRef } = useMediaTransition({ hasMediaData: isSharedMediaReady });
+
   useEffect(() => {
     if (isClosed) return;
     if (profileTab) {
@@ -484,13 +494,10 @@ const Profile = ({
       return;
     }
 
-    setActiveTab(tabs[0].type); // Set default tab
-  }, [isClosed, profileTab, tabs, forceScrollProfileTab]);
+    if (!areProfileTabsKnown) return;
 
-  useEffectWithPrevDeps(([prevPeerFullInfo]) => {
-    if (prevPeerFullInfo || !peerFullInfo?.mainTab) return;
-    setActiveTab(peerFullInfo.mainTab); // Only focus when loading full info
-  }, [peerFullInfo]);
+    setActiveTab(tabs[0].type); // Set default tab
+  }, [isClosed, profileTab, tabs, forceScrollProfileTab, areProfileTabsKnown]);
 
   const handleSwitchTab = useLastCallback((index: number) => {
     startAutoScrollToTabsIfNeeded();
@@ -651,7 +658,7 @@ const Profile = ({
     if (getMore && !viewportIds && isSynced) {
       getMore({ direction: LoadMoreDirection.Backwards });
     }
-  }, [getMore, viewportIds, resultType, isSynced]);
+  }, [getMore, viewportIds, resultType, mediaSearchType, isSynced]);
 
   const shouldRenderProfileInfo = !noProfileInfo && !isSavedMessages;
 
@@ -727,11 +734,12 @@ const Profile = ({
     setNewChatMembersDialogState({ newChatMembersProgress: NewChatMembersProgress.InProgress });
   });
 
-  const handleSelectMedia = useLastCallback((messageId: number) => {
+  const handleSelectMedia = useLastCallback((messageId: number, messageChatId: string, mediaIndex?: number) => {
     openMediaViewer({
       chatId: profileId,
       threadId: MAIN_THREAD_ID,
       messageId,
+      mediaIndex,
       origin: MediaViewerOrigin.SharedMedia,
     });
   });
@@ -745,10 +753,10 @@ const Profile = ({
     });
   });
 
-  const handlePlayAudio = useLastCallback((messageId: number, messageChatId: string) => {
+  const handlePlayAudio = useLastCallback((messageId: number, messageChatId: string, documentId?: string) => {
     openAudioPlayer({
       item: {
-        type: 'message', chatId: messageChatId, threadId: threadId ?? MAIN_THREAD_ID, messageId,
+        type: 'message', chatId: messageChatId, threadId: threadId ?? MAIN_THREAD_ID, messageId, documentId,
       },
     });
   });
@@ -832,7 +840,7 @@ const Profile = ({
 
     if (memberId !== currentUserId && canDeleteMembers) {
       actions.push({
-        title: oldLang('lng_context_remove_from_group'),
+        title: lang('ContextRemoveFromGroup'),
         icon: 'stop',
         handler: () => {
           openDeleteMemberModal({ chatId, peerId: memberId });
@@ -990,6 +998,18 @@ const Profile = ({
     return undefined;
   }
 
+  function getViewportMediaItems() {
+    return (viewportIds as SharedMediaKey[]).flatMap((key) => {
+      const { messageId, mediaIndex } = parseSharedMediaKey(key);
+      const sourceMessage = messagesById?.[messageId];
+      const message = sourceMessage && mediaIndex !== undefined
+        ? getRichMediaMessage(sourceMessage, mediaIndex)
+        : sourceMessage;
+
+      return message ? [{ key, message, mediaIndex }] : [];
+    });
+  }
+
   function renderSpinnerOrContentBase(noContent: boolean, noSpinner: boolean) {
     if (noContent) {
       const forceRenderHiddenMembers = Boolean(resultType === 'members' && areMembersHidden);
@@ -1018,34 +1038,34 @@ const Profile = ({
           text = areMembersHidden ? lang('ChatMemberListNoAccess') : lang('NoMembersFound');
           break;
         case 'commonChats':
-          text = oldLang('NoGroupsInCommon');
+          text = lang('NoGroupsInCommon');
           break;
         case 'documents':
-          text = oldLang('lng_media_file_empty');
+          text = lang('MediaFileEmpty');
           break;
         case 'links':
-          text = oldLang('lng_media_link_empty');
+          text = lang('MediaLinkEmpty');
           break;
         case 'audio':
-          text = oldLang('lng_media_song_empty');
+          text = lang('MediaSongEmpty');
           break;
         case 'voice':
-          text = oldLang('lng_media_audio_empty');
+          text = lang('MediaAudioEmpty');
           break;
         case 'polls':
           text = lang('ProfilePollsEmpty');
           break;
         case 'stories':
-          text = oldLang('StoryList.SavedEmptyState.Title');
+          text = lang('StoryListSavedEmptyStateTitle');
           break;
         case 'storiesArchive':
-          text = oldLang('StoryList.ArchivedEmptyState.Title');
+          text = lang('StoryListArchivedEmptyStateTitle');
           break;
         case 'gif':
-          text = oldLang('lng_media_gif_empty');
+          text = lang('MediaGifEmpty');
           break;
         default:
-          text = oldLang('SharedMedia.EmptyTitle');
+          text = lang('SharedMediaEmptyTitle');
       }
 
       return (
@@ -1074,16 +1094,17 @@ const Profile = ({
         teactFastList
       >
         {resultType === 'media' || resultType === 'gif' ? (
-          (viewportIds as number[]).filter((id) => Boolean(messagesById[id])).map((id, i, ids) => (
+          getViewportMediaItems().map(({ key, message, mediaIndex }, i, items) => (
             <Media
-              key={id}
-              message={messagesById[id]}
-              className={getGridCornerClassName(i, ids.length)}
-              isProtected={isChatProtected || messagesById[id].isProtected}
+              key={key}
+              message={message}
+              mediaIndex={mediaIndex}
+              className={getGridCornerClassName(i, items.length)}
+              isProtected={isChatProtected || message.isProtected}
               canAutoPlay={canAutoPlayGifs}
               observeIntersection={observeIntersectionForMedia}
               onClick={handleSelectMedia}
-              contextActions={getMessageContextActions(messagesById[id])}
+              contextActions={getMessageContextActions(message)}
             />
           ))
         ) : (resultType === 'stories' || resultType === 'storiesArchive') ? (
@@ -1097,21 +1118,23 @@ const Profile = ({
             />
           ))
         ) : resultType === 'documents' ? (
-          (viewportIds as number[]).filter((id) => Boolean(messagesById[id])).map((id) => (
+          getViewportMediaItems().map(({ key, message, mediaIndex }) => (
             <Document
-              key={id}
-              id={`shared-media${getMessageHtmlId(id)}`}
-              document={getMessageDocument(messagesById[id])!}
-              datetime={messagesById[id].date}
+              key={key}
+              id={`shared-media${getMessageHtmlId(message.id, mediaIndex)}`}
+              document={getMessageDocument(message)!}
+              datetime={message.date}
               fileSize="small"
               className="scroll-item"
-              isDownloading={getIsDownloading(activeDownloads, getMessageDocument(messagesById[id])!)}
+              noDownload={isChatProtected || message.isProtected}
+              isDownloading={getIsDownloading(activeDownloads, getMessageDocument(message)!)}
               observeIntersection={observeIntersectionForMedia}
               onDateClick={handleMessageFocus}
-              message={messagesById[id]}
+              message={message}
               shouldWarnAboutFiles={shouldWarnAboutFiles}
+              mediaIndex={mediaIndex}
               onMediaClick={handleSelectMedia}
-              contextActions={getMessageContextActions(messagesById[id])}
+              contextActions={getMessageContextActions(message)}
             />
           ))
         ) : resultType === 'links' ? (
@@ -1126,20 +1149,21 @@ const Profile = ({
             />
           ))
         ) : resultType === 'audio' ? (
-          (viewportIds as number[]).filter((id) => Boolean(messagesById[id])).map((id) => (
+          getViewportMediaItems().map(({ key, message, mediaIndex }) => (
             <Audio
-              key={id}
+              key={key}
               theme={theme}
-              message={messagesById[id]}
+              message={message}
+              mediaIndex={mediaIndex}
               variant="sharedMedia"
               threadId={threadId}
-              date={messagesById[id].date}
+              date={message.date}
               className="scroll-item"
               onPlay={handlePlayAudio}
               onDateClick={handleMessageFocus}
-              contextActions={getMessageContextActions(messagesById[id])}
-              canDownload={!isChatProtected && !messagesById[id].isProtected}
-              isDownloading={getIsDownloading(activeDownloads, messagesById[id].content.audio!)}
+              contextActions={getMessageContextActions(message)}
+              canDownload={!isChatProtected && !message.isProtected}
+              isDownloading={getIsDownloading(activeDownloads, message.content.audio!)}
             />
           ))
         ) : resultType === 'voice' ? (
@@ -1153,7 +1177,7 @@ const Profile = ({
                 key={id}
                 theme={theme}
                 message={message}
-                senderTitle={getSenderName(oldLang, message, chatsById, usersById)}
+                senderTitle={getSenderName(lang, message, chatsById, usersById)}
                 variant="sharedMedia"
                 threadId={threadId}
                 date={message.date}
@@ -1246,10 +1270,10 @@ const Profile = ({
                   iconName="unlock-filled"
                   iconAlignment="end"
                 >
-                  {oldLang('UnlockSimilar')}
+                  {lang('UnlockSimilar')}
                 </Button>
                 <div className={styles.moreSimilar}>
-                  {renderText(oldLang('MoreSimilarText', limitSimilarPeers), ['simple_markdown'])}
+                  {renderText(lang('MoreSimilarText', { limit: limitSimilarPeers }), ['simple_markdown'])}
                 </div>
               </>
             )}
@@ -1330,6 +1354,7 @@ const Profile = ({
         <ProfileInfo
           isExpanded={isProfileExpanded}
           isActive={isActive}
+          isOwnProfile={isOwnProfile}
           peerId={peerId}
           canPlayVideo={isReady}
           isForMonoforum={Boolean(monoforumChannel)}
@@ -1418,6 +1443,7 @@ const Profile = ({
       {!isRestricted && (
         <>
           <div
+            ref={sharedMediaTabsRef}
             className={buildClassName(styles.sharedMediaTabs, 'shared-media-tabs')}
           >
             <TabList
@@ -1427,6 +1453,7 @@ const Profile = ({
             />
           </div>
           <div
+            ref={sharedMediaRef}
             className={styles.sharedMedia}
           >
             <Transition
@@ -1450,7 +1477,7 @@ const Profile = ({
           style={createVtnStyle('profileFab')}
           isShown={canRenderContent}
           onClick={handleNewMemberDialogOpen}
-          ariaLabel={oldLang('lng_channel_add_users')}
+          ariaLabel={lang('ChannelAddUsers')}
           iconName="add-user-filled"
         />
       )}
@@ -1511,6 +1538,7 @@ export default memo(withGlobal<OwnProps>(
     const { similarChannelIds } = selectSimilarChannelIds(global, chatId) || {};
     const { similarBotsIds } = selectSimilarBotsIds(global, chatId) || {};
     const isCurrentUserPremium = selectIsCurrentUserPremium(global);
+    const isCurrentUserFrozen = selectIsCurrentUserFrozen(global);
 
     const peer = user || chat;
     const peerFullInfo = userFullInfo || chatFullInfo;
@@ -1526,14 +1554,19 @@ export default memo(withGlobal<OwnProps>(
       && !isSavedMessages;
     const peerStories = hasStoriesTab ? selectPeerStories(global, peer.id) : undefined;
     const selectedStoryAlbumId = selectActiveStoriesCollectionId(global);
+    const profileStoryIds = peerStories?.profileIds.length || peerStories?.isFullyLoaded || isCurrentUserFrozen
+      ? peerStories?.profileIds
+      : undefined;
     const storyIds = selectedStoryAlbumId !== 'all'
       ? peerStories?.idsByAlbumId?.[selectedStoryAlbumId]?.ids
-      : peerStories?.profileIds;
+      : profileStoryIds;
     const pinnedStoryIds = peerStories?.pinnedIds;
     const storyByIds = peerStories?.byId;
     const archiveStoryIds = peerStories?.archiveIds;
 
     const hasGiftsTab = Boolean(peerFullInfo?.starGiftCount) && !isSavedMessages;
+    const areProfileTabsKnown = isCurrentUserFrozen || (chat && isChatBasicGroup(chat))
+      || peerFullInfo?.hasPinnedStories !== undefined;
 
     const activeCollectionId = selectActiveGiftsCollectionId(global, chatId);
     const peerGifts = savedGifts.collectionsByPeerId[chatId]?.[activeCollectionId];
@@ -1575,6 +1608,7 @@ export default memo(withGlobal<OwnProps>(
       chatsById,
       storyIds,
       hasGiftsTab,
+      areProfileTabsKnown,
       gifts: peerGifts?.gifts,
       storyAlbums,
       giftCollections,

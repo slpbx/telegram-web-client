@@ -11,13 +11,13 @@ declare module 'virtual:git-info' {
 
 interface ImportMetaEnv {
   readonly TG_APP_ENV: string;
-  readonly TG_APP_MOCKED_CLIENT: string;
   readonly TG_APP_NAME?: string;
   readonly TG_APP_TITLE: string;
   readonly TG_PUBLIC_URL: string;
   readonly TG_TELEGRAM_API_HASH?: string;
   readonly TG_TELEGRAM_API_ID?: string;
   readonly TG_TEST_SESSION?: string;
+  readonly TG_VAPID_KEY?: string;
 }
 
 declare namespace React {
@@ -107,6 +107,11 @@ declare module '*.webp' {
   export default url;
 }
 
+declare module '*.avif' {
+  const url: string;
+  export default url;
+}
+
 declare module '*.svg' {
   const url: string;
   export default url;
@@ -127,7 +132,7 @@ declare module '*.strings?raw' {
   const content: string;
   export default content;
 }
-declare module '*.glsl?raw' {
+declare module '*.wgsl?raw' {
   const content: string;
   export default content;
 }
@@ -169,6 +174,20 @@ interface Document {
   mozCancelFullScreen?: () => Promise<void>;
   webkitCancelFullScreen?: () => Promise<void>;
   webkitExitFullscreen?: () => Promise<void>;
+}
+
+interface DocumentPictureInPictureOptions {
+  width?: number;
+  height?: number;
+}
+
+interface DocumentPictureInPicture extends EventTarget {
+  readonly window?: Window;
+  requestWindow(options?: DocumentPictureInPictureOptions): Promise<Window>;
+}
+
+interface Window {
+  readonly documentPictureInPicture?: DocumentPictureInPicture;
 }
 
 interface HTMLElement {
@@ -229,4 +248,28 @@ interface FileSystemSyncAccessHandle {
 
 type FilesystemReadWriteOptions = {
   at: number;
+};
+
+// WebGPU parts missing from the DOM library of TypeScript
+interface HTMLCanvasElement {
+  getContext(contextId: 'webgpu'): GPUCanvasContext | null;
+}
+
+declare const GPUBufferUsage: {
+  readonly COPY_DST: GPUBufferUsageFlags;
+  readonly STORAGE: GPUBufferUsageFlags;
+  readonly VERTEX: GPUBufferUsageFlags;
+  readonly UNIFORM: GPUBufferUsageFlags;
+};
+
+declare const GPUShaderStage: {
+  readonly VERTEX: GPUShaderStageFlags;
+  readonly FRAGMENT: GPUShaderStageFlags;
+};
+
+declare const GPUTextureUsage: {
+  readonly COPY_SRC: GPUTextureUsageFlags;
+  readonly COPY_DST: GPUTextureUsageFlags;
+  readonly TEXTURE_BINDING: GPUTextureUsageFlags;
+  readonly RENDER_ATTACHMENT: GPUTextureUsageFlags;
 };

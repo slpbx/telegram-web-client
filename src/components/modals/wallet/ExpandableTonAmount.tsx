@@ -2,23 +2,27 @@ import { memo, useState } from '../../../lib/teact/teact';
 
 import buildClassName from '../../../util/buildClassName';
 import { convertTonFromNanos, formatTonFromNanos, formatTonShortFromNanos } from '../../../util/formatCurrency';
+import { formatTonParts } from '../../../util/localization/format';
 
 import useClickable from '../../../hooks/useClickable';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 
+import AnimatedCounter from '../../common/AnimatedCounter';
+
 import styles from './ExpandableTonAmount.module.scss';
 
 type OwnProps = {
   // Nanotons
-  nanos: number;
+  nanos: bigint;
   className?: string;
   fractionClassName?: string;
   withTicker?: boolean;
+  isAnimated?: boolean;
 };
 
 const ExpandableTonAmount = ({
-  nanos, className, fractionClassName, withTicker,
+  nanos, className, fractionClassName, withTicker, isAnimated,
 }: OwnProps) => {
   const lang = useLang();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -35,13 +39,18 @@ const ExpandableTonAmount = ({
 
   const clickableProps = useClickable<HTMLSpanElement>(canExpand ? toggleExpanded : undefined);
 
-  const text = isExpanded ? expanded : collapsed;
-  const [whole, fraction] = fractionClassName ? text.split('.') : [text];
+  const parts = formatTonParts(lang, nanos, !isExpanded);
+  const [whole, fraction] = fractionClassName ? parts : [parts.join('')];
+
+  // Expanding is not a change of the amount, so it starts fresh counters rather than rolling every digit
+  const counterKey = isExpanded ? 'expanded' : 'collapsed';
 
   const amount = (
     <span className={buildClassName(canExpand && styles.expandable, className)} {...clickableProps}>
-      {whole}
-      {fraction && <span className={fractionClassName}>{`.${fraction}`}</span>}
+      {isAnimated ? <AnimatedCounter key={`whole-${counterKey}`} text={whole} /> : whole}
+      {fraction && (isAnimated
+        ? <AnimatedCounter key={`fraction-${counterKey}`} text={fraction} className={fractionClassName} />
+        : <span className={fractionClassName}>{fraction}</span>)}
     </span>
   );
 

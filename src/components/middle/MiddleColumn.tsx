@@ -2,7 +2,7 @@ import type { ElementRef } from '@teact';
 import { memo, useEffect, useRef, useState } from '@teact';
 import { getActions, withGlobal } from '../../global';
 
-import type { ApiChat, ApiChatBannedRights, ApiInputDraftReplyInfo, ApiTopic } from '../../api/types';
+import type { ApiChat, ApiChatBannedRights, ApiInputDraftReplyInfo, ApiThemeSettings, ApiTopic } from '../../api/types';
 import type { ActiveEmojiInteraction, AnimationLevel, MessageListType, ThemeKey, ThreadId } from '../../types';
 import type { PaneState } from './hooks/useHeaderPane';
 import { MAIN_THREAD_ID } from '../../api/types';
@@ -12,14 +12,12 @@ import {
   ANONYMOUS_USER_ID,
   EDITABLE_INPUT_CSS_SELECTOR,
   EDITABLE_INPUT_ID,
-  GENERAL_TOPIC_ID,
   SUPPORTED_PHOTO_CONTENT_TYPES,
   SUPPORTED_VIDEO_CONTENT_TYPES,
   TMP_CHAT_ID,
 } from '../../config';
-import { requestMeasure, requestMutation } from '../../lib/fasterdom/fasterdom';
+import { forceMutation, requestMeasure, requestMutation } from '../../lib/fasterdom/fasterdom';
 import {
-  getCanPostInChat,
   getForumComposerPlaceholder,
   getHasAdminRight,
   getIsSavedDialog,
@@ -34,29 +32,30 @@ import {
   selectActionMessageBg,
   selectBot,
   selectCanAnimateInterface, selectCanAnimateRightColumn,
+  selectCanPostInMessageList,
   selectChat,
   selectChatFullInfo,
+  selectChatThemeSettings,
+  selectChatWallpaperSettings,
   selectCurrentMessageList,
   selectCurrentMiddleSearch,
   selectIsChatBotNotStarted,
   selectIsCurrentUserFrozen,
   selectIsInSelectMode,
-  selectIsMonoforumAdmin,
   selectIsRightColumnShown,
   selectIsUserBlocked,
   selectNotifyDefaults,
   selectNotifyException,
   selectPeerPaidMessagesStars,
   selectPinnedIds,
+  selectShouldBlockSendInMonoforum,
   selectTabState,
   selectTheme,
-  selectThemeValues,
-  selectTopic,
   selectTopics,
   selectUserFullInfo,
 } from '../../global/selectors';
 import { selectSharedSettings } from '../../global/selectors/sharedState';
-import { selectDraft, selectEditingId, selectThreadInfo } from '../../global/selectors/threads';
+import { selectDraft, selectThreadInfo } from '../../global/selectors/threads';
 import {
   IS_ANDROID, IS_IOS, IS_SAFARI, IS_TRANSLATION_SUPPORTED, MASK_IMAGE_DISABLED,
 } from '../../util/browser/windowEnvironment';
@@ -69,12 +68,12 @@ import getHasMiddleFooter, { getHasFooterActionBar } from './helpers/getHasMiddl
 import { measureFooterContentHeight, syncMessageListBottomReserve } from './helpers/messageListReserves';
 
 import useAppLayout from '../../hooks/useAppLayout';
+import useChatTheme from '../../hooks/useChatTheme';
 import useDebouncedCallback from '../../hooks/useDebouncedCallback';
 import useForceUpdate from '../../hooks/useForceUpdate';
 import useHistoryBack from '../../hooks/useHistoryBack';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
-import useOldLang from '../../hooks/useOldLang';
 import usePrevDuringAnimation from '../../hooks/usePrevDuringAnimation';
 import usePreviousDeprecated from '../../hooks/usePreviousDeprecated';
 import { useResize } from '../../hooks/useResize';
@@ -124,6 +123,7 @@ type StateProps = {
   defaultBannedRights?: ApiChatBannedRights;
   pinnedMessagesCount?: number;
   theme: ThemeKey;
+  serverThemeSettings?: ApiThemeSettings;
   customBackground?: string;
   backgroundColor?: string;
   patternColor?: string;
@@ -148,6 +148,7 @@ type StateProps = {
   arePeerSettingsLoaded?: boolean;
   canSubscribe?: boolean;
   canStartBot?: boolean;
+  botStartParam?: string;
   canRestartBot?: boolean;
   shouldLoadFullChat?: boolean;
   activeEmojiInteractions?: ActiveEmojiInteraction[];
@@ -201,6 +202,7 @@ function MiddleColumn({
   pinnedMessagesCount,
   customBackground,
   theme,
+  serverThemeSettings,
   backgroundColor,
   patternColor,
   actionMessageBg,
@@ -224,6 +226,7 @@ function MiddleColumn({
   arePeerSettingsLoaded,
   canSubscribe,
   canStartBot,
+  botStartParam,
   canRestartBot,
   activeEmojiInteractions,
   shouldJoinToSend,
@@ -260,7 +263,6 @@ function MiddleColumn({
 
   const { isTablet, isDesktop } = useAppLayout();
 
-  const oldLang = useOldLang();
   const lang = useLang();
   const [dropAreaState, setDropAreaState] = useState(DropAreaState.None);
   const [isScrollDownNeeded, setIsScrollDownNeeded] = useState(false);
@@ -283,9 +285,7 @@ function MiddleColumn({
   const renderingCanStartBot = usePrevDuringAnimation(canStartBot, closeAnimationDuration);
   const renderingCanRestartBot = usePrevDuringAnimation(canRestartBot, closeAnimationDuration);
   const renderingCanUnblock = usePrevDuringAnimation(canUnblock, closeAnimationDuration);
-  const renderingCanPost = usePrevDuringAnimation(canPost, closeAnimationDuration)
-    && !renderingCanRestartBot && !renderingCanStartBot && !renderingCanSubscribe && !renderingCanUnblock
-    && chatId !== TMP_CHAT_ID && !isContactRequirePremium;
+  const renderingCanPost = usePrevDuringAnimation(canPost, closeAnimationDuration);
   const renderingIsScrollDownShown = usePrevDuringAnimation(
     isScrollDownShown, closeAnimationDuration,
   ) && chatId !== TMP_CHAT_ID;
@@ -308,6 +308,7 @@ function MiddleColumn({
   );
 
   const middleColumnRef = useRef<HTMLDivElement>();
+  useChatTheme(middleColumnRef, chatId, theme, serverThemeSettings, withInterfaceAnimations, actionMessageBg);
   const dropAreaHideTimeoutRef = useRef<number>();
   const isViewportAnimatingRef = useRef(false);
   const getIsKeyboardAnimating = useLastCallback(() => isViewportAnimatingRef.current);
@@ -316,12 +317,15 @@ function MiddleColumn({
     if (!footer.offsetParent) return;
 
     const contentHeight = measureFooterContentHeight(footer);
-    requestMutation(() => {
-      footer.style.setProperty('--middle-footer-content-height', `${contentHeight}px`);
-    });
-
     const scroller = footer.parentElement?.querySelector<HTMLElement>('.MessageList');
     if (scroller) syncMessageListBottomReserve(scroller, getIsKeyboardAnimating());
+
+    const floatingActionButtons = footer.querySelector<HTMLElement>('[data-floating-action-buttons]');
+    if (!floatingActionButtons) return;
+
+    forceMutation(() => {
+      floatingActionButtons.style.setProperty('--middle-footer-content-height', `${contentHeight}px`);
+    }, floatingActionButtons);
   });
 
   const updateFooterHeight = useLastCallback(() => {
@@ -505,10 +509,10 @@ function MiddleColumn({
   );
 
   const messageSendingRestrictionReason = getMessageSendingRestrictionReason(
-    oldLang, currentUserBannedRights, defaultBannedRights,
+    lang, currentUserBannedRights, defaultBannedRights,
   );
   const forumComposerPlaceholder = getForumComposerPlaceholder(
-    oldLang, chat, threadId, topics, Boolean(draftReplyInfo),
+    lang, chat, threadId, topics, Boolean(draftReplyInfo),
   );
 
   const composerRestrictionMessage = messageSendingRestrictionReason
@@ -683,6 +687,7 @@ function MiddleColumn({
                     shouldJoinToSend={renderingShouldJoinToSend}
                     shouldSendJoinRequest={renderingShouldSendJoinRequest}
                     canStartBot={renderingCanStartBot}
+                    botStartParam={botStartParam}
                     canRestartBot={renderingCanRestartBot}
                     canUnblock={renderingCanUnblock}
                     isChannelMuteBar={renderingIsChannelMuteBar}
@@ -738,23 +743,24 @@ export default memo(withGlobal<OwnProps>(
     const theme = selectTheme(global);
     const {
       isBlurred: isBackgroundBlurred, background: customBackground, backgroundColor, patternColor,
-    } = selectThemeValues(global, theme) || {};
+    } = selectChatWallpaperSettings(global, selectCurrentMessageList(global)?.chatId) || {};
 
     const {
       messageLists, isLeftColumnShown, activeEmojiInteractions,
       seenByModal, reactorModal, shouldSkipHistoryAnimations,
       chatLanguageModal, privacySettingsNoticeModal,
-      uiReadyState, isRichInputExpanded,
+      uiReadyState, isRichInputExpanded, pendingBotStart,
     } = selectTabState(global);
     const currentMessageList = selectCurrentMessageList(global);
     const { leftColumnWidth } = global;
 
     const state: StateProps = {
       theme,
+      serverThemeSettings: selectChatThemeSettings(global, currentMessageList?.chatId),
       customBackground,
       backgroundColor,
       patternColor,
-      actionMessageBg: selectActionMessageBg(global),
+      actionMessageBg: selectActionMessageBg(global, currentMessageList?.chatId),
       isLeftColumnShown,
       isRightColumnShown: selectIsRightColumnShown(global, isMobile),
       isBackgroundBlurred,
@@ -786,12 +792,8 @@ export default memo(withGlobal<OwnProps>(
     const chatFullInfo = chatId ? selectChatFullInfo(global, chatId) : undefined;
     const userFullInfo = chatId ? selectUserFullInfo(global, chatId) : undefined;
 
-    const editingId = selectEditingId(global, chatId, threadId);
-
     const threadInfo = selectThreadInfo(global, chatId, threadId);
     const isMessageThread = Boolean(!threadInfo?.isCommentsInfo && threadInfo?.fromChannelId);
-    const topic = selectTopic(global, chatId, threadId);
-    const canPost = chat && getCanPostInChat(chat, topic, isMessageThread, chatFullInfo);
     const isBotNotStarted = selectIsChatBotNotStarted(global, chatId);
     const isPinnedMessageList = messageListType === 'pinned';
     const isMainThread = messageListType === 'thread' && threadId === MAIN_THREAD_ID;
@@ -804,17 +806,14 @@ export default memo(withGlobal<OwnProps>(
     const shouldSendJoinRequest = Boolean(chat?.isNotJoined && chat.isJoinRequest);
     const isUserBlocked = isPrivate ? selectIsUserBlocked(global, chatId) : false;
     const canRestartBot = Boolean(bot && isUserBlocked);
-    const canStartBot = !canRestartBot && isBotNotStarted;
-    const canUnblock = isUserBlocked && !bot;
+    const botStartParam = pendingBotStart?.botId === chatId ? pendingBotStart.param : undefined;
+    const canStartBot = !canRestartBot && (isBotNotStarted || Boolean(botStartParam));
+    const canUnblock = Boolean(isUserBlocked && !bot);
     const shouldLoadFullChat = Boolean(
-      chat && isChatGroup(chat) && !chatFullInfo,
+      chat && (isChatGroup(chat) || isChannel) && !chatFullInfo,
     );
     const draftReplyInfo = selectDraft(global, chatId, threadId)?.replyInfo;
-    const shouldBlockSendInForum = chat?.isForum
-      ? threadId === MAIN_THREAD_ID && !draftReplyInfo && (selectTopic(global, chatId, GENERAL_TOPIC_ID)?.isClosed)
-      : false;
-    const isMonoforumAdmin = selectIsMonoforumAdmin(global, chatId);
-    const shouldBlockSendInMonoforum = Boolean(chat?.isMonoforum && !draftReplyInfo && isMonoforumAdmin && !editingId);
+    const shouldBlockSendInMonoforum = selectShouldBlockSendInMonoforum(global, chatId, threadId);
     const topics = selectTopics(global, chatId);
 
     const isSavedDialog = getIsSavedDialog(chatId, threadId, global.currentUserId);
@@ -838,20 +837,13 @@ export default memo(withGlobal<OwnProps>(
     const freezeAppealChat = botFreezeAppealId
       ? selectChat(global, botFreezeAppealId) : undefined;
 
-    const canPostFooter = !isPinnedMessageList
-      && (!chat || canPost)
-      && !isBotNotStarted
-      && !(shouldJoinToSend && chat?.isNotJoined)
-      && !shouldBlockSendInForum
-      && !shouldBlockSendInMonoforum
-      && !isSavedDialog
-      && (!isAccountFrozen || freezeAppealChat?.id === chatId);
+    const canPost = selectCanPostInMessageList(global, chatId, threadId, messageListType);
     const isMuted = chat
       ? getIsChatMuted(chat, selectNotifyDefaults(global), selectNotifyException(global, chatId))
       : undefined;
     const linkedMonoforumId = chat?.linkedMonoforumId;
     const areGiftsAvailable = chatFullInfo?.areStarGiftsAvailable;
-    const isChannelMuteBar = Boolean(isChannel && !chat?.isNotJoined && isMainThread && !canPostFooter);
+    const isChannelMuteBar = Boolean(isChannel && !chat?.isNotJoined && isMainThread && !canPost);
 
     return {
       ...state,
@@ -863,7 +855,7 @@ export default memo(withGlobal<OwnProps>(
       isPrivate,
       arePeerSettingsLoaded: Boolean(userFullInfo?.settings),
       isComments: isMessageThread,
-      canPost: canPostFooter,
+      canPost,
       isPinnedMessageList,
       currentUserBannedRights: chat?.currentUserBannedRights,
       defaultBannedRights: chat?.defaultBannedRights,
@@ -872,6 +864,7 @@ export default memo(withGlobal<OwnProps>(
       isChannel,
       canSubscribe,
       canStartBot,
+      botStartParam,
       canRestartBot,
       shouldJoinToSend,
       shouldSendJoinRequest,

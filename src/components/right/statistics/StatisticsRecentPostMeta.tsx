@@ -2,10 +2,9 @@ import { memo } from '../../../lib/teact/teact';
 
 import type { StatisticsMessageInteractionCounter, StatisticsStoryInteractionCounter } from '../../../api/types';
 
-import { formatIntegerCompact } from '../../../util/textFormat';
+import { formatIntegerCompact } from '../../../util/text/textFormat';
 
 import useLang from '../../../hooks/useLang';
-import useOldLang from '../../../hooks/useOldLang';
 
 import Icon from '../../common/icons/Icon';
 
@@ -16,7 +15,6 @@ interface OwnProps {
 }
 
 function StatisticsRecentPostMeta({ postStatistic }: OwnProps) {
-  const oldLang = useOldLang();
   const lang = useLang();
   return (
     <div className={styles.meta}>
@@ -35,7 +33,7 @@ function StatisticsRecentPostMeta({ postStatistic }: OwnProps) {
       )}
 
       {!postStatistic.forwardsCount && !postStatistic.reactionsCount
-        && oldLang('ChannelStats.SharesCount_ZeroValueHolder')}
+        && lang('StatsNoShares')}
     </div>
   );
 }

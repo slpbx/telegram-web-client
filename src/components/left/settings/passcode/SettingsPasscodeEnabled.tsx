@@ -5,12 +5,11 @@ import type { IRadioOption } from '../../../ui/RadioGroup';
 import { SettingsScreens } from '../../../../types';
 
 import { IS_WEBAUTHN_SUPPORTED } from '../../../../util/browser/windowEnvironment';
-import { LOCAL_TGS_URLS } from '../../../common/helpers/animatedAssets';
+import { LOCAL_TGS_PREVIEW_URLS, LOCAL_TGS_URLS } from '../../../common/helpers/animatedAssets';
 
 import useHistoryBack from '../../../../hooks/useHistoryBack';
 import useLang from '../../../../hooks/useLang';
 import useLastCallback from '../../../../hooks/useLastCallback';
-import useOldLang from '../../../../hooks/useOldLang';
 
 import AnimatedIconWithPreview from '../../../common/AnimatedIconWithPreview';
 import Island, { IslandDescription, IslandTitle } from '../../../gili/layout/Island';
@@ -18,8 +17,6 @@ import Button from '../../../ui/Button';
 import Checkbox from '../../../ui/Checkbox';
 import ListItem from '../../../ui/ListItem';
 import RadioGroup from '../../../ui/RadioGroup';
-
-import lockPreviewUrl from '../../../../assets/lock.png';
 
 type OwnProps = {
   isActive?: boolean;
@@ -50,7 +47,6 @@ const SettingsPasscodeEnabled = ({
     setPasscodeKeepBackground,
   } = getActions();
 
-  const oldLang = useOldLang();
   const lang = useLang();
 
   useHistoryBack({ isActive, onBack: onReset });
@@ -84,7 +80,7 @@ const SettingsPasscodeEnabled = ({
       <div className="settings-content-header no-border">
         <AnimatedIconWithPreview
           tgsUrl={LOCAL_TGS_URLS.Lock}
-          previewUrl={lockPreviewUrl}
+          previewUrl={LOCAL_TGS_PREVIEW_URLS.Lock}
           size={160}
           className="settings-content-icon"
         />
@@ -96,14 +92,14 @@ const SettingsPasscodeEnabled = ({
 
           onClick={() => openSettingsScreen({ screen: SettingsScreens.PasscodeChangePasscodeCurrent })}
         >
-          {oldLang('Passcode.Change')}
+          {lang('PasscodeChange')}
         </ListItem>
         <ListItem
           icon="lock-crossed"
 
           onClick={() => openSettingsScreen({ screen: SettingsScreens.PasscodeTurnOff })}
         >
-          {oldLang('Passcode.TurnOff')}
+          {lang('PasscodeTurnOff')}
         </ListItem>
       </Island>
 

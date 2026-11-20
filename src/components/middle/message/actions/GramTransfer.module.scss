@@ -24,6 +24,30 @@
   padding-bottom: 0.5rem;
 }
 
+// A request in the wallet: the card on the modal's own background, with nothing to open
+.request {
+  cursor: default;
+  padding: 0;
+  background-color: transparent;
+}
+
+// The wrapper fades the ribbon in and out. It covers the whole card, so the ribbon keeps its usual place.
+.ribbon {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+}
+
+// The wallet's pending clock, placed as in the iOS app: its ring is about 14px wide and 12px from the card edges
+.clock {
+  position: absolute;
+  top: 0.8125rem;
+  right: 0.8125rem;
+
+  font-size: 1.1875rem;
+  color: var(--color-white);
+}
+
 .card {
   isolation: isolate;
   position: relative;
@@ -92,12 +116,6 @@
   to {
     transform: rotate(360deg);
   }
-}
-
-// Overhangs the card by 2px, as in the mockup; the outer rounding trims the tip
-.ribbon {
-  top: 0.125rem;
-  right: 0.125rem;
 }
 
 .shine {
@@ -197,7 +215,7 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
+:global(body.no-page-transitions) {
   .spinning,
   .shine,
   .shine:global(.closing),
@@ -231,13 +249,6 @@
   }
 }
 
-.ribbonText {
-  font-family: var(--font-family-rounded);
-  font-size: 0.6875rem;
-  text-transform: lowercase;
-  letter-spacing: 0.0357rem;
-}
-
 .icon {
   position: absolute;
   top: 0.875rem;
@@ -269,8 +280,9 @@
 }
 
 .amountContent {
-  transform-origin: center;
+  transform-origin: left center;
   transform: scale(var(--fit-scale, 1));
+  width: max-content;
   white-space: nowrap;
 }
 
@@ -314,13 +326,12 @@
 // Solid, as a translucent black would read greyer on the bright diagonal of the gradient
 .addressLine {
   font-family: var(--font-family-monospace);
-  font-size: 0.5625rem;
+  font-size: 0.625rem;
   font-weight: var(--font-weight-normal);
   line-height: 1.35;
-  color: #0068c6;
+  color: #0145d0;
   text-align: center;
   text-shadow: 0 0.0625rem 0 rgb(255 255 255 / 6%);
-  text-transform: uppercase;
   white-space: nowrap;
 }
 

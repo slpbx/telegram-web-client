@@ -21,7 +21,7 @@ import { IS_CANVAS_FILTER_SUPPORTED } from '../../../util/browser/windowEnvironm
 import buildClassName from '../../../util/buildClassName';
 import buildStyle from '../../../util/buildStyle';
 import { isUserId } from '../../../util/entities/ids';
-import { getFirstLetters } from '../../../util/textFormat';
+import { getFirstLetters } from '../../../util/text/textFormat';
 import renderText from '../helpers/renderText';
 
 import useAppLayout from '../../../hooks/useAppLayout';
@@ -161,7 +161,7 @@ const ProfilePhoto = ({
       </>
     );
   } else if (user) {
-    const userFullName = getUserFullName(user);
+    const userFullName = getUserFullName(lang, user);
     content = userFullName ? getFirstLetters(userFullName, 2) : undefined;
   } else if (chat) {
     const title = getChatTitle(lang, chat);

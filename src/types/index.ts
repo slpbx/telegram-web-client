@@ -32,6 +32,7 @@ import type {
   ApiReaction,
   ApiReactionWithPaid,
   ApiRichMessage,
+  ApiSessionData,
   ApiStarGiftAttributeIdBackdrop,
   ApiStarGiftAttributeIdPattern,
   ApiStarGiftRegular,
@@ -41,6 +42,7 @@ import type {
   ApiStickerSet,
   ApiStory,
   ApiStorySkipped,
+  ApiThemeSettings,
   ApiThreadInfo,
   ApiTopic,
   ApiTypingStatus,
@@ -52,6 +54,7 @@ import type {
 import type { DC_IDS } from '../config';
 import type { SearchResultKey } from '../util/keys/searchResultKey';
 import type { IconName } from './icons';
+import type { RegularLangKey } from './language';
 
 export type TextPart = TeactNode;
 
@@ -69,8 +72,11 @@ export type SessionUserInfo = {
 };
 
 export type SharedSessionData = {
+  pushKey?: string;
   date?: number;
   dcId: number;
+  authKeyCreatedAt?: ApiSessionData['authKeyCreatedAt'];
+  tempAuthKey?: ApiSessionData['tempAuthKey'];
   isTest?: true;
 } & Partial<Record<`dc${DcId}_${'auth_key' | 'server_salt'}`, string>> & SessionUserInfo;
 
@@ -123,11 +129,12 @@ export type PerformanceTypeKey = (
   'pageTransitions' | 'messageSendingAnimations' | 'mediaViewerAnimations'
   | 'messageComposerAnimations' | 'contextMenuAnimations' | 'contextMenuBlur'
   | 'rightColumnAnimations' | 'animatedEmoji' | 'loopAnimatedStickers' | 'reactionEffects' | 'stickerEffects'
-  | 'autoplayGifs' | 'autoplayVideos' | 'storyRibbonAnimations' | 'snapEffect' | 'textStreaming'
+  | 'autoplayGifs' | 'autoplayVideos' | 'storyRibbonAnimations' | 'textStreaming'
 );
 export type PerformanceType = Record<PerformanceTypeKey, boolean>;
 
 export interface IThemeSettings {
+  // An empty string selects the built-in wallpaper; `undefined` allows the color theme's wallpaper
   background?: string;
   backgroundColor?: string;
   secondBackgroundColor?: string;
@@ -140,6 +147,8 @@ export interface IThemeSettings {
   patternIntensityFactor?: number;
   isPattern?: boolean;
   isBlurred?: boolean;
+  serverThemeSettings?: ApiThemeSettings;
+  chatThemeEmoticon?: string;
 }
 
 export type LangCode = (
@@ -152,6 +161,7 @@ export type TimeFormat = '24h' | '12h';
 export interface AccountSettings {
   hasWebNotifications: boolean;
   hasPushNotifications: boolean;
+  shouldShowPushPreviewsWhenLocked: boolean;
   hasContactJoinedNotifications?: boolean;
   shouldNotifyAboutPinnedMessages: boolean;
   notificationSoundVolume: number;
@@ -179,6 +189,7 @@ export interface AccountSettings {
   shouldNewNonContactPeersRequirePremium?: boolean;
   defaultHistoryTtl?: number;
   nonContactPeersPaidStars?: number;
+  permanentFreeMessagesLink?: string;
   shouldDisplayGiftsButton?: boolean;
   disallowedGifts?: ApiDisallowedGiftsSettings;
   shouldHideReadMarks?: boolean;
@@ -204,8 +215,19 @@ export interface ShippingOption {
   prices: ApiLabeledPrice[];
 }
 
+export type SettingsHighlight = {
+  langKey: RegularLangKey;
+};
+
+export type SettingsConfirmation = 'askQuestion' | 'logOut' | 'terminateAllSessions' | 'terminateAllWebSessions';
+
+export type SettingsAction = SettingsConfirmation | 'openPremium' | 'openStars' | 'openTon' | 'sendGift' | 'openFaq'
+  | 'openPrivacyPolicy' | 'uploadWallpaper' | 'resetWallpaper' | 'clearMediaCache' | 'openPasskeys' | 'setBirthday'
+  | 'setAccountTtl' | 'openWallet';
+
 export enum SettingsScreens {
   Main,
+  Search,
   EditProfile,
   Notifications,
   DataStorage,
@@ -301,6 +323,7 @@ export enum SettingsScreens {
   DoNotTranslate,
   FoldersShare,
   Passkeys,
+  KeyboardShortcuts,
 }
 
 export type StickerSetOrReactionsSetOrRecent = Pick<ApiStickerSet, (
@@ -395,7 +418,6 @@ export type PlaybackSource =
   | { type: 'chat'; chatId: string; threadId: ThreadId; mediaType: PlaybackMediaType }
   | { type: 'globalSearch'; mediaType: PlaybackMediaType }
   | { type: 'savedMusic'; peerId: string }
-  | { type: 'richMessage'; chatId: string; threadId: ThreadId; messageId: number }
   | { type: 'single' };
 
 export type PlaybackContextType = 'message' | 'savedMusic' | 'instantView' | 'musicSearch';
@@ -404,7 +426,10 @@ export type PlaybackMedia = ApiAudio | ApiVoice | ApiVideo;
 
 export type PlaybackItemRef =
   // `documentId` targets an audio block inside a rich message
-  | { type: 'message'; chatId: string; threadId: ThreadId; messageId: number; documentId?: string }
+  | {
+    type: 'message'; chatId: string; threadId: ThreadId; messageId: number;
+    documentId?: string; isScheduled?: boolean;
+  }
   | { type: 'savedMusic'; peerId: string; audioId: string }
   | { type: 'instantView'; webPageId: string; documentId: string }
   | { type: 'musicSearch'; audioId: string };
@@ -414,6 +439,8 @@ export type PlaybackCapabilities = {
   mediaSession: 'own' | 'keep' | 'clear';
   withAutoAdvance: boolean;
 };
+
+export type RoundVideoMode = 'mini' | 'large';
 
 export type RepeatMode = 'none' | 'one' | 'all';
 export type OrderMode = 'default' | 'reverse' | 'shuffle';
@@ -602,7 +629,7 @@ export type CustomPeerType = 'premium' | 'toBeDistributed' | 'contacts' | 'nonCo
 export type CustomPeer = {
   isCustomPeer: true;
   key?: string | number;
-  subtitleKey?: string;
+  subtitleKey?: RegularLangKey;
   avatarIcon?: IconName;
   isAvatarSquare?: boolean;
   peerColorId?: number;
@@ -613,7 +640,7 @@ export type CustomPeer = {
   withPremiumGradient?: boolean;
   isPremium?: boolean;
 } & ({
-  titleKey: string;
+  titleKey: RegularLangKey;
   title?: undefined;
 } | {
   title: string;
@@ -692,6 +719,7 @@ export interface TabThread {
   scrollOffset?: number;
   replyStack?: number[];
   viewportIds?: number[];
+  hiddenBotKeyboardId?: number;
 }
 
 export interface ThreadReadState {
@@ -725,6 +753,7 @@ export interface ThreadLocalState {
   draft?: ApiDraft;
 
   noWebPage?: boolean;
+  webPagePreviewId?: string;
 
   typingStatusByPeerId?: Record<string, ApiTypingStatus>;
 
@@ -826,6 +855,8 @@ export type CallSound = (
 
 export type BotAppPermissions = {
   geolocation?: boolean;
+  camera?: boolean;
+  microphone?: boolean;
 };
 
 export type GiftProfileFilterOptions = {

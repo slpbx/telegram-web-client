@@ -2,8 +2,9 @@ import { configDefaults, defineConfig, mergeConfig } from 'vitest/config';
 
 import viteConfig from './vite.config.ts';
 
-export default defineConfig((configEnv) => mergeConfig(
-  viteConfig(configEnv),
+// The app config is async (the widget sandbox bundle is built first), so it is awaited before the merge
+export default defineConfig(async (configEnv) => mergeConfig(
+  await viteConfig(configEnv),
   {
     define: {
       APP_REVISION: JSON.stringify('vitest-test'),
@@ -11,11 +12,9 @@ export default defineConfig((configEnv) => mergeConfig(
     },
     test: {
       environment: 'jsdom',
-      exclude: [
-        ...configDefaults.exclude,
-        'tests/playwright/**',
-      ],
-      setupFiles: ['./tests/init.ts'],
+      setupFiles: ['./src/vitest.setup.ts'],
+      // Agent worktrees under `.claude/` hold stale copies of the tests
+      exclude: [...configDefaults.exclude, '.claude/**'],
     },
   },
 ));

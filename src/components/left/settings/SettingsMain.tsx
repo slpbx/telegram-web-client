@@ -4,25 +4,27 @@ import { getActions, withGlobal } from '../../../global';
 import type { ApiStarsAmount, ApiTonAmount } from '../../../api/types';
 import { SettingsScreens } from '../../../types';
 
-import { FAQ_URL, PRIVACY_URL, TON_CURRENCY_CODE } from '../../../config';
+import {
+  FAQ_URL, MIN_SHOWN_WALLET_NANOS, PRIVACY_URL, TON_CURRENCY_CODE,
+} from '../../../config';
 import { formatStarsAmount } from '../../../global/helpers/payments';
 import {
+  selectIsCurrentUserFrozen,
   selectIsGiveawayGiftsPurchaseAvailable,
   selectIsPremiumPurchaseBlocked,
+  selectIsWalletAvailable,
 } from '../../../global/selectors';
+import { IS_ANDROID, IS_IOS } from '../../../util/browser/windowEnvironment';
 import buildClassName from '../../../util/buildClassName';
-import { convertCurrencyFromBaseUnit } from '../../../util/formatCurrency';
-import { formatStarsAsIcon, formatTonAsIcon } from '../../../util/localization/format';
+import { formatStarsAsIcon, formatTonAsIcon, formatTonNumber } from '../../../util/localization/format';
 
-import useFlag from '../../../hooks/useFlag';
+import useAppLayout from '../../../hooks/useAppLayout';
 import useHistoryBack from '../../../hooks/useHistoryBack';
 import useLang from '../../../hooks/useLang';
-import useLastCallback from '../../../hooks/useLastCallback';
 
 import ChatExtra from '../../common/profile/ChatExtra';
 import ProfileInfo from '../../common/profile/ProfileInfo';
 import Island from '../../gili/layout/Island';
-import ConfirmDialog from '../../ui/ConfirmDialog';
 import ListItem from '../../ui/ListItem';
 
 import styles from './SettingsMain.module.scss';
@@ -37,6 +39,9 @@ type StateProps = {
   currentUserId?: string;
   canBuyPremium?: boolean;
   isGiveawayAvailable?: boolean;
+  isWalletAvailable?: boolean;
+  isCurrentUserFrozen?: boolean;
+  walletBalance?: bigint;
   starsBalance?: ApiStarsAmount;
   tonBalance?: ApiTonAmount;
 };
@@ -47,23 +52,29 @@ const SettingsMain = ({
   sessionCount,
   canBuyPremium,
   isGiveawayAvailable,
+  isWalletAvailable,
+  isCurrentUserFrozen,
+  walletBalance,
   starsBalance,
   tonBalance,
   onReset,
 }: OwnProps & StateProps) => {
   const {
     loadMoreProfilePhotos,
+    loadWalletState,
     openPremiumModal,
-    openSupportChat,
     openUrl,
     openGiftRecipientPicker,
     openStarsBalanceModal,
+    openWalletModal,
     openSettingsScreen,
+    openSettingsConfirmation,
   } = getActions();
 
-  const [isSupportDialogOpen, openSupportDialog, closeSupportDialog] = useFlag(false);
-
   const lang = useLang();
+
+  const { isMobile } = useAppLayout();
+  const isMobileDevice = isMobile && (IS_IOS || IS_ANDROID);
 
   useEffect(() => {
     if (currentUserId) {
@@ -71,14 +82,15 @@ const SettingsMain = ({
     }
   }, [currentUserId]);
 
+  useEffect(() => {
+    if (isActive && isWalletAvailable && !isCurrentUserFrozen) {
+      loadWalletState();
+    }
+  }, [isActive, isWalletAvailable, isCurrentUserFrozen]);
+
   useHistoryBack({
     isActive,
     onBack: onReset,
-  });
-
-  const handleOpenSupport = useLastCallback(() => {
-    openSupportChat();
-    closeSupportDialog();
   });
 
   return (
@@ -100,6 +112,27 @@ const SettingsMain = ({
         )}
       </div>
       <div className={styles.menuSection}>
+        {isWalletAvailable && (
+          <Island>
+            <ListItem
+              icon="gram-filled"
+              iconBg="blue"
+              narrow
+              onClick={() => openWalletModal()}
+            >
+              {lang('WalletMenuItem')}
+              {walletBalance !== undefined && walletBalance >= MIN_SHOWN_WALLET_NANOS && (
+                <span className="settings-item__current-value">
+                  {formatTonAsIcon(lang, formatTonNumber(lang, walletBalance, true), {
+                    withIconLast: true,
+                    className: styles.balanceGem,
+                  })}
+                </span>
+              )}
+            </ListItem>
+          </Island>
+        )}
+
         <Island>
           <ListItem
             icon="account-filled"
@@ -202,6 +235,19 @@ const SettingsMain = ({
             </span>
           </ListItem>
 
+          {!isMobileDevice && (
+            <ListItem
+              icon="keyboard-filled"
+              iconBg="gray"
+              multiline
+              narrow
+              onClick={() => openSettingsScreen({ screen: SettingsScreens.KeyboardShortcuts })}
+            >
+              <span className="title">{lang('KeyboardShortcuts')}</span>
+              <span className="subtitle">{lang('KeyboardShortcutsDesc')}</span>
+            </ListItem>
+          )}
+
           <ListItem
             icon="devices-filled"
             iconBg="blue"
@@ -248,7 +294,7 @@ const SettingsMain = ({
           </ListItem>
 
           <ListItem
-            icon="gram-filled"
+            icon="earnings"
             iconBg="blue"
             narrow
             onClick={() => openStarsBalanceModal({ currency: TON_CURRENCY_CODE })}
@@ -256,7 +302,7 @@ const SettingsMain = ({
             {lang('GramEarnings')}
             {Boolean(tonBalance) && (
               <span className="settings-item__current-value">
-                {formatTonAsIcon(lang, convertCurrencyFromBaseUnit(tonBalance.amount, tonBalance.currency), {
+                {formatTonAsIcon(lang, tonBalance.amount, {
                   withIconLast: true,
                   className: styles.balanceGem,
                 })}
@@ -281,7 +327,7 @@ const SettingsMain = ({
             icon="support-filled"
             iconBg="red"
             narrow
-            onClick={openSupportDialog}
+            onClick={() => openSettingsConfirmation({ confirmation: 'askQuestion' })}
           >
             {lang('AskAQuestion')}
           </ListItem>
@@ -303,14 +349,6 @@ const SettingsMain = ({
           </ListItem>
         </Island>
       </div>
-      <ConfirmDialog
-        isOpen={isSupportDialogOpen}
-        confirmLabel={lang('OK')}
-        title={lang('AskAQuestion')}
-        textParts={lang('MenuAskText', undefined, { withNodes: true, renderTextFilters: ['br'] })}
-        confirmHandler={handleOpenSupport}
-        onClose={closeSupportDialog}
-      />
     </div>
   );
 };
@@ -327,6 +365,9 @@ export default memo(withGlobal<OwnProps>(
       currentUserId,
       canBuyPremium: !selectIsPremiumPurchaseBlocked(global),
       isGiveawayAvailable,
+      isWalletAvailable: selectIsWalletAvailable(global),
+      isCurrentUserFrozen: selectIsCurrentUserFrozen(global),
+      walletBalance: global.wallet?.state?.balance,
       starsBalance,
       tonBalance,
     };

@@ -13,15 +13,14 @@ import {
 import { selectWebPageFromMessage } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
 import { copyTextToClipboard } from '../../util/clipboard';
-import { formatPastTimeShort } from '../../util/dates/oldDateFormat';
-import trimText from '../../util/trimText';
+import { formatCompactTimestamp, secondsToDate } from '../../util/localization/dateFormat';
+import trimText from '../../util/text/trimText';
 import { renderMessageSummary } from './helpers/renderMessageText';
 import renderText from './helpers/renderText';
 
 import useContextMenuHandlers from '../../hooks/useContextMenuHandlers';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
-import useOldLang from '../../hooks/useOldLang';
 
 import Link from '../ui/Link';
 import Menu from '../ui/Menu';
@@ -57,7 +56,6 @@ const WebLink = ({
   const ref = useRef<HTMLDivElement>();
   const menuRef = useRef<HTMLDivElement>();
   const lang = useLang();
-  const oldLang = useOldLang();
 
   const handleMessageClick = useLastCallback(() => {
     onMessageClick(message);
@@ -90,7 +88,7 @@ const WebLink = ({
         siteName: domain.replace(/^www./, ''),
         url: linkUrl.includes('://') ? linkUrl : linkUrl.includes('@') ? `mailto:${linkUrl}` : `http://${linkUrl}`,
         formattedDescription: getMessageTextWithFallback(lang, message)?.text !== linkUrl
-          ? renderMessageSummary(lang, message, undefined, undefined, MAX_TEXT_LENGTH)
+          ? renderMessageSummary(lang, message, undefined, MAX_TEXT_LENGTH)
           : undefined,
       } satisfies ApiWebPageWithFormatted;
     }
@@ -102,7 +100,7 @@ const WebLink = ({
 
   const fallbackDescription = useMemo(() => {
     return getMessageTextWithFallback(lang, message)?.text !== url
-      ? renderMessageSummary(lang, message, undefined, undefined, MAX_TEXT_LENGTH)
+      ? renderMessageSummary(lang, message, undefined, MAX_TEXT_LENGTH)
       : undefined;
   }, [lang, message, url]);
 
@@ -190,7 +188,7 @@ const WebLink = ({
             onClick={handleMessageClick}
             isRtl={lang.isRtl}
           >
-            {formatPastTimeShort(oldLang, message.date * 1000)}
+            {formatCompactTimestamp(lang, secondsToDate(message.date))}
           </Link>
         </div>
       )}

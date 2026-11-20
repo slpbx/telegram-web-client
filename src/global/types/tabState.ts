@@ -22,6 +22,7 @@ import type {
   ApiInputAiComposeTone,
   ApiInputInvoice,
   ApiInputRichMessage,
+  ApiLanguage,
   ApiLimitTypeWithModal,
   ApiMessage,
   ApiMissingInvitedUser,
@@ -29,9 +30,6 @@ import type {
   ApiNewMediaTodo,
   ApiNewPoll,
   ApiNotification,
-  ApiOnrampAvailability,
-  ApiOnrampLimits,
-  ApiOnrampQuote,
   ApiPaymentFormRegular,
   ApiPaymentFormStars,
   ApiPaymentStatus,
@@ -44,6 +42,7 @@ import type {
   ApiReactionWithPaid,
   ApiReceiptRegular,
   ApiRequestPeerType,
+  ApiRichText,
   ApiSavedGifts,
   ApiSavedStarGift,
   ApiSearchPostsFlood,
@@ -73,6 +72,8 @@ import type {
   ApiUrlAuthResultRequest,
   ApiUser,
   ApiVideo,
+  ApiWalletGiftDeposit,
+  ApiWidgetWalletCall,
   DecryptWalletCommentError,
   ExportSecretPhraseError,
   ReplaceWalletError,
@@ -110,7 +111,10 @@ import type {
   ProfileEditProgress,
   ProfileTabType,
   ResaleGiftsFilterOptions,
+  RoundVideoMode,
   ScrollTargetPosition,
+  SettingsConfirmation,
+  SettingsHighlight,
   SettingsScreens,
   SharedMediaType,
   ShippingOption,
@@ -121,6 +125,8 @@ import type {
   ThreadId,
 } from '../../types';
 import type { BrowserState } from '../../types/browser';
+import type { RegularLangKey } from '../../types/language';
+import type { WebAppMediaKind } from '../../types/webapp';
 import type { SearchResultKey } from '../../util/keys/searchResultKey';
 import type { RegularLangFnParameters } from '../../util/localization';
 import type { ProfileCollectionKey } from '../selectors/payments';
@@ -245,6 +251,7 @@ export type TabState = {
   ratingPhoneCall?: ApiPhoneCall;
 
   messageLists: MessageList[];
+  globalThemePreviewChatId?: string;
 
   contentToBeScheduled?: {
     gif?: ApiVideo;
@@ -271,6 +278,8 @@ export type TabState = {
     isResizingContainer?: boolean;
     quote?: string;
     quoteOffset?: number;
+    todoItemId?: number;
+    pollOption?: string;
     scrollTargetPosition?: ScrollTargetPosition;
   };
 
@@ -349,6 +358,7 @@ export type TabState = {
   leftColumn: {
     contentKey: LeftColumnContent;
     settingsScreen: SettingsScreens;
+    settingsHighlight?: SettingsHighlight;
   };
 
   globalSearch: {
@@ -480,11 +490,11 @@ export type TabState = {
       direction: 'next' | 'prev';
       isAuto?: boolean;
     };
+    // Round video leaves its message for the floating player even while the message is visible
+    roundVideoMode?: RoundVideoMode;
   };
 
   isAudioPlaylistModalOpen?: boolean;
-
-  webPagePreviewId?: string;
 
   loadingThread?: {
     loadingChatId: string;
@@ -497,6 +507,7 @@ export type TabState = {
     fromChatId?: string;
     messageId?: number;
     quoteText?: ApiFormattedText;
+    quoteRich?: ApiRichText[];
     quoteOffset?: number;
     toChatId?: string;
     toThreadId?: ThreadId;
@@ -544,6 +555,7 @@ export type TabState = {
       field?: string;
       messageKey?: RegularLangFnParameters;
       descriptionKey?: RegularLangFnParameters;
+      description?: string;
     };
     isPaymentModalOpen?: boolean;
     isExtendedMedia?: boolean;
@@ -562,9 +574,8 @@ export type TabState = {
   };
 
   priceConfirmModal?: {
-    originalAmount?: number;
-    newAmount?: number;
-    currency: 'TON' | 'XTR';
+    originalAmount: ApiTypeCurrencyAmount;
+    newAmount: ApiTypeCurrencyAmount;
     directInfo?: {
       formId: string;
       inputInvoice: ApiInputInvoice;
@@ -573,7 +584,7 @@ export type TabState = {
 
   chatCreation?: {
     progress: ChatCreationProgress;
-    error?: string;
+    error?: RegularLangKey;
   };
 
   profileEdit?: {
@@ -587,6 +598,7 @@ export type TabState = {
   dialogs: ApiDialog[];
 
   safeLinkModalUrl?: string;
+  safeLinkModalIsWidget?: boolean;
   mapModal?: {
     point: ApiGeoPoint;
     zoom?: number;
@@ -692,6 +704,13 @@ export type TabState = {
     peerType: ApiRequestPeerType;
   };
 
+  botCreationModal?: {
+    managerId: string;
+    suggestedName?: string;
+    suggestedUsername?: string;
+    occupiedUsername?: string;
+  };
+
   sharePreparedMessageModal?: {
     webAppKey: string;
     message: ApiPreparedInlineMessage;
@@ -724,6 +743,11 @@ export type TabState = {
     bot: ApiUser;
     startParam?: string;
   };
+  // A start parameter from a link waits for the user to press START
+  pendingBotStart?: {
+    botId: string;
+    param: string;
+  };
 
   emojiStatusAccessModal?: {
     bot: ApiUser;
@@ -733,6 +757,12 @@ export type TabState = {
   locationAccessModal?: {
     bot: ApiUser;
     webAppKey: string;
+  };
+
+  mediaAccessModal?: {
+    bot: ApiUser;
+    webAppKey: string;
+    kinds: WebAppMediaKind[];
   };
 
   confetti?: {
@@ -810,6 +840,15 @@ export type TabState = {
     hasExampleError?: boolean;
   };
 
+  languageModal?: {
+    requestId: number;
+    langCode: string;
+    language?: ApiLanguage;
+    isLoading?: boolean;
+    isApplying?: boolean;
+    error?: 'unsupported' | 'failed';
+  };
+
   aiMessageEditorPendingResult?: {
     content: AiEditorContent;
     chatId: string;
@@ -842,6 +881,13 @@ export type TabState = {
   deleteMemberModal?: {
     chatId: string;
     peerId: string;
+  };
+
+  joinGroupCallModal?: {
+    chatId: string;
+    id: string;
+    accessHash: string;
+    inviteHash?: string;
   };
 
   isBrowserCloseConfirmationModalOpen?: boolean;
@@ -997,6 +1043,8 @@ export type TabState = {
 
   qrCodeModal?: {
     peerId: string;
+    uniqueGifts?: ApiSavedStarGift[];
+    uniqueGiftsNextOffset?: string;
   };
 
   loadingWalletTransactionId?: string;
@@ -1004,20 +1052,29 @@ export type TabState = {
   walletModal?: {
     shouldOpenTonConnect?: boolean;
     initialRecipient?: string;
-    initialAmount?: number;
+    initialAmount?: bigint;
     initialComment?: string;
     isInitialCommentEncrypted?: boolean;
     shouldCloseAfterSend?: boolean;
+    // Leaving the form for the main screen closes the wallet instead
+    shouldCloseOnBack?: boolean;
     initialTransactionId?: string;
     shouldShowIntro?: boolean;
+    isBuyPending?: boolean;
     // Moves the phrase out of the app passcode's keeping before that passcode goes
     shouldReleaseKey?: boolean;
+    shouldOpenCollectibles?: boolean;
+    shouldOpenReceive?: boolean;
   };
 
+  walletCardModal?: {
+    userId: string;
+  };
+
+  // The form's request until the transfer is queued; its record in the history follows it from then on
   walletTransfer?: {
-    status: 'pending' | 'sent' | 'error';
+    status: 'pending' | 'queued' | 'error';
     error?: SendTonTransferError;
-    isShownInChat?: boolean;
   };
 
   // Decrypted requests only live in the open tab, never in the persistent wallet cache
@@ -1039,17 +1096,34 @@ export type TabState = {
     request?: ApiTonConnectRequest;
     preview?: ApiTonConnectRequestPreview;
     error?: ApiTonConnectError;
+    // A widget's call to pay or sign: the window names its bot, and the outcome goes to the bot, see `widgetWalletCalls`
+    widget?: {
+      callId: string;
+      botId: string;
+      chatId: string;
+      messageId: number;
+      call: ApiWidgetWalletCall;
+    };
   };
 
   walletTransferFee?: {
     // See `buildWalletTransferFeeKey`
     key?: string;
     // Nanotons
-    fee?: number;
+    fee?: bigint;
     canEncryptComment?: boolean;
     canUseRelayer?: boolean;
     isLoading?: boolean;
     isFailed?: boolean;
+  };
+
+  // The transfer prepared to move a gift NFT from the wallet to the account
+  walletGiftDeposit?: {
+    collectibleAddress: string;
+    deposit?: ApiWalletGiftDeposit;
+    error?: SendTonTransferError;
+    errorKey?: RegularLangFnParameters;
+    isLoading?: boolean;
   };
 
   // The `.ton` domain typed as the recipient in this tab. `false` records a domain with no wallet.
@@ -1077,6 +1151,19 @@ export type TabState = {
     error?: WalletBackupError;
   };
 
+  // A key rotation that is prepared to turn the backup off. The user sees and confirms its phrase before anything is
+  // sent to the blockchain. Like all tab state, it is never saved to the cache.
+  walletKeyRotation?: {
+    fromAddress: string;
+    words: string[];
+  };
+
+  // The removal of a phrase that the device keeps for another wallet. It requires the passcode.
+  walletSavedRemoval?: {
+    status: 'pending' | 'done' | 'error';
+    error?: 'PASSCODE_INVALID' | 'PASSCODE_LOCKED';
+  };
+
   walletReplace?: {
     status: 'pending' | 'done' | 'error';
     error?: ReplaceWalletError;
@@ -1086,21 +1173,6 @@ export type TabState = {
     transactionId: string;
     status: 'pending' | 'error';
     error?: DecryptWalletCommentError;
-  };
-
-  // `unavailable` when the region cannot buy
-  walletBuy?: {
-    provider: string;
-    status: 'loading' | 'ready' | 'unavailable';
-    baseCurrency: string;
-    availability?: ApiOnrampAvailability;
-    baseCurrencies?: string[];
-    limits?: ApiOnrampLimits;
-    quote?: ApiOnrampQuote;
-    quoteBaseAmount?: string;
-    quotePaymentMethod?: string;
-    isQuoteLoading?: boolean;
-    hasQuoteError?: boolean;
   };
 
   starsBalanceModal?: {
@@ -1116,6 +1188,7 @@ export type TabState = {
       purpose?: string;
     };
     currency?: ApiTypeCurrencyAmount['currency'];
+    shouldReturnToWallet?: boolean;
   };
 
   giftInfoModal?: {
@@ -1123,6 +1196,7 @@ export type TabState = {
     recipientId?: string;
     gift: ApiSavedStarGift | ApiStarGift;
     craftSlotIndex?: number;
+    isFromMessage?: boolean;
   };
 
   giftInfoValueModal?: {
@@ -1217,6 +1291,14 @@ export type TabState = {
     errorKey?: RegularLangFnParameters;
   };
 
+  giftMoveToWalletModal?: {
+    gift: ApiSavedStarGift;
+    isPasswordStep?: boolean;
+    isLoading?: boolean;
+    errorKey?: RegularLangFnParameters;
+    passwordErrorKey?: RegularLangFnParameters;
+  };
+
   giftStatusInfoModal?: {
     emojiStatus: ApiEmojiStatusCollectible;
   };
@@ -1297,6 +1379,8 @@ export type TabState = {
 
   isPasskeyModalOpen?: boolean;
 
+  settingsConfirmation?: SettingsConfirmation;
+
   leaveGroupModal?: {
     chatId: string;
     nextOwnerId?: string;
@@ -1332,5 +1416,6 @@ export type TabState = {
   messageMediaEditorRequest?: {
     chatId: string;
     messageId: number;
+    videoTime?: number;
   };
 };

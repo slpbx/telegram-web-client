@@ -1,24 +1,38 @@
+@use '../../../styles/mixins';
+
 .dialog {
   --modal-content-block-padding: 0;
 }
 
+.shielded {
+  pointer-events: none;
+}
+
+// The screens scroll on under the header, so it keeps no background of its own until they do. The fading strip
+// carries no `backdrop-filter`: under the squircle clip of the modal Chrome ignores the mask a blur needs to fade.
 .header {
+  isolation: isolate;
   position: relative;
+  background-color: transparent;
   transition: background-color 0.2s ease;
 }
 
 .header::before {
+  pointer-events: none;
   content: "";
 
   position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-
-  height: 1px;
+  z-index: -1;
+  inset: 0 0 -1.5rem;
 
   opacity: 0;
-  background-color: var(--color-borders);
+  background-image:
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--modal-background-color) 94%, transparent) 0%,
+      color-mix(in srgb, var(--modal-background-color) 80%, transparent) 50%,
+      transparent 100%
+    );
 
   transition: opacity 0.2s ease-in-out;
 }
@@ -27,7 +41,10 @@
   opacity: 1;
 }
 
+// The wallet keeps the blue of the light theme in every theme
 .headerOnAccent {
+  --color-primary: var(--color-telegram-blue);
+
   color: var(--color-white);
   background-color: var(--color-primary);
 
@@ -47,18 +64,26 @@
 }
 
 // Laid over the header rather than in its grid: mid-animation both titles leave the flow, and a grid
-// column measured on them collapses. `width` and `height` come from `Transition` itself.
-.header .headerTitle {
+// column measured on them collapses. The sides stay equal, so the title stays centered beside a wide action.
+.headerTitleBox {
   position: absolute;
-  inset: 0 3.5rem;
-  width: auto;
-  height: auto;
+  inset: 0 max(3.5rem, calc(var(--header-action-width, 0px) + 1.25rem));
+}
+
+.headerTitleBoxUnmeasured {
+  visibility: hidden;
 }
 
 .headerTitle :global(.Transition_slide) {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.headerTitleText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .headerTitle:global(.Transition-slideVerticalFade) {
@@ -131,17 +156,35 @@
   }
 }
 
-// The container keeps one height so the dialog does not resize under every step
+// The container keeps one height so the dialog does not resize under every step. Its negative margin takes
+// back the room the modal leaves for the header, and `.slideContent` pads it instead, so the screens scroll
+// under the header.
 .transition {
-  height: min(40rem, calc(var(--modal-max-height) - var(--modal-header-height)));
+  --slide-background-color: var(--modal-background-color);
+  --slide-height: min(calc(41.5rem + var(--modal-header-height)), var(--modal-max-height));
+
+  height: var(--slide-height);
+  margin-top: calc(-1 * var(--modal-header-height));
+}
+
+// The active slide stays in the flow, so the dialog follows its content up to the usual height, then scrolls
+.autoHeight {
+  height: auto;
+
+  .slide {
+    max-height: var(--slide-height);
+  }
 }
 
 // The gutter is held with or without the bar, so a longer screen does not nudge the content sideways.
 // The tilted wallet card reaches into it, which must not scroll the screen sideways.
 .slide {
   scrollbar-gutter: stable;
+  scroll-padding-top: var(--modal-header-height);
+
   overflow-x: hidden;
   overflow-y: auto;
+
   height: 100%;
 }
 
@@ -150,12 +193,25 @@
   display: grid;
   // Capped at the slide width for long unbreakable text
   grid-template-columns: minmax(0, 1fr);
+
   box-sizing: border-box;
   min-height: 100%;
+  padding-top: var(--modal-header-height);
 }
 
 .slideAccent {
+  --color-primary: var(--color-telegram-blue);
+
   background-color: var(--color-primary);
+}
+
+.headerOnSurface,
+.slideSurface {
+  --modal-background-color: var(--color-background);
+}
+
+.slideSurface {
+  background-color: var(--color-background);
 }
 
 .loading {
@@ -166,14 +222,44 @@
 
 .wrongPhraseAddress {
   margin-top: 1rem;
-
-  font-family: var(--font-family-monospace);
   font-size: 0.8125rem;
   line-height: 1.45;
-  text-align: center;
-  white-space: pre-line;
 }
 
-.wrongPhraseGroupMuted {
-  color: var(--color-text-secondary);
+.headerBalance {
+  cursor: var(--custom-cursor, pointer);
+
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+
+  // Two lines are taller than the header row, so they reach into its padding
+  margin-block: -0.5625rem;
+  padding: 0.3125rem 0.5rem;
+  border: none;
+  border-radius: 0.75rem;
+
+  line-height: 1.3125rem;
+  color: var(--color-text);
+  white-space: nowrap;
+
+  background: none;
+
+  &:hover {
+    background-color: var(--color-interactive-element-hover);
+  }
+
+  @include mixins.no-pointer-focus-ring;
+}
+
+.headerBalanceLabel {
+  margin-bottom: -0.125rem;
+  font-size: 0.875rem;
+}
+
+.headerBalanceAmount {
+  display: inline-flex;
+  align-items: center;
+  font-size: 1rem;
+  font-weight: var(--font-weight-medium);
 }

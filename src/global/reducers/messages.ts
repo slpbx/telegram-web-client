@@ -1,7 +1,7 @@
 import type {
-  ApiMessage, ApiMessagePoll, ApiPollResult, ApiPollResults, ApiQuickReply, ApiSponsoredMessage,
-  ApiWebPage,
+  ApiMessage, ApiMessagePoll, ApiPollResult, ApiPollResults, ApiQuickReply, ApiSponsoredMessage, ApiWebPage,
   ApiWebPageFull,
+  ApiWidget,
 } from '../../api/types';
 import type {
   MessageList,
@@ -13,8 +13,7 @@ import type {
 } from '../types';
 import { MAIN_THREAD_ID } from '../../api/types';
 
-import { DEBUG,
-  IS_MOCKED_CLIENT, IS_TEST, MESSAGE_LIST_SLICE, MESSAGE_LIST_VIEWPORT_LIMIT, TMP_CHAT_ID } from '../../config';
+import { DEBUG, IS_TEST, MESSAGE_LIST_SLICE, MESSAGE_LIST_VIEWPORT_LIMIT, TMP_CHAT_ID } from '../../config';
 import { areDeepEqual } from '../../util/areDeepEqual';
 import { addTimestampEntities } from '../../util/dates/timestamp';
 import { getCurrentTabId } from '../../util/establishMultitabRole';
@@ -55,6 +54,7 @@ import {
 } from '../selectors';
 import { selectThreadIdFromMessage, selectThreadInfo, selectThreadLocalStateParam } from '../selectors/threads';
 import { removeUnreadMentions } from './chats';
+import { deleteMessageWidgetStorage } from './messageWidgetStorage';
 import { removeIdFromSearchResults } from './middleSearch';
 import { removeUnreadPollVotes } from './polls';
 import { removeUnreadReactions } from './reactions';
@@ -78,9 +78,11 @@ export function updateCurrentMessageList<T extends GlobalState>(
   shouldReplaceLast?: boolean,
   ...[tabId = getCurrentTabId()]: TabArgs<T>
 ): T {
-  const { messageLists, aiMessageEditorModal, aiMessageEditorPendingResult } = selectTabState(global, tabId);
+  const {
+    messageLists, globalThemePreviewChatId, aiMessageEditorModal, aiMessageEditorPendingResult, pendingBotStart,
+  } = selectTabState(global, tabId);
   let newMessageLists: MessageList[];
-  if (shouldReplaceHistory || (IS_TEST && !IS_MOCKED_CLIENT)) {
+  if (shouldReplaceHistory || IS_TEST) {
     newMessageLists = chatId ? [{ chatId, threadId, type }] : [];
   } else if (chatId) {
     const current = messageLists[messageLists.length - 1];
@@ -110,6 +112,8 @@ export function updateCurrentMessageList<T extends GlobalState>(
 
   return updateTabState(global, {
     messageLists: newMessageLists,
+    globalThemePreviewChatId: nextList?.chatId === globalThemePreviewChatId ? globalThemePreviewChatId : undefined,
+    pendingBotStart: nextList?.chatId === pendingBotStart?.botId ? pendingBotStart : undefined,
     aiMessageEditorModal: hasChanged ? undefined : aiMessageEditorModal,
     aiMessageEditorPendingResult: hasChanged ? undefined : aiMessageEditorPendingResult,
   }, tabId);
@@ -214,7 +218,11 @@ export function updateEphemeralMessage<T extends GlobalState>(
   let ephemeralById = store?.ephemeralById || {};
   if (message.anchorMsgId) {
     const anchor = selectChatMessage(global, message.chatId, message.anchorMsgId);
-    if (anchor && (anchor.content.action || anchor.groupedId || anchor.isDeleting)) return global;
+    if (anchor && (
+      anchor.content.action || anchor.groupedId || anchor.isDeleting
+      // The overlay keeps the anchor's sender, so a bot may only stand in for its own messages
+      || (anchor.senderId !== message.ephemeralBotId && anchor.viaBotId !== message.ephemeralBotId)
+    )) return global;
 
     const previous = Object.values(ephemeralById).find(({ anchorMsgId }) => anchorMsgId === message.anchorMsgId);
     if (previous && previous.id !== message.id) {
@@ -377,6 +385,21 @@ export function updateChatMessage<T extends GlobalState>(
   });
 }
 
+export function updateMessageWidgetData<T extends GlobalState>(
+  global: T,
+  chatId: string,
+  messageId: number,
+  data: Partial<Pick<ApiWidget, 'chatData' | 'publicData' | 'publicDataHash'>>,
+): T {
+  const message = selectChatMessage(global, chatId, messageId);
+  const widget = message?.content.widget;
+  if (!widget) return global;
+
+  return updateChatMessage(global, chatId, messageId, {
+    content: { ...message.content, widget: { ...widget, ...omitUndefined(data) } },
+  });
+}
+
 export function updateScheduledMessage<T extends GlobalState>(
   global: T, chatId: string, messageId: number, messageUpdate: Partial<ApiMessage>,
 ): T {
@@ -444,8 +467,10 @@ export function deleteChatMessages<T extends GlobalState>(
   messageIds: number[],
   options?: {
     shouldPreserveMedia?: boolean;
+    shouldPreserveWidgetStorage?: boolean;
   },
 ): T {
+  if (!options?.shouldPreserveWidgetStorage) global = deleteMessageWidgetStorage(global, chatId, messageIds);
   const byId = selectChatMessages(global, chatId);
   if (!byId) {
     return global;

@@ -5,7 +5,7 @@ import type { LocalDb } from '../localDb';
 import type { MethodArgs, MethodResponse, Methods } from '../methods/types';
 import type { OriginPayload, ThenArg, WorkerMessageEvent } from './types';
 
-import { DEBUG, IGNORE_UNHANDLED_ERRORS } from '../../../config';
+import { CRM_TELEGRAM_WORKER_QUERY, DEBUG, IGNORE_UNHANDLED_ERRORS } from '../../../config';
 import { IS_TAURI } from '../../../util/browser/globalEnvironment';
 import { IS_SAFARI } from '../../../util/browser/windowEnvironment';
 import { logDebugMessage } from '../../../util/debugConsole';
@@ -85,7 +85,7 @@ export function initApi(onUpdate: OnApiUpdate, initialArgs: ApiInitialArgs) {
       console.log('>>> START LOAD WORKER');
     }
 
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ [CRM_TELEGRAM_WORKER_QUERY]: '1' });
     if (ACCOUNT_SLOT) {
       params.set('account', String(ACCOUNT_SLOT));
     }

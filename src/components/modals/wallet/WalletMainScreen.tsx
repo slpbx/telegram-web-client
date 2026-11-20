@@ -1,29 +1,49 @@
-import type { ElementRef, TeactNode } from '../../../lib/teact/teact';
-import { memo, useEffect, useMemo, useRef } from '../../../lib/teact/teact';
+import type { TeactNode } from '../../../lib/teact/teact';
+import { memo, useEffect, useMemo, useRef, useState } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
 import type {
-  ApiTonAmount, ApiUser, ApiWalletCollectible, ApiWalletSavedWallet, ApiWalletStatus, ApiWalletTransaction,
+  ApiUser, ApiWalletCollectible, ApiWalletSavedWallet, ApiWalletStatus, ApiWalletTransaction,
 } from '../../../api/types';
+import type { WalletCardLayout } from '../../../global/helpers/wallet';
+import type { ThemeKey } from '../../../types';
+import type { CardEditorRef } from './helpers/cardEditing';
 
 import { getUserFullName } from '../../../global/helpers';
+import { filterUnsentCollectibles } from '../../../global/helpers/wallet';
 import {
-  selectUser, selectWalletAddress, selectWalletCurrency, selectWalletCurrencyRate,
+  selectCanAnimateInterface, selectCanEditOwnWalletCard, selectOwnWalletCardDecoration, selectTheme, selectUser,
+  selectWalletAddress, selectWalletCurrency, selectWalletCurrencyRate, selectWalletTransactions,
 } from '../../../global/selectors';
-import { formatTonShortFromNanos } from '../../../util/formatCurrency';
-import { formatTonAsIcon, formatTonTextFromNanos } from '../../../util/localization/format';
+import { IS_TOUCH_ENV } from '../../../util/browser/windowEnvironment';
+import buildClassName from '../../../util/buildClassName';
+import { buildCollectionByKey } from '../../../util/iteratees';
+import { formatTonAsIcon, formatTonNumber, formatTonTextFromNanos } from '../../../util/localization/format';
+import { WALLET_COLLECTIBLES_LIMIT, WALLET_TRANSACTIONS_LIMIT } from '../../../limits';
+import { getCanColorCard, getIsStickerOnCard } from './helpers/cardEditing';
+import { getStickerPose } from './helpers/cardStickers';
+import { getWalletCardStyle } from './helpers/cardStyleWave';
+import useCardButtonsColor from './useCardButtonsColor';
+import useCardStyleWave from './useCardStyleWave';
+import useWalletCardEditor from './useWalletCardEditor';
 
-import { useIntersectionObserver, useOnIntersect } from '../../../hooks/useIntersectionObserver';
+import useFrozenProps from '../../../hooks/useFrozenProps';
+import useInfiniteScroll from '../../../hooks/useInfiniteScroll';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
+import useShowTransition from '../../../hooks/useShowTransition';
 
 import Icon from '../../common/icons/Icon';
 import Button from '../../ui/Button';
+import InfiniteScroll from '../../ui/InfiniteScroll';
+import Menu from '../../ui/Menu';
+import MenuItem from '../../ui/MenuItem';
 import Spinner from '../../ui/Spinner';
 import TabList from '../../ui/TabList';
 import Transition from '../../ui/Transition';
 import WalletCard from './WalletCard';
-import WalletCollectibleItem from './WalletCollectibleItem';
+import WalletCardEditorOverlay from './WalletCardEditorOverlay';
+import WalletCollectibleTile from './WalletCollectibleTile';
 import WalletFeatures from './WalletFeatures';
 import WalletTransactionItem from './WalletTransactionItem';
 import Control, { ControlAfter, ControlBefore, ControlLabel } from '@gili/layout/Control';
@@ -34,7 +54,8 @@ import styles from './WalletMainScreen.module.scss';
 
 type OwnProps = {
   activeTab: number;
-  scrollContainerRef: ElementRef<HTMLDivElement>;
+  scrollContainerClosest: string;
+  cardEditorRef: CardEditorRef;
   onProtect: NoneToVoidFunction;
   onProtectAccount: NoneToVoidFunction;
   onOpenSettings: NoneToVoidFunction;
@@ -52,80 +73,161 @@ type StateProps = {
   canEnableBackup?: boolean;
   hasCloudPassword?: boolean;
   address?: string;
-  ownerName?: string;
-  balance?: ApiTonAmount;
+  currentUser?: ApiUser;
+  balance?: bigint;
   tonUsdRate?: number;
   currency: string;
   currencyRate?: number;
   transactions?: ApiWalletTransaction[];
-  transferMinNanos?: number;
+  transferMinNanos?: bigint;
   collectibles?: ApiWalletCollectible[];
-  hasMoreTransactions?: boolean;
-  hasMoreCollectibles?: boolean;
-  usersById: Record<string, ApiUser>;
+  cardDecoration?: WalletCardLayout;
+  canEditCard?: boolean;
+  isCardEdited?: boolean;
+  cardBackgroundCollections?: string[];
+  canAnimate?: boolean;
+  theme: ThemeKey;
   existingWaltBalanceUrl?: string;
   savedWallets?: ApiWalletSavedWallet[];
-  earningsNanos?: number;
+  earningsNanos?: bigint;
 };
 
-const COLLECTIBLES_TAB_INDEX = 1;
+export const TRANSACTIONS_TAB_INDEX = 0;
+export const COLLECTIBLES_TAB_INDEX = 1;
 // Nanotons. Above it the screen suggests a cloud password and banners money kept elsewhere.
-const NOTABLE_BALANCE_NANOS = 500000000;
+const NOTABLE_BALANCE_NANOS = 500_000_000n;
 
-const FRAGMENT_GIFTS_URL = 'https://fragment.com/gifts';
-// A percentage in `rootMargin` is relative to the scroll container, so the next page loads one screen early
-const HISTORY_PRELOAD_MARGIN = '100%';
+const HISTORY_ITEM_CLASS = 'WalletHistoryItem';
 
 const WalletMainScreen = ({
-  activeTab, scrollContainerRef,
-  status, hasStateError, canEnableBackup, hasCloudPassword, address, ownerName, balance, tonUsdRate, currency,
+  activeTab, scrollContainerClosest, cardEditorRef,
+  status, hasStateError, canEnableBackup, hasCloudPassword, address, currentUser, balance, tonUsdRate, currency,
   currencyRate,
-  transactions, transferMinNanos, collectibles, hasMoreTransactions, hasMoreCollectibles, usersById,
+  transactions, transferMinNanos, collectibles, cardDecoration, isCardEdited, canEditCard, cardBackgroundCollections,
+  canAnimate, theme,
   existingWaltBalanceUrl, savedWallets, earningsNanos,
   onProtect, onProtectAccount, onOpenSettings, onOpenEarnings, onReceive, onSend, onSwitchTab,
   onTransactionClick, onCollectibleClick,
 }: OwnProps & StateProps) => {
   const {
-    openUrl, loadWalletTransactions, loadWalletCollectibles, loadWalletState, closeWalletModal,
+    openUrl, loadWalletTransactions, loadWalletCollectibles, loadWalletState, closeWalletModal, loadFullUser,
   } = getActions();
 
   const lang = useLang();
 
-  const historyEndRef = useRef<HTMLDivElement>();
+  const faceRef = useRef<HTMLDivElement>();
+  const foldRef = useRef<HTMLDivElement>();
+  const gridRef = useRef<HTMLDivElement>();
+  const editorLayerRef = useRef<HTMLDivElement>();
+  const buttonsRef = useRef<HTMLDivElement>();
+  const [dialogElement, setDialogElement] = useState<HTMLElement>();
 
-  const isCollectiblesTab = activeTab === COLLECTIBLES_TAB_INDEX;
-  const shouldProtectAccount = hasCloudPassword === false && (balance?.amount ?? 0) > NOTABLE_BALANCE_NANOS;
+  const shownCollectibles = useMemo(
+    () => filterUnsentCollectibles(collectibles, transactions),
+    [collectibles, transactions],
+  );
+  const hasCollectibles = Boolean(shownCollectibles?.length);
+  const hasGifts = useMemo(() => shownCollectibles?.some(({ type }) => type === 'gift'), [shownCollectibles]);
+  // As in the Android app, the collectibles tab exists only while there are collectibles
+  const isCollectiblesTab = hasCollectibles && activeTab === COLLECTIBLES_TAB_INDEX;
+  const shouldProtectAccount = hasCloudPassword === false && (balance ?? 0n) > NOTABLE_BALANCE_NANOS;
   const oldWalletsNanos = useMemo(
-    () => savedWallets?.reduce((sum, wallet) => sum + (wallet.balance ?? 0), 0) ?? 0,
+    () => savedWallets?.reduce((sum, wallet) => sum + (wallet.balance ?? 0n), 0n) ?? 0n,
     [savedWallets],
   );
   const hasOldWalletsFunds = oldWalletsNanos > NOTABLE_BALANCE_NANOS;
-  const hasEarnings = (earningsNanos ?? 0) > NOTABLE_BALANCE_NANOS;
-  const hasHistory = Boolean(isCollectiblesTab ? collectibles?.length : transactions?.length);
-  const hasMoreHistory = isCollectiblesTab ? hasMoreCollectibles : hasMoreTransactions;
+  const hasEarnings = (earningsNanos ?? 0n) > NOTABLE_BALANCE_NANOS;
+  const transactionIds = useMemo(() => transactions?.map(({ id }) => id), [transactions]);
+  const transactionsById = useMemo(() => transactions && buildCollectionByKey(transactions, 'id'), [transactions]);
+  const collectibleAddresses = useMemo(
+    () => shownCollectibles?.map((collectible) => collectible.address),
+    [shownCollectibles],
+  );
+  const collectiblesByAddress = useMemo(
+    () => shownCollectibles && buildCollectionByKey(shownCollectibles, 'address'),
+    [shownCollectibles],
+  );
 
-  const { observe: observeHistoryEnd } = useIntersectionObserver({
-    rootRef: scrollContainerRef,
-    margin: HISTORY_PRELOAD_MARGIN,
+  const editor = useWalletCardEditor({
+    faceRef,
+    foldRef,
+    gridRef,
+    decoration: cardDecoration,
+    backgroundCollections: cardBackgroundCollections,
+    cardEditorRef,
+    isEnabled: Boolean(address && canEditCard),
+    isFlat: !canAnimate,
   });
 
-  // An empty tab must not request more pages even if its cursor is stale
-  const shouldObserveHistoryEnd = hasHistory && hasMoreHistory;
-
-  useOnIntersect(historyEndRef, shouldObserveHistoryEnd ? observeHistoryEnd : undefined, ({ isIntersecting }) => {
-    if (!isIntersecting) return;
-
-    if (isCollectiblesTab) {
-      loadWalletCollectibles();
-    } else {
-      loadWalletTransactions();
-    }
+  const cardStyle = useMemo(
+    () => getWalletCardStyle(cardDecoration?.stickers, cardDecoration?.backgroundAddress),
+    [cardDecoration],
+  );
+  const stickerOrigins = useMemo(() => Object.fromEntries((cardDecoration?.stickers || []).map((sticker) => (
+    [sticker.address, getStickerPose(sticker.coordinates)]
+  ))), [cardDecoration]);
+  const styleWave = useCardStyleWave({
+    style: cardStyle,
+    isEdited: isCardEdited,
+    origins: stickerOrigins,
+    heldAddresses: editor.uncontactedAddresses,
+    faceRef,
+    buttonsRef,
+    isEnabled: canAnimate,
   });
+
+  useCardButtonsColor({
+    buttonsRef, faceRef, style: cardStyle, styleWave, themeKey: theme,
+  });
+
+  const handleLoadMoreTransactions = useLastCallback(() => {
+    loadWalletTransactions();
+  });
+
+  const handleLoadMoreCollectibles = useLastCallback(() => {
+    loadWalletCollectibles();
+  });
+
+  const [transactionViewportIds, getMoreTransactions] = useInfiniteScroll(
+    handleLoadMoreTransactions, transactionIds, undefined, WALLET_TRANSACTIONS_LIMIT,
+  );
+  const [collectibleViewportIds, getMoreCollectibles] = useInfiniteScroll(
+    handleLoadMoreCollectibles, collectibleAddresses, undefined, WALLET_COLLECTIBLES_LIMIT,
+  );
+  const hasHistory = isCollectiblesTab || Boolean(transactionViewportIds?.length);
 
   const historyTabs = useMemo(() => ([
     { title: lang('WalletTabTransactions') },
     { title: lang('WalletTabCollectibles') },
   ]), [lang]);
+
+  const { ref: historyTabListRef, shouldRender: shouldRenderHistoryTabList } = useShowTransition({
+    isOpen: hasCollectibles,
+    noMountTransition: true,
+    withShouldRender: true,
+    className: false,
+  });
+
+  // As in the Android app, the last collectible leaving switches back to the transactions, so the highlight moves
+  // there while the tabs fold, and new collectibles later do not swap the list under the user
+  useEffect(() => {
+    if (!hasCollectibles && activeTab === COLLECTIBLES_TAB_INDEX) onSwitchTab(TRANSACTIONS_TAB_INDEX);
+  }, [hasCollectibles, activeTab, onSwitchTab]);
+
+  useEffect(() => {
+    setDialogElement(faceRef.current?.closest('dialog') || undefined);
+  }, [address]);
+
+  const getEditorLayer = useLastCallback(() => editorLayerRef.current);
+  const getStickerMenuElement = useLastCallback(() => (
+    editorLayerRef.current?.querySelector<HTMLElement>('.bubble')
+  ));
+
+  // The own card with its stickers comes with the profile, which names the card of the current wallet only
+  const currentUserId = currentUser?.id;
+  useEffect(() => {
+    if (currentUserId && address) loadFullUser({ userId: currentUserId });
+  }, [currentUserId, address]);
 
   // Collectibles load with the screen rather than with their tab, and again after the address changes
   useEffect(() => {
@@ -134,12 +236,29 @@ const WalletMainScreen = ({
     loadWalletCollectibles({ shouldRefresh: true });
   }, [address, collectibles]);
 
-  const handleOpenFragment = useLastCallback(() => {
-    openUrl({ url: FRAGMENT_GIFTS_URL });
-  });
-
   const handleRetryState = useLastCallback(() => {
     loadWalletState();
+  });
+
+  const handleTileClick = useLastCallback((collectible: ApiWalletCollectible) => {
+    if (!editor.consumeTileClick()) onCollectibleClick(collectible);
+  });
+
+  // The closing menu keeps its items, while its choice already changes the card
+  const menuCollectible = editor.menu?.collectible;
+  const stickerMenu = useFrozenProps({
+    anchor: editor.menu?.anchor,
+    isOnCard: Boolean(menuCollectible && getIsStickerOnCard(cardDecoration, menuCollectible.address)),
+    isColored: Boolean(menuCollectible && cardDecoration?.backgroundAddress === menuCollectible.address),
+    canColor: Boolean(menuCollectible && getCanColorCard(menuCollectible.gift, cardBackgroundCollections)),
+  }, !editor.menu);
+
+  const handleAddToCard = useLastCallback(() => {
+    editor.handleMenuAction();
+  });
+
+  const handleApplyColor = useLastCallback(() => {
+    editor.handleMenuAction(true);
   });
 
   // The link leads to the former wallet bot, where the user leaves this wallet
@@ -171,50 +290,82 @@ const WalletMainScreen = ({
   function renderHistory() {
     return (
       <div className={styles.transactions}>
-        <Island className={styles.history}>
-          <TabList
-            tabs={historyTabs}
-            activeTab={activeTab}
-            className={styles.historyTabs}
-            centered
-            onSwitchTab={onSwitchTab}
-          />
-          {isCollectiblesTab
-            ? (
-              <Transition
-                name="fade"
-                activeKey={collectibles?.length ? 1 : 0}
-                shouldCleanup
-                className={styles.tabContent}
-              >
-                {collectibles?.length ? collectibles.map((collectible) => (
-                  <WalletCollectibleItem
-                    key={collectible.address}
-                    collectible={collectible}
-                    onClick={onCollectibleClick}
-                  />
-                )) : renderNoCollectibles()}
-              </Transition>
-            )
-            : (
-              <Transition
-                name="fade"
-                activeKey={transactions?.length ? 1 : 0}
-                shouldCleanup
-                className={styles.tabContent}
-              >
-                {transactions?.length ? transactions.map((transaction) => (
-                  <WalletTransactionItem
-                    key={transaction.id}
-                    transaction={transaction}
-                    user={transaction.peer.type === 'user' ? usersById[transaction.peer.userId] : undefined}
-                    onClick={onTransactionClick}
-                  />
-                )) : <WalletFeatures className={styles.features} />}
-              </Transition>
-            )}
-          <div ref={historyEndRef} />
-        </Island>
+        {shouldRenderHistoryTabList && (
+          <div ref={historyTabListRef} className={styles.historyTabListReveal}>
+            <div className={styles.historyTabListClip}>
+              <TabList
+                tabs={historyTabs}
+                activeTab={activeTab}
+                className={styles.historyTabs}
+                centered
+                onSwitchTab={onSwitchTab}
+              />
+            </div>
+          </div>
+        )}
+        {isCollectiblesTab ? (
+          <InfiniteScroll
+            ref={gridRef}
+            className={styles.collectibles}
+            items={collectibleViewportIds}
+            itemSelector={`.${HISTORY_ITEM_CLASS}`}
+            preloadBackwards={WALLET_COLLECTIBLES_LIMIT}
+            scrollContainerClosest={scrollContainerClosest}
+            noScrollRestoreOnTop
+            onLoadMore={getMoreCollectibles}
+          >
+            {collectibleViewportIds?.map((collectibleAddress) => (
+              <WalletCollectibleTile
+                key={collectibleAddress}
+                collectible={collectiblesByAddress![collectibleAddress]}
+                isOnCard={getIsStickerOnCard(cardDecoration, collectibleAddress)
+                  || editor.liftedAddresses.includes(collectibleAddress)}
+                className={HISTORY_ITEM_CLASS}
+                onPointerDown={editor.handleTilePointerDown}
+                onContextMenu={editor.handleTileContextMenu}
+                onClick={handleTileClick}
+              />
+            ))}
+          </InfiniteScroll>
+        ) : (
+          <Island>
+            <Transition
+              name="fade"
+              activeKey={transactionViewportIds?.length ? 1 : 0}
+              shouldCleanup
+              className={styles.tabContent}
+            >
+              {transactionViewportIds?.length ? (
+                <InfiniteScroll
+                  items={transactionViewportIds}
+                  itemSelector={`.${HISTORY_ITEM_CLASS}`}
+                  preloadBackwards={WALLET_TRANSACTIONS_LIMIT}
+                  scrollContainerClosest={scrollContainerClosest}
+                  noScrollRestoreOnTop
+                  onLoadMore={getMoreTransactions}
+                >
+                  {transactionViewportIds.map((id) => {
+                    const transaction = transactionsById![id];
+
+                    return (
+                      <WalletTransactionItem
+                        key={transaction.localId ?? id}
+                        transaction={transaction}
+                        className={HISTORY_ITEM_CLASS}
+                        onClick={onTransactionClick}
+                      />
+                    );
+                  })}
+                </InfiniteScroll>
+              ) : <WalletFeatures className={styles.features} />}
+            </Transition>
+          </Island>
+        )}
+        {isCollectiblesTab && hasGifts && (IS_TOUCH_ENV || !cardDecoration?.stickers?.length) && (
+          <IslandDescription>
+            {lang(IS_TOUCH_ENV ? 'WalletStickerGridFooter' : 'WalletStickerTutorialTile')}
+          </IslandDescription>
+        )}
         {!isCollectiblesTab && Boolean(transactions?.length && transferMinNanos) && (
           <IslandDescription>
             {lang('WalletTransactionsHidden', { amount: formatTonTextFromNanos(lang, transferMinNanos!, true) })}
@@ -224,8 +375,36 @@ const WalletMainScreen = ({
     );
   }
 
-  function formatGramAmount(nanos: number) {
-    return formatTonAsIcon(lang, formatTonShortFromNanos(nanos));
+  function renderStickerMenu() {
+    const {
+      anchor, isOnCard, isColored, canColor,
+    } = stickerMenu;
+
+    return (
+      <Menu
+        className="with-menu-transitions"
+        isOpen={Boolean(editor.menu)}
+        anchor={anchor}
+        autoClose
+        getTriggerElement={getEditorLayer}
+        getRootElement={getEditorLayer}
+        getMenuElement={getStickerMenuElement}
+        onClose={editor.closeMenu}
+      >
+        {(isColored || canColor) && (
+          <MenuItem icon={isColored ? 'eraser' : 'palette'} onClick={handleApplyColor}>
+            {lang(isColored ? 'WalletStickerRemoveColor' : 'WalletStickerApplyColor')}
+          </MenuItem>
+        )}
+        <MenuItem icon={isOnCard ? 'close-circle' : 'card-star'} onClick={handleAddToCard}>
+          {lang(isOnCard ? 'WalletStickerRemoveFromCard' : 'WalletStickerAddToCard')}
+        </MenuItem>
+      </Menu>
+    );
+  }
+
+  function formatGramAmount(nanos: bigint) {
+    return formatTonAsIcon(lang, formatTonNumber(lang, nanos, true));
   }
 
   function renderBanner(label: TeactNode, onClick: NoneToVoidFunction) {
@@ -238,18 +417,6 @@ const WalletMainScreen = ({
           </ControlAfter>
         </Control>
       </Interactive>
-    );
-  }
-
-  function renderNoCollectibles() {
-    return (
-      <div className={styles.noCollectibles}>
-        <div className={styles.noCollectiblesSticker}>🎁</div>
-        <div className={styles.noCollectiblesText}>{lang('WalletNoCollectibles')}</div>
-        <Button isText pill color="translucent" onClick={handleOpenFragment}>
-          {lang('WalletNoCollectiblesAction')}
-        </Button>
-      </div>
     );
   }
 
@@ -270,14 +437,36 @@ const WalletMainScreen = ({
       )}
       <WalletCard
         address={address}
-        ownerName={ownerName}
+        ownerName={getUserFullName(lang, currentUser)}
         balance={balance}
         usdRate={tonUsdRate}
         currency={currency}
         currencyRate={currencyRate}
+        stickers={cardDecoration?.stickers}
+        backgroundAddress={cardDecoration?.backgroundAddress}
+        hiddenStickerAddresses={editor.hiddenAddresses}
+        playingStickerAddress={editor.playingAddress}
+        faceRef={faceRef}
+        foldRef={foldRef}
+        isTiltDisabled={editor.isActive}
+        styleWave={styleWave}
         onQrClick={onReceive}
+        onStickerPlayEnd={editor.handlePlayEnd}
       />
-      <div className={styles.buttons}>
+      <WalletCardEditorOverlay
+        container={dialogElement}
+        motionItems={editor.motionItems}
+        framePose={editor.framePose}
+        isCarrying={editor.isCarrying}
+        isFlat={!canAnimate}
+        frameRef={editor.frameRef}
+        layerRef={editorLayerRef}
+        onMotionViewChange={editor.registerMotionView}
+        onHandlePointerDown={editor.handleHandlePointerDown}
+      >
+        {renderStickerMenu()}
+      </WalletCardEditorOverlay>
+      <div ref={buttonsRef} className={styles.buttons}>
         <Button className={styles.actionButton} pill fluid onClick={onReceive}>{lang('WalletAddFunds')}</Button>
         <Button className={styles.actionButton} pill fluid onClick={onSend}>
           {lang('WalletSend')}
@@ -307,7 +496,9 @@ const WalletMainScreen = ({
           </Interactive>
         </Island>
       )}
-      <div className={styles.section}>{renderHistory()}</div>
+      <div className={buildClassName(styles.section, hasHistory && styles.sectionFilled)}>
+        {renderHistory()}
+      </div>
     </div>
   );
 };
@@ -315,6 +506,7 @@ const WalletMainScreen = ({
 export default memo(withGlobal<OwnProps>(
   (global): Complete<StateProps> => {
     const currentUser = global.currentUserId ? selectUser(global, global.currentUserId) : undefined;
+    const cardDecoration = selectOwnWalletCardDecoration(global);
 
     return {
       status: global.wallet?.status,
@@ -322,17 +514,20 @@ export default memo(withGlobal<OwnProps>(
       canEnableBackup: global.wallet?.state?.canEnableBackup,
       hasCloudPassword: global.settings.byKey.hasPassword,
       address: selectWalletAddress(global),
-      ownerName: currentUser ? getUserFullName(currentUser) : undefined,
+      currentUser,
       balance: global.wallet?.state?.balance,
       tonUsdRate: global.appConfig.tonUsdRate,
       currency: selectWalletCurrency(global),
       currencyRate: selectWalletCurrencyRate(global),
-      transactions: global.wallet?.transactions,
+      transactions: selectWalletTransactions(global),
       transferMinNanos: global.appConfig.walletTransferMinNanos,
       collectibles: global.wallet?.collectibles,
-      hasMoreTransactions: global.wallet?.nextOffset !== undefined,
-      hasMoreCollectibles: global.wallet?.collectiblesNextOffset !== undefined,
-      usersById: global.users.byId,
+      cardDecoration,
+      isCardEdited: Boolean(cardDecoration) && cardDecoration === global.wallet?.cardDraft,
+      canEditCard: selectCanEditOwnWalletCard(global),
+      cardBackgroundCollections: global.appConfig.walletCardBackgroundCollections,
+      canAnimate: selectCanAnimateInterface(global),
+      theme: selectTheme(global),
       existingWaltBalanceUrl: global.wallet?.existingWaltBalanceUrl,
       savedWallets: global.wallet?.savedWallets,
       earningsNanos: global.ton?.balance.amount,

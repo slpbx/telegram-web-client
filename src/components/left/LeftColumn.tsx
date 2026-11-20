@@ -1,34 +1,35 @@
 import type {
   ElementRef } from '@teact';
 import {
-  memo, useEffect, useMemo, useState,
+  memo, useEffect, useMemo, useRef, useState,
 } from '@teact';
 import { getActions, withGlobal } from '../../global';
 
 import type { GlobalState } from '../../global/types';
 import type { FoldersActions } from '../../hooks/reducers/useFoldersReducer';
 import type { ReducerAction } from '../../hooks/useReducer';
-import { type AnimationLevel, LeftColumnContent, SettingsScreens } from '../../types';
+import {
+  type AnimationLevel, LeftColumnContent, type SettingsHighlight, SettingsScreens,
+} from '../../types';
 
 import {
   selectCurrentChat, selectIsChatListPanelOpen, selectIsCurrentUserFrozen, selectIsForumPanelOpen,
   selectPeerHasProfileBackground, selectTabState,
 } from '../../global/selectors';
 import { selectSharedSettings } from '../../global/selectors/sharedState';
-import {
-  IS_APP, IS_FIREFOX, IS_MAC_OS, IS_TOUCH_ENV,
-} from '../../util/browser/windowEnvironment';
+import { IS_TOUCH_ENV } from '../../util/browser/windowEnvironment';
 import captureEscKeyListener from '../../util/captureEscKeyListener';
 import { resolveTransitionName } from '../../util/resolveTransitionName';
 import { captureControlledSwipe } from '../../util/swipeController';
 import { isComposerHasSelection } from '../middle/composer/helpers/selection';
 
 import useFoldersReducer from '../../hooks/reducers/useFoldersReducer';
-import { useHotkeys } from '../../hooks/useHotkeys';
+import useKeyboardShortcuts from '../../hooks/useKeyboardShortcuts';
 import useLastCallback from '../../hooks/useLastCallback';
 import usePrevious from '../../hooks/usePrevious';
 import { useStateRef } from '../../hooks/useStateRef';
 import useSyncEffect from '../../hooks/useSyncEffect';
+import useSyncEffectWithPrevDeps from '../../hooks/useSyncEffectWithPrevDeps';
 
 import Transition from '../ui/Transition';
 import ArchivedChats from './ArchivedChats.async';
@@ -46,6 +47,7 @@ interface OwnProps {
 type StateProps = {
   contentKey: LeftColumnContent;
   settingsScreen: SettingsScreens;
+  settingsHighlight?: SettingsHighlight;
   searchQuery?: string;
   searchDate?: number;
   isFirstChatFolderActive: boolean;
@@ -85,6 +87,7 @@ function LeftColumn({
   ref,
   contentKey,
   settingsScreen,
+  settingsHighlight,
   searchQuery,
   searchDate,
   isFirstChatFolderActive,
@@ -143,6 +146,21 @@ function LeftColumn({
       break;
   }
 
+  const settingsSearchOriginRef = useRef<SettingsScreens>();
+  const settingsSearchSessionIdRef = useRef(0);
+
+  useSyncEffectWithPrevDeps(([prevSettingsScreen]) => {
+    if (settingsScreen === SettingsScreens.Search && prevSettingsScreen !== settingsSearchOriginRef.current) {
+      settingsSearchSessionIdRef.current += 1;
+    }
+
+    if (prevSettingsScreen === SettingsScreens.Search && settingsScreen !== SettingsScreens.Main) {
+      settingsSearchOriginRef.current = settingsScreen;
+    } else if (settingsScreen === SettingsScreens.Search || settingsScreen === SettingsScreens.Main) {
+      settingsSearchOriginRef.current = undefined;
+    }
+  }, [settingsScreen]);
+
   const handleReset = useLastCallback((forceReturnToChatList?: true | Event) => {
     function fullReset() {
       openLeftColumnContent({ contentKey: undefined });
@@ -182,7 +200,13 @@ function LeftColumn({
     }
 
     if (contentKey === LeftColumnContent.Settings) {
+      if (settingsScreen === settingsSearchOriginRef.current) {
+        openSettingsScreen({ screen: SettingsScreens.Search });
+        return;
+      }
+
       switch (settingsScreen) {
+        case SettingsScreens.Search:
         case SettingsScreens.EditProfile:
         case SettingsScreens.Folders:
         case SettingsScreens.General:
@@ -190,6 +214,7 @@ function LeftColumn({
         case SettingsScreens.DataStorage:
         case SettingsScreens.Privacy:
         case SettingsScreens.Performance:
+        case SettingsScreens.KeyboardShortcuts:
         case SettingsScreens.ActiveSessions:
         case SettingsScreens.Language:
         case SettingsScreens.Stickers:
@@ -427,49 +452,40 @@ function LeftColumn({
     [isFirstChatFolderActive, contentKey, handleReset, isChatOpen, isChatListPanelOpen],
   );
 
-  const handleHotkeySearch = useLastCallback((e: KeyboardEvent) => {
+  const handleHotkeySearch = useLastCallback(() => {
     if (contentKey === LeftColumnContent.GlobalSearch) {
-      return;
+      return false;
     }
 
-    e.preventDefault();
     openLeftColumnContent({ contentKey: LeftColumnContent.GlobalSearch });
+    return true;
   });
 
-  const handleHotkeySavedMessages = useLastCallback((e: KeyboardEvent) => {
-    e.preventDefault();
+  const handleHotkeySavedMessages = useLastCallback(() => {
     openChat({ id: currentUserId, shouldReplaceHistory: true });
   });
 
-  const handleArchivedChats = useLastCallback((e: KeyboardEvent) => {
-    e.preventDefault();
+  const handleArchivedChats = useLastCallback(() => {
     openLeftColumnContent({ contentKey: LeftColumnContent.Archived });
   });
 
-  const handleHotkeySettings = useLastCallback((e: KeyboardEvent) => {
-    e.preventDefault();
+  const handleHotkeySettings = useLastCallback(() => {
     openLeftColumnContent({ contentKey: LeftColumnContent.Settings });
   });
 
-  const handleQuickChatPicker = useLastCallback((e: KeyboardEvent) => {
-    if (isComposerHasSelection()) return;
+  const handleQuickChatPicker = useLastCallback(() => {
+    if (isComposerHasSelection()) return false;
 
-    e.preventDefault();
     openQuickChatPicker();
+    return true;
   });
 
-  useHotkeys(useMemo(() => ({
-    'Mod+Shift+F': handleHotkeySearch,
-    'Mod+K': handleQuickChatPicker,
-    // https://support.mozilla.org/en-US/kb/take-screenshots-firefox
-    ...(!IS_FIREFOX && {
-      'Mod+Shift+S': handleHotkeySavedMessages,
-    }),
-    ...(IS_APP && {
-      'Mod+0': handleHotkeySavedMessages,
-      'Mod+9': handleArchivedChats,
-    }),
-    ...(IS_MAC_OS && IS_APP && { 'Mod+,': handleHotkeySettings }),
+  useKeyboardShortcuts(useMemo(() => ({
+    globalSearch: handleHotkeySearch,
+    quickChatPicker: handleQuickChatPicker,
+    savedMessages: handleHotkeySavedMessages,
+    archivedChats: handleArchivedChats,
+    openSettings: handleHotkeySettings,
   }), []));
 
   useEffect(() => {
@@ -523,11 +539,13 @@ function LeftColumn({
           <Settings
             isActive={isActive}
             currentScreen={settingsScreen}
+            highlight={settingsHighlight}
             foldersState={foldersState}
             foldersDispatch={foldersDispatch}
             animationLevel={animationLevel}
             shouldSkipTransition={shouldSkipHistoryAnimations}
             hasProfileBackground={hasProfileBackground}
+            searchSessionId={settingsSearchSessionIdRef.current}
             onReset={handleReset}
           />
         );
@@ -647,6 +665,7 @@ export default memo(withGlobal<OwnProps>(
         ? selectPeerHasProfileBackground(global, currentUserId) : undefined,
       contentKey: leftColumn.contentKey,
       settingsScreen: leftColumn.settingsScreen,
+      settingsHighlight: leftColumn.settingsHighlight,
     };
   },
 )(LeftColumn));

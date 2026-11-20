@@ -22,6 +22,7 @@ import {
   STICKER_SIZE_PICKER_HEADER,
 } from '../../../config';
 import { requestForcedReflow } from '../../../lib/fasterdom/fasterdom';
+import { getIsStickerSetInstalled } from '../../../global/helpers';
 import {
   selectChat,
   selectChatFullInfo,
@@ -29,7 +30,7 @@ import {
   selectIsCurrentUserPremium,
   selectShouldLoopStickers,
 } from '../../../global/selectors';
-import { selectSharedSettings } from '../../../global/selectors/sharedState';
+import { selectLanguageCode } from '../../../global/selectors/settings';
 import animateHorizontalScroll from '../../../util/animateHorizontalScroll';
 import { IS_TOUCH_ENV } from '../../../util/browser/windowEnvironment';
 import buildClassName from '../../../util/buildClassName';
@@ -41,11 +42,11 @@ import resetScroll from '../../../util/resetScroll';
 import { REM } from '../../common/helpers/mediaDimensions';
 
 import { useTransitionActiveKey } from '../../../hooks/animations/useTransitionActiveKey';
+import useDerivedState from '../../../hooks/useDerivedState';
 import useHorizontalScroll from '../../../hooks/useHorizontalScroll';
 import { useIntersectionObserver } from '../../../hooks/useIntersectionObserver';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
-import useOldLang from '../../../hooks/useOldLang';
 import useScrolledState from '../../../hooks/useScrolledState';
 import useSendMessageAction from '../../../hooks/useSendMessageAction';
 import useSyncEffect from '../../../hooks/useSyncEffect';
@@ -59,6 +60,7 @@ import CollapsibleSection from '../../common/CollapsibleSection';
 import FoundPacksRow from '../../common/FoundPacksRow';
 import Icon from '../../common/icons/Icon';
 import InlineStickerSetView, { StickerSetToggleButton } from '../../common/InlineStickerSetView';
+import SharedCanvas from '../../common/SharedCanvas';
 import StickerButton from '../../common/StickerButton';
 import StickerSet from '../../common/StickerSet';
 import TrendingPacksRow from '../../common/TrendingPacksRow';
@@ -71,7 +73,7 @@ import StickerSetCover from './StickerSetCover';
 import styles from './StickerPicker.module.scss';
 
 type OwnProps = {
-  chatId: string;
+  chatId?: string;
   threadId?: ThreadId;
   className: string;
   isHidden?: boolean;
@@ -79,6 +81,8 @@ type OwnProps = {
   loadAndPlay: boolean;
   canSendStickers?: boolean;
   noContextMenus?: boolean;
+  noRenderDelay?: boolean;
+  withInstantThumbs?: boolean;
   idPrefix: string;
   onStickerSelect: (
     sticker: ApiSticker, isSilent?: boolean, shouldSchedule?: boolean, canUpdateStickerSetsOrder?: boolean,
@@ -115,6 +119,7 @@ const RESULTS_INTERSECTION_THROTTLE = 200;
 const LOAD_MORE_THRESHOLD = 500;
 
 const StickerPicker = ({
+  chatId,
   chat,
   threadId,
   className,
@@ -122,6 +127,8 @@ const StickerPicker = ({
   isTranslucent,
   loadAndPlay,
   canSendStickers,
+  noRenderDelay,
+  withInstantThumbs,
   recentStickers,
   favoriteStickers,
   effectStickers,
@@ -156,7 +163,6 @@ const StickerPicker = ({
 
   const containerRef = useRef<HTMLDivElement>();
   const headerRef = useRef<HTMLDivElement>();
-  const sharedCanvasRef = useRef<HTMLCanvasElement>();
   const trendingRef = useRef<HTMLDivElement>();
 
   const {
@@ -169,14 +175,15 @@ const StickerPicker = ({
   const prefix = `${idPrefix}-sticker-set`;
   const {
     activeSetIndex,
+    getLastVisibleSetIndex,
     observeIntersectionForSet,
     observeIntersectionForPlayingItems,
     observeIntersectionForShowingItems,
     observeIntersectionForCovers,
     selectStickerSet,
   } = useStickerPickerObservers(containerRef, headerRef, prefix, isHidden);
+  const lastVisibleSetIndex = useDerivedState(getLastVisibleSetIndex);
 
-  const oldLang = useOldLang();
   const lang = useLang();
 
   const areAddedLoaded = Boolean(addedSetIds);
@@ -198,7 +205,7 @@ const StickerPicker = ({
         effectSets.push({
           id: EFFECT_STICKERS_SET_ID,
           accessHash: '0',
-          title: oldLang('StickerEffects'),
+          title: lang('StickerEffects'),
           stickers: effectStickers,
           count: effectStickers.length,
         });
@@ -216,7 +223,7 @@ const StickerPicker = ({
       defaultSets.push({
         id: FAVORITE_SYMBOL_SET_ID,
         accessHash: '0',
-        title: oldLang('FavoriteStickers'),
+        title: lang('FavoriteStickers'),
         stickers: favoriteStickers,
         count: favoriteStickers.length,
       });
@@ -226,7 +233,7 @@ const StickerPicker = ({
       defaultSets.push({
         id: RECENT_SYMBOL_SET_ID,
         accessHash: '0',
-        title: oldLang('RecentStickers'),
+        title: lang('RecentStickers'),
         stickers: recentStickers,
         count: recentStickers.length,
       });
@@ -249,7 +256,7 @@ const StickerPicker = ({
     favoriteStickers,
     recentStickers,
     chatStickerSetId,
-    oldLang,
+    lang,
     effectStickers,
     isForEffects,
     effectEmojis,
@@ -295,6 +302,7 @@ const StickerPicker = ({
   });
 
   const [openedPack, setOpenedPack] = useState<ApiStickerSet | undefined>();
+  const pendingSetIndexRef = useRef<number>();
   const [isLocalSectionCollapsed, setIsLocalSectionCollapsed] = useState(false);
   const [isGlobalSectionCollapsed, setIsGlobalSectionCollapsed] = useState(false);
 
@@ -356,12 +364,12 @@ const StickerPicker = ({
 
     const sets = featuredIds
       .map((id) => stickerSetsById[id])
-      .filter((set) => set && !(set.installedDate && !set.isArchived));
+      .filter((set) => set && !(getIsStickerSetInstalled(set) && !set.isArchived));
 
     return sets.length ? sets : undefined;
   }, [isForEffects, featuredIds, hiddenTrendingSetId, stickerSetsById]);
 
-  const canRenderContents = useAsyncRendering([], SLIDE_TRANSITION_DURATION);
+  const canRenderContents = useAsyncRendering([], noRenderDelay ? undefined : SLIDE_TRANSITION_DURATION);
   const shouldRenderContents = areAddedLoaded && canRenderContents
     && !(isForEffects && noPopulatedSets) && (canSendStickers || isForEffects);
 
@@ -430,6 +438,23 @@ const StickerPicker = ({
     setOpenedPack(undefined);
   });
 
+  const handleCoverClick = useLastCallback((index: number) => {
+    if (!openedSet) {
+      selectStickerSet(index);
+      return;
+    }
+
+    pendingSetIndexRef.current = index;
+    setOpenedPack(undefined);
+  });
+
+  useEffect(() => {
+    if (openedSet || pendingSetIndexRef.current === undefined) return;
+
+    selectStickerSet(pendingSetIndexRef.current);
+    pendingSetIndexRef.current = undefined;
+  }, [openedSet, selectStickerSet]);
+
   const handleTrendingDismiss = useLastCallback(() => {
     const el = trendingRef.current;
     if (!el) {
@@ -483,12 +508,11 @@ const StickerPicker = ({
     selectGroup(group);
   });
 
-  if (!chat) return undefined;
+  if (chatId && !chat) return undefined;
 
   function renderCover(stickerSet: StickerSetOrReactionsSetOrRecent, index: number) {
     const firstSticker = stickerSet.stickers?.[0];
     const buttonClassName = buildClassName(styles.stickerCover, index === activeSetIndex && styles.activated);
-    const withSharedCanvas = index < STICKER_PICKER_MAX_SHARED_COVERS;
 
     if (stickerSet.id === RECENT_SYMBOL_SET_ID
       || stickerSet.id === FAVORITE_SYMBOL_SET_ID
@@ -505,7 +529,7 @@ const StickerPicker = ({
           faded={stickerSet.id === RECENT_SYMBOL_SET_ID || stickerSet.id === FAVORITE_SYMBOL_SET_ID}
           color="translucent"
 
-          onClick={() => selectStickerSet(index)}
+          onClick={() => handleCoverClick(index)}
         >
           {stickerSet.id === RECENT_SYMBOL_SET_ID ? (
             <Icon name="clock" />
@@ -518,7 +542,6 @@ const StickerPicker = ({
               stickerSet={stickerSet as ApiStickerSet}
               noPlay={!canAnimate || !loadAndPlay}
               observeIntersection={observeIntersectionForCovers}
-              sharedCanvasRef={withSharedCanvas ? sharedCanvasRef : undefined}
               forcePlayback
             />
           )}
@@ -536,9 +559,8 @@ const StickerPicker = ({
           observeIntersection={observeIntersectionForCovers}
           noContextMenu
           isCurrentUserPremium
-          sharedCanvasRef={withSharedCanvas ? sharedCanvasRef : undefined}
           withTranslucentThumb={isTranslucent}
-          onClick={selectStickerSet}
+          onClick={handleCoverClick}
           clickArg={index}
           forcePlayback
         />
@@ -757,9 +779,9 @@ const StickerPicker = ({
     <Transition className={fullClassName} activeKey={isLoading ? 0 : 1} name="fade" shouldCleanup>
       {!shouldRenderContents ? (
         !canSendStickers && !isForEffects ? (
-          <div className={styles.pickerDisabled}>{oldLang('ErrorSendRestrictedStickersAll')}</div>
+          <div className={styles.pickerDisabled}>{lang('ErrorSendRestrictedStickersAll')}</div>
         ) : noPopulatedSets ? (
-          <div className={styles.pickerDisabled}>{oldLang('NoStickers')}</div>
+          <div className={styles.pickerDisabled}>{lang('NoStickers')}</div>
         ) : (
           <Loading />
         )
@@ -774,8 +796,11 @@ const StickerPicker = ({
           {!isForEffects && (
             <div ref={headerRef} className={headerClassName}>
               <div className="shared-canvas-container">
-                <canvas ref={sharedCanvasRef} className="shared-canvas" />
-                {allSets.map(renderCover)}
+                <SharedCanvas>
+                  {allSets.slice(0, STICKER_PICKER_MAX_SHARED_COVERS).map(renderCover)}
+                </SharedCanvas>
+                {allSets.slice(STICKER_PICKER_MAX_SHARED_COVERS)
+                  .map((stickerSet, i) => renderCover(stickerSet, i + STICKER_PICKER_MAX_SHARED_COVERS))}
               </div>
             </div>
           )}
@@ -817,7 +842,7 @@ const StickerPicker = ({
                 <div>
                   {trendingSets && renderTrending()}
                   {noPopulatedSets && (
-                    <div className={styles.pickerDisabled}>{oldLang('NoStickers')}</div>
+                    <div className={styles.pickerDisabled}>{lang('NoStickers')}</div>
                   )}
                   {allSets.map((stickerSet, i) => (
                     <StickerSet
@@ -830,11 +855,12 @@ const StickerPicker = ({
                       observeIntersection={observeIntersectionForSet}
                       observeIntersectionForPlayingItems={observeIntersectionForPlayingItems}
                       observeIntersectionForShowingItems={observeIntersectionForShowingItems}
-                      isNearActive={activeSetIndex >= i - 1 && activeSetIndex <= i + 1}
+                      isNearActive={i >= activeSetIndex - 1 && i <= lastVisibleSetIndex + 1}
                       favoriteStickers={favoriteStickers}
                       isSavedMessages={isSavedMessages}
                       isCurrentUserPremium={isCurrentUserPremium}
                       isTranslucent={isTranslucent}
+                      withInstantThumbs={withInstantThumbs}
                       isChatStickerSet={stickerSet.id === chatStickerSetId}
                       onStickerSelect={handleStickerSelect}
                       onStickerUnfave={handleStickerUnfave}
@@ -866,11 +892,12 @@ export default memo(withGlobal<OwnProps>(
       featured,
     } = global.stickers;
 
-    const isSavedMessages = selectIsChatWithSelf(global, chatId);
-    const chat = selectChat(global, chatId);
-    const chatStickerSetId = !isUserId(chatId) ? selectChatFullInfo(global, chatId)?.stickerSet?.id : undefined;
+    const isSavedMessages = chatId ? selectIsChatWithSelf(global, chatId) : undefined;
+    const chat = chatId ? selectChat(global, chatId) : undefined;
+    const chatStickerSetId = chatId && !isUserId(chatId)
+      ? selectChatFullInfo(global, chatId)?.stickerSet?.id : undefined;
 
-    const { language } = selectSharedSettings(global);
+    const language = selectLanguageCode(global);
     const baseEmojiKeywords = global.emojiKeywords[BASE_EMOJI_KEYWORD_LANG];
     const emojiKeywords = language !== BASE_EMOJI_KEYWORD_LANG ? global.emojiKeywords[language] : undefined;
 

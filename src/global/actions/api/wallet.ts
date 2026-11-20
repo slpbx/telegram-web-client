@@ -1,5 +1,4 @@
 import type {
-  ApiOnrampProvider,
   ApiWalletCollectible,
   ApiWalletTransaction,
   DecryptWalletCommentError,
@@ -11,16 +10,22 @@ import type {
   RotateWalletKeyResult,
   SendTonTransferError,
   SendTonTransferResult,
+  SetWalletCardStickersError,
+  WalletBackupError,
   WalletBackupResult,
 } from '../../../api/types';
-import type { ActionReturnType, GlobalState } from '../../types';
+import type { RegularLangKey } from '../../../types/language';
+import type { RequiredGlobalActions } from '../../index';
+import type { ActionReturnType, GlobalState, TabState } from '../../types';
 
-import { DEBUG, NFT_TRANSFER_FORWARD_NANOS, WALLET_FIRST_TRANSFER_SUGGESTION } from '../../../config';
+import {
+  DEBUG, NFT_TRANSFER_FORWARD_NANOS, RE_TME_LINK, WALLET_FIRST_TRANSFER_SUGGESTION,
+} from '../../../config';
 import { toNonBounceableAddress } from '../../../lib/ton/address';
-import { isDeepLink } from '../../../util/deepLinkParser';
 import { isUserId } from '../../../util/entities/ids';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
-import { buildCollectionByKey, omit } from '../../../util/iteratees';
+import generateUniqueId from '../../../util/generateUniqueId';
+import { buildCollectionByKey, omit, uniqueByField } from '../../../util/iteratees';
 import { ACCOUNT_SLOT } from '../../../util/multiaccount';
 import {
   hasWalletVaultSecret,
@@ -31,28 +36,40 @@ import {
 } from '../../../util/passcode';
 import { pause } from '../../../util/schedulers';
 import { getServerTime } from '../../../util/serverTime';
+import { extractCurrentThemeParams } from '../../../util/themeStyle';
 import { parseTonTransferAddress } from '../../../util/tonAddress';
 import { callApi } from '../../../api/gramjs';
-import { buildWalletTransferFeeKey, WALLET_ERROR_LANG_KEYS } from '../../helpers/wallet';
+import { getStickerFromGift } from '../../../components/common/helpers/gifts';
+import { WALLET_COLLECTIBLES_LIMIT, WALLET_TRANSACTIONS_LIMIT } from '../../../limits';
 import {
-  addActionHandler, getGlobal, getPromiseActions, setGlobal,
+  buildWalletTransferFeeKey, getAreWalletCardLayoutsEqual, getIsWalletGiftDepositConfirmed,
+  getSentCollectibleAddresses, keepRecipientUser, WALLET_ERROR_LANG_KEYS, WALLET_STICKER_LIMIT_MESSAGE,
+} from '../../helpers/wallet';
+import {
+  addActionHandler, getActions, getGlobal, getPromiseActions, setGlobal,
 } from '../../index';
 import { updateTabState } from '../../reducers/tabs';
-import { addUsers } from '../../reducers/users';
+import { addUsers, updateUserFullInfo } from '../../reducers/users';
 import {
   addPendingWalletTransaction,
   clearWalletRecords,
+  filterSavedWalletCardStickers,
+  filterWalletCardStickers,
+  markWalletTransactionFailed,
   replacePendingWalletTransaction,
+  returnFailedTransferAmounts,
   updateWallet,
+  updateWalletAfterBackupDisable,
+  updateWalletCollectibleGift,
   updateWalletServerState,
 } from '../../reducers/wallet';
 import { selectChat, selectChatLastMessageId } from '../../selectors/chats';
 import { selectTabState } from '../../selectors/tabs';
 import { selectTheme } from '../../selectors/ui';
-import { selectUser } from '../../selectors/users';
+import { selectUser, selectUserFullInfo } from '../../selectors/users';
 import {
-  selectOnrampProvider, selectWalletAddress, selectWalletCurrency, selectWalletPublicKey,
-  selectWalletTransferInFlight,
+  selectCanEditOwnWalletCard, selectWalletAddress, selectWalletCollectibleGift, selectWalletPublicKey,
+  selectWalletTransactions, selectWalletTransferInFlight,
 } from '../../selectors/wallet';
 import { fetchChatByUsername } from './chats';
 import { verifyPasscodeWithLimit } from './passcode';
@@ -60,19 +77,34 @@ import { verifyPasscodeWithLimit } from './passcode';
 const NOT_FOUND_NOTIFICATION_DURATION = 6000;
 
 const PENDING_TTL_SECONDS = 300;
+// The time in seconds after `validUntil`. After it, a transfer without an answer counts as not executed. The indexer
+// and the clock can be behind the blockchain, the same as for a key rotation.
+const UNANSWERED_TRANSFER_EXPIRY_MARGIN = 120;
 const WALLET_BACKUP_LOCK_PREFIX = 'wallet-backup:';
 // The server indexes a confirmed transfer with a lag, so the lookup backs off for about a minute
 const SENT_LOOKUP_ATTEMPTS = 8;
 const SENT_LOOKUP_MIN_DELAY_MS = 1500;
 const SENT_LOOKUP_MAX_DELAY_MS = 15000;
+// As in the iOS app: the save waits for a pause in the edits, since the server allows 30 saves an hour
+const CARD_SAVE_DELAY_MS = 15000;
+// The limit error has a plural string of its own
+const CARD_ERROR_LANG_KEYS: Record<Exclude<SetWalletCardStickersError, 'CARD_STICKER_LIMIT'>, RegularLangKey> = {
+  CARD_SAVED_PROFILE: 'WalletStickerProfileError',
+  CARD_BACKGROUND_NOT_ALLOWED: 'WalletStickerBackgroundError',
+  CARD_STICKER_INVALID: 'WalletStickerInvalidError',
+  FLOOD: 'WalletStickerSaveErrorTitle',
+  CARD_SAVE_FAILED: 'WalletStickerSaveError',
+};
 
 addActionHandler('replaceWallet', async (global, actions, payload): Promise<void> => {
   const {
-    fromAddress, words, savedAddress, shouldSaveCurrent, password, tabId = getCurrentTabId(),
+    fromAddress, words, savedAddress, shouldSaveCurrent, password, passcode, tabId = getCurrentTabId(),
   } = payload;
 
+  // A saved wallet's phrase is read, and a current wallet that is not saved is dropped, only with the passcode
+  const isPasscodeNeeded = Boolean(savedAddress) || (!shouldSaveCurrent && global.passcode.hasPasscode);
   const ownAddress = selectWalletAddress(global);
-  if (!ownAddress) return;
+  if (!ownAddress || (isPasscodeNeeded && !passcode)) return;
 
   if (ownAddress !== fromAddress) {
     global = updateTabState(global, { walletReplace: { status: 'error', error: 'WALLET_CHANGED' } }, tabId);
@@ -99,7 +131,7 @@ addActionHandler('replaceWallet', async (global, actions, payload): Promise<void
       }
 
       result = await replaceWalletWithSecrets({
-        ownAddress, words, savedAddress, shouldSaveCurrent, password,
+        ownAddress, words, savedAddress, shouldSaveCurrent, password, passcode: isPasscodeNeeded ? passcode : undefined,
       });
     } catch {
       result = undefined;
@@ -130,7 +162,7 @@ addActionHandler('replaceWallet', async (global, actions, payload): Promise<void
     setGlobal(global);
 
     // Without a credential screen the error has nowhere to go but a toast
-    if (!words && !password && error !== 'PASSWORD_MISSING') {
+    if (!words && !password && !passcode && error !== 'PASSWORD_MISSING') {
       actions.showNotification({ message: { key: WALLET_ERROR_LANG_KEYS[error] }, tabId });
     }
     return;
@@ -273,6 +305,24 @@ addActionHandler('loadSavedWallets', async (global): Promise<void> => {
   setGlobal(global);
 });
 
+addActionHandler('loadWalletKeyRotationPending', async (global): Promise<void> => {
+  const ownAddress = selectWalletAddress(global);
+  if (!ownAddress) return;
+
+  const hasVaultSecret = await hasWalletVaultSecret(ACCOUNT_SLOT, ownAddress).catch(() => undefined);
+  // The server sends no flag when the backup is off
+  const isKeyRotationPending = await callApi('fetchIsWalletKeyRotationPending', {
+    ownAddress, isBackupEnabled: Boolean(global.wallet!.state!.isBackupEnabled), hasVaultSecret,
+  }).catch(() => undefined);
+
+  global = getGlobal();
+  if (selectWalletAddress(global) !== ownAddress) return;
+
+  // Without an answer from the worker the rotation counts as pending: a needless warning costs less than a lost key
+  global = updateWallet(global, { isKeyRotationPending: isKeyRotationPending ?? true });
+  setGlobal(global);
+});
+
 async function findStaleSavedWallets(addresses: string[]) {
   const publicKeys = await callApi('fetchWalletPublicKeys', { addresses });
   if (!publicKeys) return [];
@@ -301,18 +351,46 @@ async function findStaleSavedWallets(addresses: string[]) {
 }
 
 addActionHandler('removeSavedWallet', async (global, actions, payload): Promise<void> => {
-  const { address } = payload;
+  const { address, passcode, tabId = getCurrentTabId() } = payload;
 
-  // A switch in another tab holds the lock of the wallet it replaces
-  const ownAddress = selectWalletAddress(global);
+  global = updateTabState(global, { walletSavedRemoval: { status: 'pending' } }, tabId);
+  setGlobal(global);
 
-  await navigator.locks.request(`${WALLET_BACKUP_LOCK_PREFIX}${ownAddress || address}`, async () => {
+  let removal: NonNullable<TabState['walletSavedRemoval']>;
+
+  try {
+    // The phrase can have no other copy, so it is deleted only with the right passcode
+    const passcodeError = await verifyPasscodeWithLimit(passcode);
+
     global = getGlobal();
+    if (selectTabState(global, tabId).walletSavedRemoval?.status !== 'pending') return;
 
-    if (selectWalletAddress(global) === address) return;
+    // A switch in another tab holds the lock of the wallet it replaces. The wallet can change during the passcode check,
+    // so it is read after it.
+    const ownAddress = selectWalletAddress(global);
 
-    await removeWalletVaultSecret(ACCOUNT_SLOT, address);
-  });
+    if (passcodeError) {
+      removal = { status: 'error', error: passcodeError };
+    } else {
+      await navigator.locks.request(`${WALLET_BACKUP_LOCK_PREFIX}${ownAddress || address}`, async () => {
+        global = getGlobal();
+
+        if (selectWalletAddress(global) === address) return;
+
+        await removeWalletVaultSecret(ACCOUNT_SLOT, address);
+      });
+
+      removal = { status: 'done' };
+    }
+  } catch {
+    // The passcode screen waits while the removal is pending, so a failure it has no words for still ends the wait
+    removal = { status: 'error' };
+    actions.showNotification({ message: { key: 'ErrorUnexpected' }, tabId });
+  }
+
+  global = getGlobal();
+  global = updateTabState(global, { walletSavedRemoval: removal }, tabId);
+  setGlobal(global);
 
   actions.loadSavedWallets();
 });
@@ -380,6 +458,9 @@ addActionHandler('loadWalletState', async (global): Promise<void> => {
   global = updateWalletServerState(global, result.status, result.state);
   global = updateWallet(global, { hasLocalSecret, hasStateError: false });
   setGlobal(global);
+
+  // A draft restored from the cache lost its save timer with the reload
+  if (global.wallet?.cardDraft && !cardSaveTimeout && !isCardSaving) scheduleWalletCardSave();
 });
 
 addActionHandler('openWalletTransaction', async (global, actions, payload): Promise<void> => {
@@ -405,7 +486,7 @@ addActionHandler('openWalletTransaction', async (global, actions, payload): Prom
   const ownAddress = selectWalletAddress(global);
 
   const isKnown = Boolean(global.wallet?.loadedTransactions?.[transactionId])
-    || Boolean(global.wallet?.transactions?.some(({ id }) => id === transactionId));
+    || Boolean(selectWalletTransactions(global)?.some(({ id }) => id === transactionId));
 
   if (isKnown) {
     // Otherwise a transaction still being fetched would open the modal again, over this one
@@ -497,7 +578,7 @@ addActionHandler('loadWalletTransactions', async (global, actions, payload): Pro
 
   const refreshId = shouldRefresh ? ++lastTransactionsRefreshId : undefined;
 
-  const result = await callApi('fetchWalletTransactions', { offset });
+  const result = await callApi('fetchWalletTransactions', { offset, limit: WALLET_TRANSACTIONS_LIMIT });
   if (!result) return;
 
   if (refreshId !== undefined && refreshId !== lastTransactionsRefreshId) return;
@@ -510,8 +591,17 @@ addActionHandler('loadWalletTransactions', async (global, actions, payload): Pro
 
   if (!shouldRefresh && global.wallet?.nextOffset !== offset) return;
 
-  const current = global.wallet?.transactions || [];
-  const page = filterDustTransactions(result.transactions, global.appConfig.walletTransferMinNanos);
+  const current = selectWalletTransactions(global) || [];
+  const known = new Map(current.map((item) => [item.id, item]));
+  // The server may list one transaction twice, with different fees
+  const page = uniqueByField(result.transactions, 'id').map((transaction) => {
+    const { peer: knownPeer, localId, balanceDeduction } = known.get(transaction.id) || {};
+    const peer = keepRecipientUser(transaction.peer, knownPeer);
+
+    return peer === transaction.peer && !localId && !balanceDeduction
+      ? transaction
+      : { ...transaction, peer, localId, balanceDeduction };
+  });
   const freshIds = new Set(page.map(({ id }) => id));
   let transactions: ApiWalletTransaction[];
   let { nextOffset } = result;
@@ -519,48 +609,83 @@ addActionHandler('loadWalletTransactions', async (global, actions, payload): Pro
   if (shouldRefresh) {
     // Loaded pages are kept while the fresh page still overlaps them, so a refresh does not reset the scroll
     const isTailKept = global.wallet?.nextOffset !== ''
-      && current.some(({ id, msgHash }) => !msgHash && freshIds.has(id));
-    const tail = isTailKept ? current.filter(({ id, msgHash }) => !msgHash && !freshIds.has(id)) : [];
+      && current.some((item) => !getIsLocalTransaction(item) && freshIds.has(item.id));
+    const tail = isTailKept ? current.filter((item) => !getIsLocalTransaction(item) && !freshIds.has(item.id)) : [];
     transactions = mergeLocalTransactions(current, page).concat(tail);
+
+    const kept = new Set(transactions);
+    current.forEach((item) => {
+      if (item.bodyHashes && !kept.has(item)) deleteUnansweredCard(actions, item);
+    });
 
     if (isTailKept) nextOffset = global.wallet!.nextOffset;
   } else {
-    transactions = current.concat(page);
+    transactions = current.concat(page.filter(({ id }) => !known.has(id)));
   }
 
   global = updateWallet(global, { transactions, nextOffset });
+  global = returnFailedTransferAmounts(global);
+  global = removeSentCardStickers(global, current);
   setGlobal(global);
-
-  // A page filtered out entirely as dust would stall the paging
-  if (!page.length && nextOffset) {
-    actions.loadWalletTransactions();
-  }
 
   if (!shouldRefresh) return;
 
-  // A local record the fresh page does not list is resolved by its message hash
-  const unresolved = transactions.filter(({ id, isPending, msgHash }) => isPending && msgHash && !freshIds.has(id));
+  if (page.some((transaction) => {
+    const previous = known.get(transaction.id);
+    return getIsWalletGiftDepositConfirmed(transaction) && (!previous || !getIsWalletGiftDepositConfirmed(previous));
+  })) {
+    actions.reloadPeerSavedGifts({ peerId: global.currentUserId! });
+  }
 
-  for (const { id, msgHash } of unresolved) {
-    const confirmed = await lookupSentTransaction(msgHash!);
-    if (!confirmed) continue;
+  // For a local row that the fresh page does not list, the transaction is looked up by the message hash, or by the body
+  // hashes when there is no message hash. A row the server has confirmed is looked up too: the server confirms a
+  // transfer under an id other than the one its history uses, and only the lookup by hash gives the history's id.
+  const unresolved = transactions.filter(({ id, isPending, msgHash, bodyHashes }) => (
+    (msgHash || (isPending && bodyHashes)) && !freshIds.has(id)
+  ));
+
+  for (const transaction of unresolved) {
+    const { id, msgHash: knownMsgHash, bodyHashes } = transaction;
+    const msgHash = knownMsgHash
+      ?? await callApi('fetchWalletMsgHashByBody', { ownAddress: ownAddress!, bodyHashes: bodyHashes! });
+    const confirmed = msgHash && await lookupSentTransaction(msgHash);
+
+    if (!confirmed) {
+      if (bodyHashes && await checkIsUnansweredTransferExpired(ownAddress!, transaction)) {
+        global = getGlobal();
+        if (selectWalletAddress(global) !== ownAddress) return;
+
+        global = markWalletTransactionFailed(global, id);
+        setGlobal(global);
+      }
+
+      continue;
+    }
 
     global = getGlobal();
 
     if (selectWalletAddress(global) !== ownAddress) return;
 
+    const previous = selectWalletTransactions(global);
     global = replacePendingWalletTransaction(global, id, { ...confirmed, msgHash });
+    global = removeSentCardStickers(global, previous);
     setGlobal(global);
+
+    if (getIsWalletGiftDepositConfirmed(confirmed) && !getIsWalletGiftDepositConfirmed(transaction)) {
+      actions.reloadPeerSavedGifts({ peerId: global.currentUserId! });
+    }
+
+    if (bodyHashes) deleteUnansweredCard(actions, transaction);
   }
 });
 
-// Only incoming transfers under the server's threshold count as dust
-function filterDustTransactions(transactions: ApiWalletTransaction[], minAmount?: number) {
-  if (!minAmount) return transactions;
+// Without an answer from the server, nothing replaces the chat card of the transfer, so it stays in the sending state.
+// When the transfer is found or its row expires, this card is deleted. The message from the server, if there is one,
+// stays as the card.
+function deleteUnansweredCard(actions: RequiredGlobalActions, { localMessageId, peer }: ApiWalletTransaction) {
+  if (localMessageId === undefined || peer.type !== 'user') return;
 
-  return transactions.filter(({ amount, isIncoming, isKeyChange, collectible }) => (
-    !isIncoming || isKeyChange || collectible || amount >= minAmount
-  ));
+  actions.apiUpdate({ '@type': 'deleteMessages', ids: [localMessageId], chatId: peer.userId });
 }
 
 // An item already listed is updated in place; new ones keep the server's order
@@ -601,7 +726,7 @@ addActionHandler('loadWalletCollectibles', async (global, actions, payload): Pro
     current.wallet?.collectibles !== previousCollectibles || (shouldRefresh && refreshId !== lastCollectiblesRefreshId)
   );
 
-  const result = await callApi('fetchWalletCollectibles', { offset });
+  const result = await callApi('fetchWalletCollectibles', { offset, limit: WALLET_COLLECTIBLES_LIMIT });
   if (!result) return;
 
   let collectibles = mergeCollectibles(shouldRefresh ? [] : previousCollectibles || [], result.collectibles);
@@ -613,7 +738,7 @@ addActionHandler('loadWalletCollectibles', async (global, actions, payload): Pro
 
     if (selectWalletAddress(global) !== ownerAddress || isOutdated(global)) return;
 
-    const nextPage = await callApi('fetchWalletCollectibles', { offset: nextOffset });
+    const nextPage = await callApi('fetchWalletCollectibles', { offset: nextOffset, limit: WALLET_COLLECTIBLES_LIMIT });
     if (!nextPage) return;
 
     collectibles = mergeCollectibles(collectibles, nextPage.collectibles);
@@ -627,6 +752,143 @@ addActionHandler('loadWalletCollectibles', async (global, actions, payload): Pro
   if (!shouldRefresh && global.wallet?.collectiblesNextOffset !== offset) return;
 
   global = updateWallet(global, { collectibles, collectiblesNextOffset: nextOffset });
+
+  // The server removes a gift that left the wallet from the saved card only. A cached card or draft would keep it, and
+  // every save of the draft would then fail with `WALLET_STICKER_INVALID`.
+  if (nextOffset === undefined) {
+    const owned = new Set(collectibles.filter(({ type }) => type === 'gift').map(({ address }) => address));
+    const getIsOwned = (nftAddress: string) => owned.has(nftAddress);
+    global = global.wallet?.cardDraft
+      ? dropCardStickers(global, getIsOwned)
+      : filterSavedWalletCardStickers(global, getIsOwned);
+  }
+
+  setGlobal(global);
+});
+
+let cardSaveTimeout: number | undefined;
+let isCardSaving = false;
+let shouldSaveCardAgain = false;
+
+function scheduleWalletCardSave() {
+  clearTimeout(cardSaveTimeout);
+  cardSaveTimeout = window.setTimeout(() => {
+    cardSaveTimeout = undefined;
+    getActions().saveWalletCardDraft();
+  }, CARD_SAVE_DELAY_MS);
+}
+
+// As in the iOS app, a gift leaves the card once its transfer is confirmed, while the server may still list the gift
+export function removeSentCardStickers<T extends GlobalState>(
+  global: T, previous: ApiWalletTransaction[] | undefined,
+): T {
+  const ownAddress = selectWalletAddress(global);
+  if (!ownAddress) return global;
+
+  const sent = getSentCollectibleAddresses(previous, selectWalletTransactions(global), ownAddress);
+  if (!sent.length) return global;
+
+  return dropCardStickers(global, (nftAddress) => !sent.includes(nftAddress));
+}
+
+function dropCardStickers<T extends GlobalState>(global: T, getIsKept: (nftAddress: string) => boolean): T {
+  const draft = global.wallet?.cardDraft;
+  global = filterWalletCardStickers(global, getIsKept);
+  if (global.wallet?.cardDraft !== draft) scheduleWalletCardSave();
+
+  return global;
+}
+
+addActionHandler('updateWalletCardDraft', (global, actions, payload): ActionReturnType => {
+  const { stickers, backgroundAddress } = payload;
+
+  const address = selectWalletAddress(global);
+  if (!address || !selectCanEditOwnWalletCard(global)) return undefined;
+
+  const layout = { stickers, backgroundAddress };
+  const card = selectUserFullInfo(global, global.currentUserId!)?.walletCard;
+  const draft = global.wallet?.cardDraft;
+  if (getAreWalletCardLayoutsEqual(draft ?? card, layout)) return undefined;
+
+  // An edit back to the saved card needs no save, unless a save under way may still change that card
+  if (!isCardSaving && card?.address === address && getAreWalletCardLayoutsEqual(card, layout)) {
+    clearTimeout(cardSaveTimeout);
+    return updateWallet(global, { cardDraft: undefined });
+  }
+
+  scheduleWalletCardSave();
+
+  return updateWallet(global, { cardDraft: { address, ...layout } });
+});
+
+// The draft stays after an error, as in the iOS app: the next edit or closing the wallet tries again. The error shows
+// only while the wallet is open.
+addActionHandler('saveWalletCardDraft', async (global, actions): Promise<void> => {
+  clearTimeout(cardSaveTimeout);
+  cardSaveTimeout = undefined;
+
+  const draft = global.wallet?.cardDraft;
+  if (!draft) return;
+
+  if (isCardSaving) {
+    shouldSaveCardAgain = true;
+    return;
+  }
+
+  isCardSaving = true;
+  // A transport error rejects the call, and it counts as a failed save
+  const result = await callApi('setWalletCardStickers', {
+    stickers: draft.stickers,
+    backgroundAddress: draft.backgroundAddress,
+  }).catch(() => undefined);
+  isCardSaving = false;
+
+  global = getGlobal();
+  const isDraftChanged = !getAreWalletCardLayoutsEqual(global.wallet?.cardDraft, draft);
+
+  if (shouldSaveCardAgain) {
+    shouldSaveCardAgain = false;
+    if (isDraftChanged) actions.saveWalletCardDraft();
+  }
+
+  if (!result || 'error' in result) {
+    const error = result?.error ?? 'CARD_SAVE_FAILED';
+    const tabId = getCurrentTabId();
+    if (!selectTabState(global, tabId).walletModal) return;
+
+    if (error === 'CARD_STICKER_LIMIT') {
+      actions.showNotification({
+        title: { key: 'WalletStickerSaveErrorTitle' },
+        message: WALLET_STICKER_LIMIT_MESSAGE,
+        tabId,
+      });
+    } else {
+      actions.showNotification({
+        title: error === 'FLOOD' ? undefined : { key: 'WalletStickerSaveErrorTitle' },
+        message: { key: CARD_ERROR_LANG_KEYS[error] },
+        tabId,
+      });
+    }
+
+    return;
+  }
+
+  const { card } = result;
+  if (card.address !== draft.address || selectWalletAddress(global) !== draft.address) return;
+
+  // A profile can only be stored whole, so without one the saved card comes with the profile
+  const userId = global.currentUserId!;
+  if (global.users.fullInfoById[userId]) {
+    const { state } = global.wallet || {};
+    global = updateUserFullInfo(global, userId, {
+      walletCard: { ...card, balance: state?.address === card.address ? state.balance : card.balance },
+    });
+  } else {
+    actions.loadFullUser({ userId });
+  }
+
+  if (!isDraftChanged) global = updateWallet(global, { cardDraft: undefined });
+
   setGlobal(global);
 });
 
@@ -716,7 +978,7 @@ addActionHandler('loadWalletDomainAddress', async (global, actions, payload): Pr
 
 addActionHandler('openWalletTransferLink', async (global, actions, payload): Promise<void> => {
   const {
-    to, userId: linkUserId, amount, comment, isCommentEncrypted, shouldCloseAfterSend,
+    to, userId: linkUserId, amount, comment, isCommentEncrypted, shouldCloseAfterSend, shouldCloseOnBack,
     tabId = getCurrentTabId(),
   } = payload;
 
@@ -754,249 +1016,73 @@ addActionHandler('openWalletTransferLink', async (global, actions, payload): Pro
     initialComment: comment,
     isInitialCommentEncrypted: isCommentEncrypted,
     shouldCloseAfterSend,
+    shouldCloseOnBack,
     tabId,
   });
 });
 
-addActionHandler('loadOnrampProviders', async (global): Promise<void> => {
-  const result = await callApi('fetchOnrampProviders');
-  if (!result) return;
-
-  global = getGlobal();
-  global = updateWallet(global, { onrampProviders: result });
-  setGlobal(global);
-});
-
-// The API takes fiat codes in lowercase ISO 4217
-function resolveBuyBaseCurrency(
-  providerInfo: ApiOnrampProvider | undefined, baseCurrencies: string[] | undefined, walletCurrency: string,
-): string {
-  const preferred = walletCurrency.toLowerCase();
-
-  if (!providerInfo?.hasBaseCurrencies || !baseCurrencies?.length) {
-    return preferred;
-  }
-
-  return baseCurrencies.includes(preferred) ? preferred : baseCurrencies[0];
-}
-
-addActionHandler('loadWalletBuyContext', async (global, actions, payload): Promise<void> => {
-  const { provider, tabId = getCurrentTabId() } = payload;
-
-  const providerInfo = selectOnrampProvider(global, provider);
-
-  global = updateTabState(global, { walletBuy: { provider, status: 'loading', baseCurrency: '' } }, tabId);
-  setGlobal(global);
-
-  const baseCurrencies = providerInfo?.hasBaseCurrencies
-    ? await callApi('fetchOnrampBaseCurrencies', { provider })
-    : undefined;
-
-  global = getGlobal();
-
-  if (selectTabState(global, tabId).walletBuy?.provider !== provider) return;
-
-  const baseCurrency = resolveBuyBaseCurrency(providerInfo, baseCurrencies || undefined, selectWalletCurrency(global));
-
-  // The server rejects a method under another currency with `ONRAMP_PAYMENT_METHOD_INVALID`
-  const availability = await callApi('fetchOnrampAvailability', { provider, baseCurrency });
-
-  global = getGlobal();
-
-  if (selectTabState(global, tabId).walletBuy?.provider !== provider) return;
-
-  if (!availability?.isBuyAllowed) {
-    global = updateTabState(global, {
-      walletBuy: {
-        provider, status: 'unavailable', baseCurrency, availability: availability || undefined,
-      },
-    }, tabId);
-
-    setGlobal(global);
-    return;
-  }
-
-  const limits = providerInfo?.hasLimits
-    ? await callApi('fetchOnrampLimits', { provider, baseCurrency })
-    : undefined;
-
-  global = getGlobal();
-
-  if (selectTabState(global, tabId).walletBuy?.provider !== provider) return;
-
-  global = updateTabState(global, {
-    walletBuy: {
-      provider,
-      status: 'ready',
-      baseCurrency,
-      availability,
-      baseCurrencies: baseCurrencies || undefined,
-      limits: limits || undefined,
-    },
-  }, tabId);
-
-  setGlobal(global);
-});
-
-addActionHandler('setWalletBuyCurrency', async (global, actions, payload): Promise<void> => {
-  const { baseCurrency, tabId = getCurrentTabId() } = payload;
-
-  const walletBuy = selectTabState(global, tabId).walletBuy;
-  if (!walletBuy || walletBuy.status === 'loading' || walletBuy.baseCurrency === baseCurrency) return;
-
-  const { provider } = walletBuy;
-  const providerInfo = selectOnrampProvider(global, provider);
-
-  global = updateTabState(global, {
-    walletBuy: {
-      ...walletBuy, status: 'loading', baseCurrency, availability: undefined, limits: undefined, quote: undefined,
-    },
-  }, tabId);
-
-  setGlobal(global);
-
-  const availability = await callApi('fetchOnrampAvailability', { provider, baseCurrency });
-  const limits = providerInfo?.hasLimits
-    ? await callApi('fetchOnrampLimits', { provider, baseCurrency })
-    : undefined;
-
-  global = getGlobal();
-
-  const current = selectTabState(global, tabId).walletBuy;
-  if (!current || current.provider !== provider || current.baseCurrency !== baseCurrency) return;
-
-  if (!availability?.isBuyAllowed) {
-    global = updateTabState(global, {
-      walletBuy: {
-        provider, status: 'unavailable', baseCurrency, availability,
-      },
-    }, tabId);
-
-    setGlobal(global);
-    return;
-  }
-
-  global = updateTabState(global, {
-    walletBuy: {
-      ...current, status: 'ready', availability, limits: limits || undefined,
-    },
-  }, tabId);
-
-  setGlobal(global);
-});
-
-const lastLimitsRequestIdByTab: Record<number, number> = {};
-
-// A provider may set different limits for a card and a bank transfer
-addActionHandler('loadOnrampLimits', async (global, actions, payload): Promise<void> => {
-  const { paymentMethod, tabId = getCurrentTabId() } = payload;
-
-  const walletBuy = selectTabState(global, tabId).walletBuy;
-  if (!walletBuy || walletBuy.status !== 'ready') return;
-
-  const { provider, baseCurrency } = walletBuy;
-
-  global = updateTabState(global, { walletBuy: { ...walletBuy, limits: undefined, quote: undefined } }, tabId);
-  setGlobal(global);
-
-  if (!selectOnrampProvider(global, provider)?.hasLimits) return;
-
-  const requestId = (lastLimitsRequestIdByTab[tabId] || 0) + 1;
-  lastLimitsRequestIdByTab[tabId] = requestId;
-
-  const limits = await callApi('fetchOnrampLimits', { provider, baseCurrency, paymentMethod });
-
-  global = getGlobal();
-
-  const current = selectTabState(global, tabId).walletBuy;
-
-  if (requestId !== lastLimitsRequestIdByTab[tabId] || !current || current.provider !== provider
-    || current.baseCurrency !== baseCurrency) return;
-
-  global = updateTabState(global, { walletBuy: { ...current, limits: limits || undefined } }, tabId);
-  setGlobal(global);
-});
-
-const lastQuoteRequestIdByTab: Record<number, number> = {};
-
-addActionHandler('loadOnrampQuote', async (global, actions, payload): Promise<void> => {
-  const {
-    baseCurrency, baseAmount, cryptoAmount, paymentMethod, tabId = getCurrentTabId(),
-  } = payload;
-
-  const walletBuy = selectTabState(global, tabId).walletBuy;
-  if (!walletBuy) return;
-
-  const { provider } = walletBuy;
-
-  const requestId = (lastQuoteRequestIdByTab[tabId] || 0) + 1;
-  lastQuoteRequestIdByTab[tabId] = requestId;
-
-  global = updateTabState(global, {
-    walletBuy: { ...walletBuy, isQuoteLoading: true, hasQuoteError: false },
-  }, tabId);
-
-  setGlobal(global);
-
-  const quote = await callApi('fetchOnrampQuote', {
-    provider, baseCurrency, baseAmount, cryptoAmount, paymentMethod,
-  });
-
-  global = getGlobal();
-
-  const current = selectTabState(global, tabId).walletBuy;
-
-  if (requestId !== lastQuoteRequestIdByTab[tabId] || !current || current.provider !== provider
-    || current.baseCurrency !== baseCurrency) return;
-
-  global = updateTabState(global, {
-    walletBuy: {
-      ...current,
-      quote,
-      quoteBaseAmount: baseAmount,
-      quotePaymentMethod: paymentMethod,
-      isQuoteLoading: false,
-      hasQuoteError: !quote,
-    },
-  }, tabId);
-
-  setGlobal(global);
-});
-
+// The amount and the payment method are chosen in the @walt mini app
 addActionHandler('openOnrampSession', async (global, actions, payload): Promise<void> => {
-  const {
-    provider, baseCurrency, baseAmount, paymentMethod, tabId = getCurrentTabId(),
-  } = payload;
+  const { tabId = getCurrentTabId() } = payload || {};
 
   const ownAddress = selectWalletAddress(global);
-  if (!ownAddress) return;
+  const modal = selectTabState(global, tabId).walletModal;
+  if (!ownAddress || !modal || modal.isBuyPending) return;
 
-  const session = await callApi('createOnrampSession', {
-    provider, ownAddress, baseCurrency, baseAmount, paymentMethod, theme: selectTheme(global),
-  });
+  global = updateTabState(global, { walletModal: { ...modal, isBuyPending: true } }, tabId);
+  setGlobal(global);
 
-  if (!session) {
+  // A method that throws or a malformed link must not leave the button spinning
+  const webApp = await fetchOnrampWebApp(global, ownAddress).catch(() => undefined);
+
+  global = getGlobal();
+
+  // The flag goes with the dialog, so a dialog closed while waiting, even if opened again, ignores the answer
+  const currentModal = selectTabState(global, tabId).walletModal;
+  if (!currentModal?.isBuyPending) return;
+
+  global = updateTabState(global, { walletModal: { ...currentModal, isBuyPending: undefined } }, tabId);
+  setGlobal(global);
+
+  if (selectWalletAddress(global) !== ownAddress) return;
+
+  if (!webApp) {
     actions.showNotification({ message: { key: 'WalletBuyError' }, tabId });
     return;
   }
 
-  global = getGlobal();
-
-  if (selectWalletAddress(global) !== ownAddress) return;
-
-  // A Telegram link opens a mini app, and the wallet dialog would cover it
-  if (isDeepLink(session.url)) {
-    actions.closeWalletModal({ tabId });
-  }
-
-  actions.openUrl({ url: session.url, shouldSkipModal: true, tabId });
+  // The wallet dialog would cover the mini app
+  actions.closeWalletModal({ tabId });
+  actions.requestAppWebView({ ...webApp, theme: extractCurrentThemeParams(), tabId });
 });
+
+// The session link is `t.me/<bot>/<app>`. Without the bot, `openUrl` would open the link in a browser tab.
+async function fetchOnrampWebApp<T extends GlobalState>(global: T, ownAddress: string) {
+  const session = await callApi('createOnrampSession', { ownAddress, theme: selectTheme(global) });
+  if (!session) return undefined;
+
+  const url = new URL(session.url);
+  // `<bot>.t.me/<app>` names the bot in the subdomain
+  const subdomain = url.hostname.split('.').slice(0, -2);
+  const [username, appName] = [...subdomain, ...url.pathname.split('/').filter(Boolean)];
+  if (!appName || !RE_TME_LINK.test(url.href)) return undefined;
+
+  global = getGlobal();
+  const bot = await fetchChatByUsername(global, username);
+
+  return bot && {
+    botId: bot.id,
+    appName,
+    startApp: url.searchParams.get('startapp') || undefined,
+    mode: url.searchParams.get('mode') || undefined,
+  };
+}
 
 const lastFeeRequestIdByTab: Record<number, number> = {};
 
 addActionHandler('loadWalletTransferFee', async (global, actions, payload): Promise<void> => {
   const {
-    toAddress, amount, comment, shouldEncryptComment, shouldSendAll, collectibleAddress, tabId = getCurrentTabId(),
+    toAddress, comment, shouldEncryptComment, collectibleAddress, tabId = getCurrentTabId(),
   } = payload;
 
   const state = global.wallet?.state;
@@ -1012,10 +1098,9 @@ addActionHandler('loadWalletTransferFee', async (global, actions, payload): Prom
     ownAddress: state.address,
     publicKey: state.publicKey,
     toAddress,
-    amount,
+    amount: 0n,
     comment,
     shouldEncryptComment,
-    shouldSendAll,
     collectibleAddress,
   });
 
@@ -1184,6 +1269,7 @@ addActionHandler('disableWalletBackup', async (global, actions, payload): Promis
   // Serialized across tabs: a rotation in another tab would roll back this tab's phrase on its own failure
   let result: RotateWalletKeyResult | undefined;
   let words: string[] | undefined;
+  let preparedWords: string[] | undefined;
 
   await navigator.locks.request(`${WALLET_BACKUP_LOCK_PREFIX}${ownAddress}`, async () => {
     try {
@@ -1203,41 +1289,27 @@ addActionHandler('disableWalletBackup', async (global, actions, payload): Promis
         return;
       }
 
-      // A local phrase other than the backed-up one is left by a rotation that did not finish; it is finished first
-      const localWords = local ? decodeWords(local) : undefined;
-      const candidateWords = localWords?.join(' ') !== exported.words.join(' ') ? localWords : undefined;
+      const unfinished = await findUnfinishedKeyRotation(ownAddress, exported.words, local);
 
-      // A phrase the chain does not know is a stale copy from a rotation made on another device
-      const chainPublicKey = candidateWords ? await callApi('fetchWalletChainPublicKey', { ownAddress }) : undefined;
-      const isCandidateCurrent = candidateWords && chainPublicKey ? await callApi('validateWalletPhrase', {
-        words: candidateWords, ownAddress, ownPublicKey: chainPublicKey,
-      }) : undefined;
-
-      // Without the chain's answer, the stale and the current copy cannot be told apart. The branches below would
-      // overwrite the local one, so the flow stops before touching the vault.
-      if (candidateWords && isCandidateCurrent === undefined) {
-        result = { error: 'BACKUP_FAILED' };
+      if (unfinished && 'error' in unfinished) {
+        result = unfinished;
         return;
       }
 
-      const resumedWords = isCandidateCurrent ? candidateWords : undefined;
-
-      if (resumedWords) {
-        words = resumedWords;
-
-        const inFlight = selectWalletTransferInFlight(global);
-
-        result = await callApi('rotateWalletKey', {
-          ownAddress,
-          words: exported.words,
-          newWords: words,
-          pendingSeqno: inFlight?.seqno,
-          pendingValidUntil: inFlight?.validUntil,
-        });
+      // A key rotation is sent only after the user sees its phrase and confirms it, as in the native apps. An
+      // unfinished key rotation is finished with its own phrase, never with a new one.
+      if (unfinished) {
+        preparedWords = unfinished.words;
       } else if (shouldRotateKey) {
         const { generateBip39Mnemonic, PHRASE_WORD_COUNT } = await import('../../../lib/ton/bip39');
-        words = [...exported.words.slice(0, PHRASE_WORD_COUNT), ...(await generateBip39Mnemonic())];
-        result = await rotateWalletKey(ownAddress, exported.words, words, Boolean(local));
+        const newWords = [...exported.words.slice(0, PHRASE_WORD_COUNT), ...(await generateBip39Mnemonic())];
+
+        // A TON-native wallet has no anchor half, so a new phrase would give another address
+        if (await callApi('validateWalletPhrase', { words: newWords, ownAddress })) {
+          preparedWords = newWords;
+        } else {
+          result = { error: 'UNSUPPORTED_WALLET' };
+        }
       } else {
         words = exported.words;
         await encryptWordsIntoVault(words, ownAddress);
@@ -1253,17 +1325,18 @@ addActionHandler('disableWalletBackup', async (global, actions, payload): Promis
 
   global = getGlobal();
 
-  // The server has flipped the backup even for a cancelled flow
-  const isSameWallet = selectWalletAddress(global) === ownAddress;
+  if (preparedWords) {
+    if (selectTabState(global, tabId).walletBackup?.status !== 'pending') return;
 
-  if (result && !('error' in result) && isSameWallet) {
-    global = updateWalletServerState(global, result.state.status, result.state.state);
+    global = updateTabState(global, {
+      walletBackup: { status: 'done' },
+      walletKeyRotation: { fromAddress: ownAddress, words: preparedWords },
+    }, tabId);
+    setGlobal(global);
+    return;
   }
 
-  // A phrase that went out to the chain stays on the device even when the flow failed after that
-  if (result && (!('error' in result) || result.isSent) && isSameWallet) {
-    global = updateWallet(global, { hasLocalSecret: true });
-  }
+  global = updateWalletAfterBackupDisable(global, ownAddress, result);
 
   if (selectTabState(global, tabId).walletBackup?.status !== 'pending') {
     setGlobal(global);
@@ -1271,14 +1344,7 @@ addActionHandler('disableWalletBackup', async (global, actions, payload): Promis
   }
 
   if (!result || 'error' in result) {
-    const error = result ? result.error : 'BACKUP_FAILED';
-    global = updateTabState(global, { walletBackup: { status: 'error', error } }, tabId);
-    setGlobal(global);
-
-    // Only the password errors have a screen of their own
-    if (error !== 'PASSWORD_MISSING' && error !== 'PASSWORD_INVALID') {
-      actions.showNotification({ message: { key: WALLET_ERROR_LANG_KEYS[error] }, tabId });
-    }
+    showBackupDisableError(global, actions, tabId, result);
     return;
   }
 
@@ -1288,14 +1354,141 @@ addActionHandler('disableWalletBackup', async (global, actions, payload): Promis
   }, tabId);
 
   setGlobal(global);
+});
+
+addActionHandler('confirmWalletKeyRotation', async (global, actions, payload): Promise<void> => {
+  const { password, tabId = getCurrentTabId() } = payload;
+
+  const prepared = selectTabState(global, tabId).walletKeyRotation;
+  const ownAddress = selectWalletAddress(global);
+  if (!prepared || !ownAddress || selectTabState(global, tabId).walletBackup?.status === 'pending') return;
+
+  if (ownAddress !== prepared.fromAddress) {
+    global = updateTabState(global, { walletBackup: { status: 'error', error: 'WALLET_CHANGED' } }, tabId);
+    setGlobal(global);
+    actions.showNotification({ message: { key: WALLET_ERROR_LANG_KEYS.WALLET_CHANGED }, tabId });
+    return;
+  }
+
+  global = updateTabState(global, { walletBackup: { status: 'pending' } }, tabId);
+  setGlobal(global);
+
+  const { words } = prepared;
+  let result: RotateWalletKeyResult | undefined;
+
+  await navigator.locks.request(`${WALLET_BACKUP_LOCK_PREFIX}${ownAddress}`, async () => {
+    try {
+      global = getGlobal();
+
+      const currentPublicKey = selectWalletPublicKey(global);
+      if (selectWalletAddress(global) !== ownAddress || !currentPublicKey) return;
+
+      const local = await readWalletVaultSecret(ACCOUNT_SLOT, ownAddress);
+      const exported = await callApi('exportWalletSecretPhrase', {
+        ownAddress, ownPublicKey: currentPublicKey, password,
+      });
+
+      if (!exported || 'error' in exported) {
+        result = exported;
+        return;
+      }
+
+      // The key can change in another tab or on another device after the phrase is shown. So the checks from the
+      // preparation run again. Only the words that the user saw are sent. When the state is different now, nothing is
+      // sent.
+      const unfinished = await findUnfinishedKeyRotation(ownAddress, exported.words, local);
+
+      if (unfinished && 'error' in unfinished) {
+        result = unfinished;
+        return;
+      }
+
+      const { PHRASE_WORD_COUNT } = await import('../../../lib/ton/bip39');
+      const isPreparedState = unfinished
+        ? unfinished.words.join(' ') === words.join(' ')
+        : exported.words.slice(0, PHRASE_WORD_COUNT).join(' ') === words.slice(0, PHRASE_WORD_COUNT).join(' ');
+
+      if (!isPreparedState) {
+        result = { error: 'BACKUP_FAILED' };
+        return;
+      }
+
+      if (unfinished) {
+        const inFlight = selectWalletTransferInFlight(global);
+
+        result = await callApi('rotateWalletKey', {
+          ownAddress,
+          words: exported.words,
+          newWords: words,
+          pendingSeqno: inFlight?.seqno,
+          pendingValidUntil: inFlight?.validUntil,
+        });
+      } else {
+        result = await rotateWalletKey(ownAddress, exported.words, words, Boolean(local));
+      }
+    } catch {
+      result = undefined;
+    }
+  });
+
+  global = getGlobal();
+  global = updateWalletAfterBackupDisable(global, ownAddress, result);
+
+  if (selectTabState(global, tabId).walletBackup?.status !== 'pending') {
+    setGlobal(global);
+    return;
+  }
+
+  // The prepared phrase stays for the next try. That try finishes the key rotation if it was already sent.
+  if (!result || 'error' in result) {
+    showBackupDisableError(global, actions, tabId, result);
+    return;
+  }
+
+  global = updateTabState(global, { walletBackup: { status: 'done' }, walletKeyRotation: undefined }, tabId);
+  setGlobal(global);
 
   // The rotating device still has the fresh phrase, so it can close sessions without keeping their keys
-  if (shouldRotateKey && result.state.state) {
+  if (result.state.state) {
     await callApi('finishTonConnectKeyRotation', {
-      ownAddress, ownPublicKey: result.state.state.publicKey, words: words!,
+      ownAddress, ownPublicKey: result.state.state.publicKey, words,
     });
   }
 });
+
+// When the phrase on the device differs from the phrase in the backup, a key rotation did not finish. The blockchain is
+// read after a key rotation from this device is executed or expires. If the blockchain does not accept the phrase on
+// the device then, this phrase is an old copy: another device made a key rotation. Without an answer from the
+// blockchain, the old copy and the current copy look the same, so the flow stops before it changes the vault.
+async function findUnfinishedKeyRotation(
+  ownAddress: string, exportedWords: string[], local: ArrayBuffer | undefined,
+): Promise<{ words: string[] } | { error: 'BACKUP_FAILED' } | undefined> {
+  const localWords = local ? decodeWords(local) : undefined;
+  const candidateWords = localWords?.join(' ') !== exportedWords.join(' ') ? localWords : undefined;
+  if (!candidateWords) return undefined;
+
+  const chainPublicKey = await callApi('fetchWalletChainPublicKey', { ownAddress });
+  const isCandidateCurrent = chainPublicKey ? await callApi('validateWalletPhrase', {
+    words: candidateWords, ownAddress, ownPublicKey: chainPublicKey,
+  }) : undefined;
+
+  if (isCandidateCurrent === undefined) return { error: 'BACKUP_FAILED' };
+
+  return isCandidateCurrent ? { words: candidateWords } : undefined;
+}
+
+function showBackupDisableError<T extends GlobalState>(
+  global: T, actions: RequiredGlobalActions, tabId: number, result: { error: WalletBackupError } | undefined,
+) {
+  const error = result ? result.error : 'BACKUP_FAILED';
+  global = updateTabState(global, { walletBackup: { status: 'error', error } }, tabId);
+  setGlobal(global);
+
+  // Only password errors are shown on their own screen
+  if (error !== 'PASSWORD_MISSING' && error !== 'PASSWORD_INVALID') {
+    actions.showNotification({ message: { key: WALLET_ERROR_LANG_KEYS[error] }, tabId });
+  }
+}
 
 addActionHandler('loadWalletKeyRotationFee', async (global): Promise<void> => {
   const ownAddress = selectWalletAddress(global);
@@ -1315,13 +1508,15 @@ addActionHandler('loadWalletKeyRotationFee', async (global): Promise<void> => {
 addActionHandler('sendWalletTransfer', async (global, actions, payload): Promise<void> => {
   const {
     fromAddress, toAddress, toUserId, amount, comment, shouldEncryptComment, shouldSendAll, collectibleAddress,
-    isGasless, password, passcode, tabId = getCurrentTabId(),
+    giftDeposit, isGasless, isAnimated, password, passcode, tabId = getCurrentTabId(),
   } = payload;
 
   const ownAddress = selectWalletAddress(global);
   if (!ownAddress) return;
 
   if (selectTabState(global, tabId).walletTransfer?.status === 'pending') return;
+
+  const giftDepositState = selectTabState(global, tabId).walletGiftDeposit;
 
   if (ownAddress !== fromAddress) {
     global = updateTabState(global, { walletTransfer: { status: 'error', error: 'WALLET_CHANGED' } }, tabId);
@@ -1337,14 +1532,34 @@ addActionHandler('sendWalletTransfer', async (global, actions, payload): Promise
     ? selectChat(global, toUserId)
     : undefined;
 
-  global = updateTabState(global, { walletTransfer: { status: 'pending' } }, tabId);
+  // The answer belongs to this request only while the form still waits for it
+  const pending: NonNullable<TabState['walletTransfer']> = { status: 'pending' };
+  global = updateTabState(global, { walletTransfer: pending }, tabId);
   setGlobal(global);
 
+  const localId = `local-${generateUniqueId()}`;
+  let queuedRecord: ApiWalletTransaction = {
+    id: localId,
+    localId,
+    isIncoming: false,
+    isPending: true,
+    peer: giftDeposit ? { type: 'telegramGift', isOwnProfile: true }
+      : toUserId ? { type: 'user', userId: toUserId, address: toAddress } : { type: 'address', address: toAddress },
+    // The server lists a collectible transfer with a zero amount as well
+    amount: collectibleAddress ? 0n : amount,
+    comment: shouldEncryptComment && !collectibleAddress ? undefined : comment,
+    timestamp: getServerTime(),
+    collectible: collectibleAddress
+      ? global.wallet?.collectibles?.find(({ address }) => address === collectibleAddress)
+      : undefined,
+  };
+  let isQueued = false;
+  let broadcast: Pick<ApiWalletTransaction, 'bodyHashes' | 'seqno' | 'validUntil'> | undefined;
+
   let result: SendTonTransferResult | undefined;
-  let isShownInChat = false;
 
   try {
-    const secret: LocalSecret = passcode ? await readLocalSecret(passcode, ownAddress) : {};
+    const secret: LocalSecret = passcode ? await readSigningSecret(global, passcode, ownAddress) : {};
 
     result = 'error' in secret
       ? secret
@@ -1358,6 +1573,7 @@ addActionHandler('sendWalletTransfer', async (global, actions, payload): Promise
         shouldEncryptComment,
         shouldSendAll,
         collectibleAddress,
+        collectiblePayload: giftDeposit?.payload,
         isGasless,
         ownAddress,
         ownPublicKey: selectWalletPublicKey(global)!,
@@ -1365,13 +1581,34 @@ addActionHandler('sendWalletTransfer', async (global, actions, payload): Promise
         pendingValidUntil: inFlight?.validUntil,
         words: secret.words,
         password,
-      }, () => {
-        isShownInChat = true;
+        hasPassword: global.settings.byKey.hasPassword,
+      }, (progress) => {
+        // From this point the transfer can be sent without an answer. Its row keeps the data to find it on the
+        // blockchain. The cache keeps the row after a reload.
+        if ('broadcast' in progress) {
+          broadcast = progress.broadcast;
 
+          global = getGlobal();
+          if (selectWalletAddress(global) !== ownAddress) return;
+
+          global = replacePendingWalletTransaction(global, localId, { ...queuedRecord, ...broadcast });
+          setGlobal(global);
+          return;
+        }
+
+        isQueued = true;
+        queuedRecord = { ...queuedRecord, localMessageId: progress.localMessageId };
+
+        // The transfer waits for its turn in the history, and the form is done with it
         global = getGlobal();
-        if (selectTabState(global, tabId).walletTransfer?.status !== 'pending') return;
+        if (selectWalletAddress(global) === ownAddress) {
+          global = addPendingWalletTransaction(global, queuedRecord);
+        }
 
-        global = updateTabState(global, { walletTransfer: { status: 'pending', isShownInChat } }, tabId);
+        if (selectTabState(global, tabId).walletTransfer === pending) {
+          global = updateTabState(global, { walletTransfer: { status: 'queued' } }, tabId);
+        }
+
         setGlobal(global);
       });
   } catch (err: unknown) {
@@ -1385,25 +1622,66 @@ addActionHandler('sendWalletTransfer', async (global, actions, payload): Promise
 
   global = getGlobal();
 
-  // A cancelled flow still sent the transfer, so its record and the fresh balance apply
-  const isCancelled = selectTabState(global, tabId).walletTransfer?.status !== 'pending';
-
   // A wallet swapped meanwhile has a balance and history of its own
   const isSameWallet = selectWalletAddress(global) === ownAddress;
 
   if (!result || 'error' in result) {
-    // The chat already shows the transfer, so the reason it failed is reported even after the wallet has closed
-    if (isCancelled && !isShownInChat) return;
-
     const error: SendTonTransferError = result ? result.error : 'SEND_FAILED';
 
-    if (!isCancelled) {
-      global = updateTabState(global, { walletTransfer: { status: 'error', error } }, tabId);
-      setGlobal(global);
+    // A transfer without an answer can still be executed. This is also true when the worker stops after it gives the
+    // transfer to the server. The row stays pending, and a dialog warns the user not to send the transfer again, as in
+    // the iOS app.
+    if (result?.isSent || (!result && broadcast)) {
+      if (isSameWallet) {
+        global = replacePendingWalletTransaction(global, localId, {
+          ...queuedRecord,
+          bodyHashes: result?.bodyHashes ?? broadcast?.bodyHashes,
+          seqno: broadcast?.seqno,
+          validUntil: broadcast?.validUntil,
+        });
+        setGlobal(global);
+      }
+
+      actions.showDialog({ data: { type: 'localized', text: { key: 'WalletSendPending' } }, tabId });
+
+      // Nothing else checks the blockchain for a transfer that was never sent. So the history checks it when it
+      // expires.
+      if (broadcast?.validUntil !== undefined) {
+        const delay = (getUnansweredTransferExpiry(broadcast.validUntil) - getServerTime() + 1) * 1000;
+        window.setTimeout(() => actions.loadWalletTransactions({ shouldRefresh: true }), delay);
+      }
+      return;
     }
 
-    if (error !== 'PASSWORD_INVALID' && error !== 'PASSWORD_MISSING' && error !== 'PASSCODE_INVALID') {
-      actions.showNotification({ message: { key: WALLET_ERROR_LANG_KEYS[error] }, tabId });
+    // A queued transfer is no longer in the form. So its row and a dialog that waits for the user show the failure, as
+    // in the iOS app. A refused transfer was never sent, so its row removes the data used to find it on the blockchain.
+    if (isQueued) {
+      if (broadcast && isSameWallet) global = replacePendingWalletTransaction(global, localId, queuedRecord);
+      global = markWalletTransactionFailed(global, localId);
+      setGlobal(global);
+
+      // The 2FA state was stale, and the export it asked for went after the form had closed. The fresh state sends
+      // the next try through the password screen.
+      const isPasswordMissing = error === 'PASSWORD_MISSING';
+      if (isPasswordMissing) actions.loadPasswordInfo();
+
+      actions.showDialog({
+        data: {
+          type: 'localized',
+          title: { key: 'WalletSendFailedTitle' },
+          text: { key: isPasswordMissing ? 'WalletSendPasswordRequired' : WALLET_ERROR_LANG_KEYS[error] },
+        },
+        tabId,
+      });
+    } else {
+      if (selectTabState(global, tabId).walletTransfer !== pending) return;
+
+      global = updateTabState(global, { walletTransfer: { status: 'error', error } }, tabId);
+      setGlobal(global);
+
+      if (error !== 'PASSWORD_INVALID' && error !== 'PASSWORD_MISSING' && error !== 'PASSCODE_INVALID') {
+        actions.showNotification({ message: { key: WALLET_ERROR_LANG_KEYS[error] }, tabId });
+      }
     }
 
     // The key was rotated on another device; the fresh state re-checks the stored phrase
@@ -1413,19 +1691,12 @@ addActionHandler('sendWalletTransfer', async (global, actions, payload): Promise
     return;
   }
 
-  if (!isCancelled) {
-    global = updateTabState(global, { walletTransfer: { status: 'sent' } }, tabId);
-  }
-
   // The server learns about the transfer with a delay, so the amount is deducted now; `staleBalance` marks its view.
   // The item contract returns most of what a collectible transfer attaches, so only the forwarded part is deducted.
   // A self-transfer only costs the fees, so its balance is left for the server to update.
-  const spentAmount = collectibleAddress ? NFT_TRANSFER_FORWARD_NANOS : amount;
+  const spentAmount = collectibleAddress ? (giftDeposit?.forwardAmount ?? NFT_TRANSFER_FORWARD_NANOS) : amount;
   const isSelfTransfer = toNonBounceableAddress(toAddress) === toNonBounceableAddress(ownAddress);
   const walletState = isSameWallet && !isSelfTransfer ? global.wallet?.state : undefined;
-  const collectible = collectibleAddress
-    ? global.wallet?.collectibles?.find(({ address }) => address === collectibleAddress)
-    : undefined;
 
   // The server lists the item until it indexes the transfer
   if (collectibleAddress && isSameWallet && !isSelfTransfer && global.wallet?.collectibles) {
@@ -1438,63 +1709,207 @@ addActionHandler('sendWalletTransfer', async (global, actions, payload): Promise
     global = updateWallet(global, {
       state: {
         ...walletState,
-        balance: { ...walletState.balance, amount: Math.max(0, walletState.balance.amount - spentAmount) },
+        balance: walletState.balance > spentAmount ? walletState.balance - spentAmount : 0n,
       },
       staleBalance: {
-        amount: global.wallet?.staleBalance?.amount ?? walletState.balance.amount,
+        amount: global.wallet?.staleBalance?.amount ?? walletState.balance,
         expiresAt: getServerTime() + PENDING_TTL_SECONDS,
       },
     });
   }
 
   if (isSameWallet) {
-    if (result.transaction) {
-      global = replacePendingWalletTransaction(global, result.msgHash, {
-        ...result.transaction, msgHash: result.msgHash,
-      });
-    } else {
-      global = addPendingWalletTransaction(global, {
-        id: result.msgHash,
-        msgHash: result.msgHash,
-        seqno: result.seqno,
-        validUntil: result.validUntil,
-        isIncoming: false,
-        isPending: true,
-        peer: { type: 'address', address: toAddress },
-        // The server lists a collectible transfer with a zero amount as well
-        amount: collectibleAddress ? 0 : amount,
-        // The cache keeps pending records, so a private comment is held only encrypted, as the server lists it
-        comment: result.encryptedComment ? undefined : comment,
-        encryptedComment: result.encryptedComment,
-        timestamp: getServerTime(),
-        collectible,
-      });
-    }
+    const previous = selectWalletTransactions(global);
+    // The record knows what was taken off for it, so only that comes back if the transfer fails
+    const balanceDeduction = walletState ? spentAmount : undefined;
+    global = replacePendingWalletTransaction(global, localId, result.transaction ? {
+      ...result.transaction,
+      peer: keepRecipientUser(result.transaction.peer, queuedRecord.peer),
+      msgHash: result.msgHash,
+      balanceDeduction,
+    } : {
+      ...queuedRecord,
+      id: result.msgHash,
+      msgHash: result.msgHash,
+      seqno: result.seqno,
+      validUntil: result.validUntil,
+      timestamp: getServerTime(),
+      // The cache keeps pending records, so a private comment is held only encrypted, as the server lists it
+      comment: result.encryptedComment ? undefined : comment,
+      encryptedComment: result.encryptedComment,
+      balanceDeduction,
+    });
+    global = removeSentCardStickers(global, previous);
+  }
+
+  if (giftDeposit && selectTabState(global, tabId).walletGiftDeposit === giftDepositState) {
+    global = updateTabState(global, { walletGiftDeposit: undefined }, tabId);
   }
 
   setGlobal(global);
 
-  actions.showNotification({
-    message: {
-      key: collectibleAddress ? 'WalletSendCollectibleSuccess'
-        : result.isGasless ? 'WalletSendSuccessGasless' : 'WalletSendSuccess',
-    },
-    tabId,
-  });
+  // The server sends no deposit confirmation: the gift arrives as a service message once the chain takes the transfer
+  if (giftDeposit) {
+    const { collectible } = queuedRecord;
+    const giftSticker = collectible?.type === 'gift' && collectible.gift
+      ? getStickerFromGift(collectible.gift)
+      : undefined;
+
+    actions.showNotification({
+      message: { key: 'WalletMoveToGiftsDone' },
+      customEmojiIconId: giftSticker?.id,
+      icon: giftSticker ? undefined : 'gift',
+      actionText: { key: 'ViewAction' },
+      action: [{
+        action: 'closeWalletModal',
+        payload: undefined,
+      }, {
+        action: 'openChatWithInfo',
+        payload: {
+          id: global.currentUserId!, isOwnProfile: true, profileTab: 'gifts', forceScrollProfileTab: true,
+        },
+      }],
+      tabId,
+    });
+  } else if (!isAnimated || !selectTabState(global, tabId).walletModal) {
+    actions.showNotification({
+      message: {
+        key: collectibleAddress ? 'WalletSendCollectibleSuccess'
+          : result.isGasless ? 'WalletSendSuccessGasless' : 'WalletSendSuccess',
+      },
+      tabId,
+    });
+  }
 
   actions.loadWalletState();
 
-  if (result.transaction) return;
-
   // The hash stays on the record, so a refresh keeps it on top until the server lists it
-  const confirmed = await fetchSentTransaction(result.msgHash);
+  const confirmed = result.transaction ?? await fetchSentTransaction(result.msgHash);
   if (!confirmed) return;
+
+  // As in the Android app, the gift list reloads once the chain takes the deposit, as a loaded list is not fetched
+  // again
+  if (giftDeposit && !confirmed.isFailed) {
+    actions.reloadPeerSavedGifts({ peerId: global.currentUserId! });
+  }
+
+  if (result.transaction) return;
 
   global = getGlobal();
 
   if (selectWalletAddress(global) !== ownAddress) return;
 
+  const previous = selectWalletTransactions(global);
   global = replacePendingWalletTransaction(global, result.msgHash, { ...confirmed, msgHash: result.msgHash });
+  global = removeSentCardStickers(global, previous);
+  setGlobal(global);
+});
+
+const lastGiftDepositRequestIdByTab: Record<number, number> = {};
+
+addActionHandler('loadWalletGiftDeposit', async (global, actions, payload): Promise<void> => {
+  const { collectibleAddress, tabId = getCurrentTabId() } = payload;
+
+  const state = global.wallet?.state;
+  const gift = selectWalletCollectibleGift(global, collectibleAddress);
+  if (!state || !gift) return;
+
+  global = updateTabState(global, { walletGiftDeposit: { collectibleAddress, isLoading: true } }, tabId);
+  setGlobal(global);
+
+  const requestId = (lastGiftDepositRequestIdByTab[tabId] || 0) + 1;
+  lastGiftDepositRequestIdByTab[tabId] = requestId;
+
+  const result = await callApi('fetchWalletGiftDeposit', {
+    slug: gift.slug,
+    collectibleAddress,
+    ownAddress: state.address,
+    ownPublicKey: state.publicKey,
+  });
+
+  global = getGlobal();
+
+  // The dialog was opened again, the send screen was left or another item was picked meanwhile, or another wallet was
+  // swapped in
+  const current = selectTabState(global, tabId).walletGiftDeposit;
+  if (requestId !== lastGiftDepositRequestIdByTab[tabId] || current?.collectibleAddress !== collectibleAddress
+    || selectWalletAddress(global) !== state.address) return;
+
+  if (result && 'errorKey' in result) {
+    global = updateTabState(global, { walletGiftDeposit: { collectibleAddress, errorKey: result.errorKey } }, tabId);
+    setGlobal(global);
+    return;
+  }
+
+  const isFailed = !result || 'error' in result;
+
+  global = updateTabState(global, {
+    walletGiftDeposit: {
+      collectibleAddress,
+      deposit: isFailed ? undefined : result,
+      error: isFailed ? result?.error ?? 'NFT_UNAVAILABLE' : undefined,
+    },
+  }, tabId);
+  setGlobal(global);
+});
+
+addActionHandler('displayWalletGift', async (global, actions, payload): Promise<void> => {
+  const { collectibleAddress, shouldDisplay, tabId = getCurrentTabId() } = payload;
+
+  const gift = selectWalletCollectibleGift(global, collectibleAddress);
+  if (!gift) return;
+
+  const result = await callApi('displayStarGift', { slug: gift.slug, shouldDisplay });
+
+  // The API layer reports an error answer itself, but not a `false` one
+  if (result === false) {
+    actions.showNotification({ message: { key: 'ErrorUnexpected' }, tabId });
+  }
+
+  if (!result) return;
+
+  global = getGlobal();
+
+  // The gift may have been refreshed during the request, so only its host changes
+  const currentGift = selectWalletCollectibleGift(global, collectibleAddress);
+  if (!currentGift) return;
+
+  global = updateWalletCollectibleGift(global, collectibleAddress, {
+    ...currentGift,
+    hostPeerId: shouldDisplay ? global.currentUserId : undefined,
+  });
+  setGlobal(global);
+
+  // Loaded gift lists are complete and not fetched again, so the profiles that gain or lose the gift reload theirs
+  actions.reloadPeerSavedGifts({ peerId: global.currentUserId! });
+
+  if (currentGift.hostPeerId && currentGift.hostPeerId !== global.currentUserId) {
+    actions.reloadPeerSavedGifts({ peerId: currentGift.hostPeerId });
+  }
+});
+
+// The NFT item carries a copy of the gift, while the gift itself has the current rarity, value and host
+addActionHandler('loadWalletCollectibleGift', async (global, actions, payload): Promise<void> => {
+  const { collectibleAddress } = payload;
+
+  const gift = selectWalletCollectibleGift(global, collectibleAddress);
+  if (!gift) return;
+
+  const result = await callApi('fetchUniqueStarGift', { slug: gift.slug });
+  if (!result || 'error' in result) return;
+
+  global = getGlobal();
+
+  const currentGift = selectWalletCollectibleGift(global, collectibleAddress);
+  if (!currentGift) return;
+
+  // The server may have answered before taking a display change made meanwhile, and the user's choice is newer
+  const isHostChanged = currentGift.hostPeerId !== gift.hostPeerId;
+
+  global = updateWalletCollectibleGift(global, collectibleAddress, {
+    ...result,
+    hostPeerId: isHostChanged ? currentGift.hostPeerId : result.hostPeerId,
+  });
   setGlobal(global);
 });
 
@@ -1504,9 +1919,9 @@ addActionHandler('decryptWalletComment', async (global, actions, payload): Promi
   } = payload;
 
   const ownAddress = selectWalletAddress(global);
-  const transaction = global.wallet?.transactions?.find(({ id }) => id === transactionId)
+  const transaction = selectWalletTransactions(global)?.find(({ id }) => id === transactionId)
     || Object.values(global.wallet?.loadedTransactions || {}).find(({ id }) => id === transactionId);
-  if (!ownAddress || !transaction?.encryptedComment || transaction.peer.type === 'unsupported') return;
+  if (!ownAddress || !transaction?.encryptedComment || !('address' in transaction.peer)) return;
 
   // The comment is salted with the sender's address, which is ours for an outgoing transfer
   const saltAddress = transaction.isIncoming ? transaction.peer.address : ownAddress;
@@ -1571,18 +1986,48 @@ addActionHandler('dropWalletVaultSecrets', (global, actions, payload): ActionRet
   actions.clearPasscode({ shouldDropWalletKeys: true });
 });
 
-// Local records with a message hash stay on top until the server lists them or they expire
+// Local records stay on top until the server lists them or they expire
 function mergeLocalTransactions(
   current: ApiWalletTransaction[] | undefined, confirmed: ApiWalletTransaction[],
 ): ApiWalletTransaction[] {
   const now = getServerTime();
   const confirmedIds = new Set(confirmed.map(({ id }) => id));
 
-  const stillLocal = (current || []).filter(({ id, msgHash, timestamp }) => (
-    msgHash && timestamp > now - PENDING_TTL_SECONDS && !confirmedIds.has(id)
+  // A queued transfer expires as well, as its answer is lost if the tab running the worker closes. An answer that
+  // comes later brings the row back.
+  const stillLocal = (current || []).filter((item) => (
+    getIsLocalTransaction(item) && !confirmedIds.has(item.id)
+    && getLocalTransactionTime(item) > now - PENDING_TTL_SECONDS
   ));
 
   return stillLocal.concat(confirmed);
+}
+
+// For a transfer without an answer, the time starts when the app can tell if the transfer was sent. So the row is not
+// removed before it is shown as failed.
+function getLocalTransactionTime({ timestamp, bodyHashes, validUntil }: ApiWalletTransaction) {
+  return bodyHashes && validUntil !== undefined ? getUnansweredTransferExpiry(validUntil) : timestamp;
+}
+
+// After this time, a transfer without an answer cannot be executed if its seqno is still the same
+function getUnansweredTransferExpiry(validUntil: number) {
+  return validUntil + UNANSWERED_TRANSFER_EXPIRY_MARGIN;
+}
+
+// The same rule as in the iOS app: when the seqno is higher, this transfer or another one used it
+async function checkIsUnansweredTransferExpired(ownAddress: string, { seqno, validUntil }: ApiWalletTransaction) {
+  if (seqno === undefined || validUntil === undefined || getServerTime() <= getUnansweredTransferExpiry(validUntil)) {
+    return false;
+  }
+
+  const state = await callApi('fetchToncenterWalletState', ownAddress);
+
+  return Boolean(state && state.seqno <= seqno);
+}
+
+// A queued transfer has only its local id, and one the server took has its message hash
+function getIsLocalTransaction({ id, msgHash, localId }: ApiWalletTransaction) {
+  return Boolean(msgHash) || id === localId;
 }
 
 async function fetchSentTransaction(msgHash: string): Promise<ApiWalletTransaction | undefined> {
@@ -1612,8 +2057,25 @@ async function lookupSentTransaction(msgHash: string): Promise<ApiWalletTransact
 
 type LocalSecret = { words?: string[] } | { error: ExportSecretPhraseError };
 
+// The passcode confirms every signature, but the phrase on the device signs only when its check accepted it. A copy
+// left by a rotation on another device, or by one that never landed, would be refused, so the backup signs then.
+export async function readSigningSecret(
+  global: GlobalState, passcode: string, ownAddress: string,
+): Promise<LocalSecret> {
+  if (global.wallet?.hasLocalSecret !== true) {
+    const passcodeError = await verifyPasscodeWithLimit(passcode);
+
+    return passcodeError ? { error: passcodeError } : {};
+  }
+
+  const secret = await readLocalSecret(passcode, ownAddress);
+
+  // The phrase can be gone from the device since its check, and the phrase from the backup signs then
+  return 'error' in secret && secret.error === 'NO_LOCAL_SECRET' ? {} : secret;
+}
+
 // Decrypted here, where the passcode key lives, and handed to the worker for one operation
-export async function readLocalSecret(
+async function readLocalSecret(
   passcode: string, address: string,
 ): Promise<{ words: string[] } | { error: ExportSecretPhraseError }> {
   const passcodeError = await verifyPasscodeWithLimit(passcode);
@@ -1628,19 +2090,21 @@ export async function readLocalSecret(
 }
 
 async function replaceWalletWithSecrets({
-  ownAddress, words, savedAddress, shouldSaveCurrent, password,
+  ownAddress, words, savedAddress, shouldSaveCurrent, password, passcode,
 }: {
   ownAddress: string;
   words?: string[];
   savedAddress?: string;
   shouldSaveCurrent?: boolean;
   password?: string;
+  passcode?: string;
 }): Promise<ReplaceWalletResult & { isPhraseLost?: boolean }> {
-  if (shouldSaveCurrent) {
-    const error = await saveCurrentWallet(ownAddress, password);
+  // Checked before anything else changes
+  if (passcode !== undefined) {
+    const passcodeError = await verifyPasscodeWithLimit(passcode);
 
-    if (error) {
-      return { error };
+    if (passcodeError) {
+      return { error: passcodeError };
     }
   }
 
@@ -1654,6 +2118,14 @@ async function replaceWalletWithSecrets({
     }
 
     importedWords = decodeWords(secret);
+  }
+
+  if (shouldSaveCurrent) {
+    const error = await saveCurrentWallet(ownAddress, password);
+
+    if (error) {
+      return { error };
+    }
   }
 
   // Closing the sessions needs the old wallet's phrase, which the server no longer holds after the swap,
@@ -1783,9 +2255,10 @@ async function rotateWalletKey(
     ownAddress, words, newWords, pendingSeqno: inFlight?.seqno, pendingValidUntil: inFlight?.validUntil,
   });
 
-  const isSent = result && 'error' in result && result.isSent;
-
-  if ((!result || 'error' in result) && !isSent) {
+  // The old phrase is restored only when the server clearly refused the rotation. `undefined` means there was no
+  // answer (for example, the API restarted after a lock or a reconnect), and the rotation may still go through. If the
+  // new phrase were deleted then, nothing could sign for the wallet anymore.
+  if (result && 'error' in result && !result.isSent) {
     if (hadLocalSecret) {
       await encryptWordsIntoVault(words, ownAddress);
     } else {

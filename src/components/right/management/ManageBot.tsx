@@ -1,12 +1,9 @@
-import type { ChangeEvent } from 'react';
-import type { FC } from '../../../lib/teact/teact';
 import {
-  memo, useEffect, useMemo, useRef, useState,
+  memo, useEffect, useMemo, useState,
 } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
-import type { ApiUser } from '../../../api/types';
-import { ApiMediaFormat } from '../../../api/types';
+import type { ApiAvatarUpload, ApiPhoto, ApiUser } from '../../../api/types';
 import { ManagementProgress } from '../../../types';
 
 import {
@@ -14,6 +11,7 @@ import {
 } from '../../../global/helpers';
 import {
   selectBot,
+  selectPeerAvatarPhoto,
   selectTabState,
   selectUserFullInfo,
 } from '../../../global/selectors';
@@ -22,16 +20,14 @@ import renderText from '../../common/helpers/renderText';
 
 import useFlag from '../../../hooks/useFlag';
 import useHistoryBack from '../../../hooks/useHistoryBack';
+import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
-import useMedia from '../../../hooks/useMedia';
-import useOldLang from '../../../hooks/useOldLang';
 
 import Island, { IslandDescription } from '../../gili/layout/Island';
 import AvatarEditable from '../../ui/AvatarEditable';
 import FloatingActionButton from '../../ui/FloatingActionButton';
 import InputText from '../../ui/InputText';
 import ListItem from '../../ui/ListItem';
-import SelectAvatar from '../../ui/SelectAvatar';
 import TextArea from '../../ui/TextArea';
 
 import './Management.scss';
@@ -45,33 +41,34 @@ type OwnProps = {
 type StateProps = {
   userId?: string;
   user?: ApiUser;
+  currentAvatarPhoto?: ApiPhoto;
   currentBio?: string;
   progress?: ManagementProgress;
   maxBioLength: number;
 };
 
-const ERROR_NAME_MISSING = 'Please provide name';
+const ERROR_NAME_MISSING = 'BotNameRequired';
 
-const ManageBot: FC<OwnProps & StateProps> = ({
+const ManageBot = ({
   userId,
   user,
+  currentAvatarPhoto,
   progress,
   currentBio,
   isActive,
   maxBioLength,
   onClose,
-}) => {
+}: OwnProps & StateProps) => {
   const {
     setBotInfo,
     uploadProfilePhoto,
-    uploadContactProfilePhoto,
     startBotFatherConversation,
   } = getActions();
 
   const [isFieldTouched, markFieldTouched, unmarkProfileTouched] = useFlag(false);
   const [isAvatarTouched, markAvatarTouched, unmarkAvatarTouched] = useFlag(false);
   const [error, setError] = useState<string | undefined>();
-  const lang = useOldLang();
+  const lang = useLang();
 
   const username = useMemo(() => (user ? getMainUsername(user) : undefined), [user]);
 
@@ -80,14 +77,13 @@ const ManageBot: FC<OwnProps & StateProps> = ({
     onBack: onClose,
   });
 
-  const currentName = user ? getUserFirstOrLastName(user) : '';
+  const currentName = user ? getUserFirstOrLastName(lang, user) : '';
 
-  const [photo, setPhoto] = useState<File | undefined>();
+  const [photo, setPhoto] = useState<ApiAvatarUpload | undefined>();
   const [name, setName] = useState(currentName || '');
   const [bio, setBio] = useState(currentBio || '');
 
   const currentAvatarHash = user && getChatAvatarHash(user);
-  const currentAvatarBlobUrl = useMedia(currentAvatarHash, false, ApiMediaFormat.BlobUrl);
 
   useEffect(() => {
     unmarkProfileTouched();
@@ -101,7 +97,7 @@ const ManageBot: FC<OwnProps & StateProps> = ({
 
   useEffect(() => {
     setPhoto(undefined);
-  }, [currentAvatarBlobUrl]);
+  }, [currentAvatarHash]);
 
   useEffect(() => {
     if (progress === ManagementProgress.Complete) {
@@ -111,7 +107,7 @@ const ManageBot: FC<OwnProps & StateProps> = ({
     }
   }, [progress]);
 
-  const handleNameChange = useLastCallback((e: ChangeEvent<HTMLInputElement>) => {
+  const handleNameChange = useLastCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     setName(e.target.value);
     markFieldTouched();
 
@@ -120,12 +116,12 @@ const ManageBot: FC<OwnProps & StateProps> = ({
     }
   });
 
-  const handleBioChange = useLastCallback((e: ChangeEvent<HTMLTextAreaElement>) => {
+  const handleBioChange = useLastCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setBio(e.target.value);
     markFieldTouched();
   });
 
-  const handlePhotoChange = useLastCallback((newPhoto: File) => {
+  const handlePhotoChange = useLastCallback((newPhoto: ApiAvatarUpload) => {
     setPhoto(newPhoto);
     markAvatarTouched();
   });
@@ -149,8 +145,8 @@ const ManageBot: FC<OwnProps & StateProps> = ({
 
     if (photo) {
       uploadProfilePhoto({
-        file: photo,
-        ...(isAvatarTouched && { bot: user }),
+        photo,
+        bot: user,
       });
     }
   });
@@ -167,14 +163,6 @@ const ManageBot: FC<OwnProps & StateProps> = ({
     startBotFatherConversation({ param: username! });
   });
 
-  const inputRef = useRef<HTMLInputElement>();
-  const isSuggestRef = useRef(false);
-
-  const handleSelectAvatar = useLastCallback((file: File) => {
-    markAvatarTouched();
-    uploadContactProfilePhoto({ userId, file, isSuggest: isSuggestRef.current });
-  });
-
   if (!user) {
     return undefined;
   }
@@ -186,17 +174,18 @@ const ManageBot: FC<OwnProps & StateProps> = ({
       <div className="custom-scroll">
         <Island>
           <AvatarEditable
-            currentAvatarBlobUrl={currentAvatarBlobUrl}
+            currentAvatarHash={currentAvatarHash}
+            currentAvatarPhoto={currentAvatarPhoto}
             onChange={handlePhotoChange}
             title={lang('ChatSetPhotoOrVideo')}
-            disabled={isLoading}
+            isLoading={isLoading}
           />
           <InputText
             id="user-name"
             label={lang('PaymentCheckoutName')}
             onChange={handleNameChange}
             value={name}
-            error={error === ERROR_NAME_MISSING ? error : undefined}
+            error={error === ERROR_NAME_MISSING ? lang(ERROR_NAME_MISSING) : undefined}
             teactExperimentControlled
           />
           <TextArea
@@ -233,10 +222,6 @@ const ManageBot: FC<OwnProps & StateProps> = ({
         iconName="check"
         isLoading={isLoading}
       />
-      <SelectAvatar
-        onChange={handleSelectAvatar}
-        inputRef={inputRef}
-      />
     </div>
   );
 };
@@ -251,6 +236,7 @@ export default memo(withGlobal<OwnProps>(
     return {
       userId,
       user,
+      currentAvatarPhoto: selectPeerAvatarPhoto(global, userId),
       progress,
       currentBio: userFullInfo?.bio,
       maxBioLength,

@@ -8,9 +8,9 @@ import type {
 import { requestNextMutation } from '../../../lib/fasterdom/fasterdom';
 import { ARE_CALLS_SUPPORTED } from '../../../util/browser/windowEnvironment';
 import { copyTextToClipboard } from '../../../util/clipboard';
+import { isUserId } from '../../../util/entities/ids';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
 import { omit } from '../../../util/iteratees';
-import * as langProvider from '../../../util/oldLangProvider';
 import safePlay from '../../../util/safePlay';
 import { callApi } from '../../../api/gramjs';
 import { getMainUsername } from '../../helpers';
@@ -18,7 +18,7 @@ import {
   addActionHandler, getGlobal,
   setGlobal,
 } from '../../index';
-import { updateGroupCall } from '../../reducers/calls';
+import { removeGroupCall, updateGroupCall } from '../../reducers/calls';
 import { updateTabState } from '../../reducers/tabs';
 import {
   selectChat, selectChatFullInfo, selectIsCurrentUserFrozen,
@@ -99,6 +99,12 @@ async function fetchGroupCall<T extends GlobalState>(global: T, groupCall: Parti
   if (!result) return undefined;
 
   global = getGlobal();
+
+  if (result.groupCall.connectionState === 'discarded') {
+    global = removeGroupCall(global, groupCall.id!);
+    setGlobal(global);
+    return result.groupCall;
+  }
 
   const existingGroupCall = selectGroupCall(global, groupCall.id!);
 
@@ -197,21 +203,59 @@ addActionHandler('joinVoiceChatByLink', async (global, actions, payload): Promis
   const chat = await fetchChatByUsername(global, username);
 
   if (!chat) {
-    actions.showNotification({ message: langProvider.oldTranslate('NoUsernameFound'), tabId });
+    actions.showNotification({ message: {
+      key: 'NoUsernameFound',
+      options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+    }, tabId });
+    return;
+  }
+
+  actions.openChat({ id: chat.id, tabId });
+  if (isUserId(chat.id)) return;
+
+  global = getGlobal();
+  const full = await loadFullChat(global, actions, chat);
+  if (!full) return;
+
+  const { groupCall } = full;
+  if (!groupCall) {
+    actions.showNotification({ message: { key: 'GroupInviteBadLink' }, tabId });
     return;
   }
 
   global = getGlobal();
-  const full = await loadFullChat(global, actions, chat);
-
-  if (full?.groupCall) {
+  if (groupCall.id === global.groupCalls.activeGroupCallId || global.phoneCall) {
     actions.requestMasterAndJoinGroupCall({
-      id: full.groupCall.id,
-      accessHash: full.groupCall.accessHash,
+      id: groupCall.id,
+      accessHash: groupCall.accessHash,
       inviteHash,
       tabId,
     });
+    return;
   }
+
+  if (!ARE_CALLS_SUPPORTED) {
+    actions.showNotification({ message: { key: 'GroupCallsUnsupported' }, tabId });
+    return;
+  }
+
+  global = updateTabState(global, {
+    joinGroupCallModal: {
+      chatId: chat.id,
+      id: groupCall.id!,
+      accessHash: groupCall.accessHash!,
+      inviteHash,
+    },
+  }, tabId);
+  setGlobal(global);
+});
+
+addActionHandler('closeJoinGroupCallModal', (global, actions, payload): ActionReturnType => {
+  const { tabId = getCurrentTabId() } = payload || {};
+
+  return updateTabState(global, {
+    joinGroupCallModal: undefined,
+  }, tabId);
 });
 
 addActionHandler('requestMasterAndJoinGroupCall', (global, actions, payload): ActionReturnType => {
@@ -223,6 +267,8 @@ addActionHandler('requestMasterAndJoinGroupCall', (global, actions, payload): Ac
 });
 
 addActionHandler('requestMasterAndAcceptCall', (global, actions, payload): ActionReturnType => {
+  sounds?.incoming.pause();
+
   actions.requestMasterAndCallAction({
     action: 'acceptCall',
     payload: undefined,
@@ -237,7 +283,7 @@ addActionHandler('joinGroupCall', async (global, actions, payload): Promise<void
 
   if (!ARE_CALLS_SUPPORTED) {
     actions.showNotification({
-      message: 'Sorry, your browser doesn\'t support group calls',
+      message: { key: 'GroupCallsUnsupported' },
       tabId,
     });
     return;
@@ -254,10 +300,40 @@ addActionHandler('joinGroupCall', async (global, actions, payload): Promise<void
   global = getGlobal();
   void checkNavigatorUserMediaPermissions(global, actions, true, tabId);
 
-  const { groupCalls: { activeGroupCallId } } = global;
   let groupCall = id ? selectGroupCall(global, id) : selectChatGroupCall(global, chatId!);
 
-  if (groupCall && groupCall.id === activeGroupCallId) {
+  if (groupCall && groupCall.id === global.groupCalls.activeGroupCallId) {
+    actions.toggleGroupCallPanel({ tabId });
+    return;
+  }
+
+  const isInAnotherCall = Boolean(global.groupCalls.activeGroupCallId);
+
+  if (!groupCall && (!id || !accessHash) && chatId) {
+    const chat = selectChat(global, chatId);
+
+    if (!chat) return;
+
+    await loadFullChat(global, actions, chat);
+    global = getGlobal();
+    groupCall = selectChatGroupCall(global, chatId);
+  }
+
+  if (groupCall ? !groupCall.isLoaded || isInAnotherCall : id && accessHash) {
+    groupCall = await fetchGroupCall(global, groupCall || { id, accessHash });
+  }
+
+  if (!groupCall) return;
+
+  if (groupCall.connectionState === 'discarded') {
+    actions.showNotification({ message: { key: 'VoiceChatInactive' }, tabId });
+    return;
+  }
+
+  global = getGlobal();
+  const { activeGroupCallId } = global.groupCalls;
+
+  if (groupCall.id === activeGroupCallId) {
     actions.toggleGroupCallPanel({ tabId });
     return;
   }
@@ -272,29 +348,6 @@ addActionHandler('joinGroupCall', async (global, actions, payload): Promise<void
     return;
   }
 
-  if (groupCall && activeGroupCallId === groupCall.id) {
-    actions.toggleGroupCallPanel({ tabId });
-    return;
-  }
-
-  if (!groupCall && (!id || !accessHash) && chatId) {
-    const chat = selectChat(global, chatId);
-
-    if (!chat) return;
-
-    await loadFullChat(global, actions, chat);
-    global = getGlobal();
-    groupCall = selectChatGroupCall(global, chatId);
-  } else if (!groupCall && id && accessHash) {
-    groupCall = await fetchGroupCall(global, {
-      id,
-      accessHash,
-    });
-  }
-
-  if (!groupCall) return;
-
-  global = getGlobal();
   global = updateGroupCall(
     global,
     groupCall.id,
@@ -440,7 +493,10 @@ export function checkNavigatorUserMediaPermissions<T extends GlobalState>(
       .then((stream) => {
         if (stream.getVideoTracks().length === 0) {
           actions.showNotification({
-            message: langProvider.oldTranslate('Call.Camera.Error'),
+            message: {
+              key: 'CallCameraAccessNeeded',
+              options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+            },
             tabId,
           });
         } else {
@@ -450,7 +506,10 @@ export function checkNavigatorUserMediaPermissions<T extends GlobalState>(
       })
       .catch(() => {
         actions.showNotification({
-          message: langProvider.oldTranslate('Call.Camera.Error'),
+          message: {
+            key: 'CallCameraAccessNeeded',
+            options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+          },
           tabId,
         });
       });
@@ -466,7 +525,10 @@ function checkMicrophonePermission<T extends GlobalState>(
     .then((stream) => {
       if (stream.getAudioTracks().length === 0) {
         actions.showNotification({
-          message: langProvider.oldTranslate('RequestAcces.Error.HaveNotAccess.Call'),
+          message: {
+            key: 'CallMicrophoneAccessNeeded',
+            options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+          },
           tabId,
         });
       } else {
@@ -475,7 +537,10 @@ function checkMicrophonePermission<T extends GlobalState>(
     })
     .catch(() => {
       actions.showNotification({
-        message: langProvider.oldTranslate('RequestAcces.Error.HaveNotAccess.Call'),
+        message: {
+          key: 'CallMicrophoneAccessNeeded',
+          options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+        },
         tabId,
       });
     });

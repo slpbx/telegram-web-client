@@ -2,7 +2,7 @@ export {
   cancelWebTokenAuthorization, destroy, disconnect, downloadMedia, fetchCurrentUser, repairFileReference,
   abortChatRequests, abortRequestGroup,
   setForceHttpTransport, setShouldDebugExportedSenders, setAllowHttpTransport, requestChannelDifference,
-  handleCrmTelegramUpdate, setOpenedChannelIds,
+  handleCrmTelegramUpdate, setOpenedChannelIds, setLanguageCode,
 } from './client';
 
 export {
@@ -29,6 +29,7 @@ export * from './symbols';
 export * from './management';
 
 export * from './settings';
+export * from './push';
 
 export * from './twoFaSettings';
 

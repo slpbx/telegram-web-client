@@ -4,6 +4,14 @@ import {
 } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
+import type {
+  ApiKeyboardButton,
+  ApiMessage,
+  ApiPeer,
+  ApiUser,
+  KeyboardButtonGiftOffer,
+  KeyboardButtonNoForwardsRequest,
+} from '../../../api/types';
 import type { ApiMessageAction } from '../../../api/types/messageActions';
 import type {
   FocusDirection,
@@ -11,14 +19,7 @@ import type {
   ThreadId,
 } from '../../../types';
 import type { Signal } from '../../../util/signals';
-import {
-  type ApiKeyboardButton,
-  type ApiMessage,
-  type ApiPeer,
-  type KeyboardButtonGiftOffer,
-  type KeyboardButtonNoForwardsRequest,
-  MAIN_THREAD_ID,
-} from '../../../api/types';
+import { MAIN_THREAD_ID } from '../../../api/types';
 import { MediaViewerOrigin } from '../../../types';
 
 import { MESSAGE_APPEARANCE_DELAY, SERVICE_NOTIFICATIONS_USER_ID } from '../../../config';
@@ -74,6 +75,7 @@ import SuggestedPostApproval from './actions/SuggestedPostApproval';
 import SuggestedPostBalanceTooLow from './actions/SuggestedPostBalanceTooLow';
 import SuggestedPostRejected from './actions/SuggestedPostRejected';
 import WalletTonConnectRequest from './actions/WalletTonConnectRequest';
+import WallpaperPreview from './actions/WallpaperPreview';
 import ContextMenuContainer from './ContextMenuContainer';
 import InlineButtons from './InlineButtons';
 import Reactions from './reactions/Reactions';
@@ -96,6 +98,7 @@ type OwnProps = {
 };
 
 type StateProps = {
+  actionMessageBg: string;
   sender?: ApiPeer;
   currentUserId?: string;
   isInsideTopic?: boolean;
@@ -103,7 +106,6 @@ type StateProps = {
   focusDirection?: FocusDirection;
   noFocusHighlight?: boolean;
   replyMessage?: ApiMessage;
-  actionMessageBg?: string;
   isCurrentUserPremium?: boolean;
   isInSelectMode?: boolean;
   hasUnreadReaction?: boolean;
@@ -112,7 +114,7 @@ type StateProps = {
   scrollTargetPosition?: ScrollTargetPosition;
   isAccountFrozen?: boolean;
   noForwardsRequestExpirePeriod: number;
-  transferPeerName?: string;
+  transferPeer?: ApiUser;
   isTransferLoading?: boolean;
   shouldLoopStickers?: boolean;
 };
@@ -135,6 +137,7 @@ const WITH_LINK_BREAKS_ACTIONS = new Set<ApiMessageAction['type']>([
 const ActionMessage = ({
   message,
   threadId,
+  actionMessageBg,
   sender,
   currentUserId,
   appearanceOrder,
@@ -147,7 +150,6 @@ const ActionMessage = ({
   focusDirection,
   noFocusHighlight,
   replyMessage,
-  actionMessageBg,
   isCurrentUserPremium,
   isInSelectMode,
   hasUnreadReaction,
@@ -156,7 +158,7 @@ const ActionMessage = ({
   scrollTargetPosition,
   isAccountFrozen,
   noForwardsRequestExpirePeriod,
-  transferPeerName,
+  transferPeer,
   isTransferLoading,
   shouldLoopStickers,
   observeIntersectionForBottom,
@@ -191,7 +193,9 @@ const ActionMessage = ({
   const action = message.content.action!;
   const isLocal = isLocalMessageId(id);
 
-  const isTextHidden = HIDDEN_TEXT_ACTIONS.has(action.type);
+  const isTextHidden = HIDDEN_TEXT_ACTIONS.has(action.type)
+    || (action.type === 'setChatWallpaper' && !action.isSame
+      && Boolean(action.wallpaper?.document && !action.wallpaper.isPattern));
   const isSingleLine = SINGLE_LINE_ACTIONS.has(action.type);
   const withLinkBreaks = WITH_LINK_BREAKS_ACTIONS.has(action.type);
   const isFluidMultiline = IS_FLUID_BACKGROUND_SUPPORTED && !isSingleLine;
@@ -217,6 +221,7 @@ const ActionMessage = ({
   const shouldSkipRender = isInsideTopic && action.type === 'topicCreate';
 
   const lang = useLang();
+  const transferPeerName = getUserFullName(lang, transferPeer);
   const { isTouchScreen } = useAppLayout();
 
   const giftOfferInlineButtons: KeyboardButtonGiftOffer[][] = useMemo(() => [
@@ -301,7 +306,7 @@ const ActionMessage = ({
   });
 
   const {
-    isContextMenuOpen, contextMenuAnchor, isContextMenuAltKeyPressed,
+    isContextMenuOpen, contextMenuAnchor,
     handleBeforeContextMenu, handleContextMenu,
     handleContextMenuClose, handleContextMenuHide,
   } = useContextMenuHandlers(
@@ -507,6 +512,21 @@ const ActionMessage = ({
 
   const fullContent = useMemo(() => {
     switch (action.type) {
+      case 'setChatWallpaper': {
+        if (action.isSame || !action.wallpaper?.document || action.wallpaper.isPattern) return undefined;
+        return (
+          <div className={styles.contentBox}>
+            <WallpaperPreview
+              wallpaper={action.wallpaper}
+              observeIntersection={observeIntersectionForLoading}
+            />
+            <div className={styles.suggestedText}>
+              <ActionMessageText message={message} isInsideTopic={isInsideTopic} />
+            </div>
+          </div>
+        );
+      }
+
       case 'chatEditPhoto': {
         if (!action.photo) return undefined;
         return (
@@ -575,6 +595,7 @@ const ActionMessage = ({
         return (
           <GramTransfer
             action={action}
+            localMessageId={message.previousLocalId ?? (isLocal ? message.id : undefined)}
             peerName={message.chatId === SERVICE_NOTIFICATIONS_USER_ID ? lang('WalletUnknownUser') : transferPeerName}
             isOutgoing={message.isOutgoing}
             isSending={message.sendingState === 'messageSendingStatePending'}
@@ -662,7 +683,7 @@ const ActionMessage = ({
     }
   }, [
     action, message, observeIntersectionForLoading, sender, observeIntersectionForPlaying, shouldRenderGiftOfferButtons,
-    transferPeerName, isTransferLoading, shouldLoopStickers, lang,
+    transferPeerName, isTransferLoading, shouldLoopStickers, isLocal, lang, isInsideTopic,
   ]);
 
   if ((isInsideTopic && action.type === 'topicCreate') || action.type === 'phoneCall') {
@@ -748,7 +769,6 @@ const ActionMessage = ({
         <ContextMenuContainer
           isOpen={isContextMenuOpen}
           anchor={contextMenuAnchor}
-          isAltKeyPressed={isContextMenuAltKeyPressed}
           message={message}
           messageListType="thread"
           threadId={threadId}
@@ -816,8 +836,8 @@ export default memo(withGlobal<OwnProps>(
     const isTransfer = messageAction?.type === 'gramTransfer';
 
     // The service chat reports transfers from senders the server does not name
-    const transferPeerName = isTransfer && message.chatId !== SERVICE_NOTIFICATIONS_USER_ID
-      ? getUserFullName(selectUser(global, message.chatId))
+    const transferPeer = isTransfer && message.chatId !== SERVICE_NOTIFICATIONS_USER_ID
+      ? selectUser(global, message.chatId)
       : undefined;
     const isTransferLoading = isTransfer && tabState.loadingWalletTransactionId === messageAction.transactionId;
 
@@ -825,6 +845,7 @@ export default memo(withGlobal<OwnProps>(
     const shouldLoopStickers = isTransfer ? selectShouldLoopStickers(global) : undefined;
 
     return {
+      actionMessageBg: selectActionMessageBg(global, message.chatId),
       sender,
       currentUserId: global.currentUserId,
       isCurrentUserPremium,
@@ -834,14 +855,13 @@ export default memo(withGlobal<OwnProps>(
       isInsideTopic,
       replyMessage,
       isInSelectMode: selectIsInSelectMode(global),
-      actionMessageBg: selectActionMessageBg(global),
       hasUnreadReaction,
       hasUnreadPollVote,
       isResizingContainer,
       scrollTargetPosition,
       isAccountFrozen,
       noForwardsRequestExpirePeriod: global.appConfig.noForwardsRequestExpirePeriod,
-      transferPeerName,
+      transferPeer,
       isTransferLoading,
       shouldLoopStickers,
     };

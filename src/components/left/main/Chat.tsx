@@ -48,7 +48,7 @@ import { selectDraft, selectThreadLocalStateParam } from '../../../global/select
 import { IS_OPEN_IN_NEW_TAB_SUPPORTED } from '../../../util/browser/windowEnvironment';
 import buildClassName from '../../../util/buildClassName';
 import { CAN_ACCESS_SERVICE_NOTIFICATIONS, type DisplayedProperty } from '../../../util/crmchat';
-import { formatCountdown } from '../../../util/dates/oldDateFormat';
+import { formatCountdown } from '../../../util/dates/duration';
 import { isUserId } from '../../../util/entities/ids';
 import { getChatFolderIds } from '../../../util/folderManager';
 import { createLocationHash } from '../../../util/routing';

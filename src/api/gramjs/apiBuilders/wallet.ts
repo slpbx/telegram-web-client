@@ -1,13 +1,12 @@
 import { Api as GramJs } from '../../../lib/gramjs';
 
 import type {
-  ApiOnrampAvailability,
-  ApiOnrampLimits,
-  ApiOnrampProvider,
-  ApiOnrampQuote,
+  ApiMediaAreaCoordinates,
   ApiOnrampSession,
   ApiTonConnectRequest,
   ApiTonConnectSession,
+  ApiWalletCard,
+  ApiWalletCardSticker,
   ApiWalletCollectible,
   ApiWalletGaslessInfo,
   ApiWalletSentTransfer,
@@ -16,25 +15,32 @@ import type {
   ApiWalletTransactionPeer,
 } from '../../types';
 
-import { TON_CURRENCY_CODE } from '../../../config';
-import { toNonBounceableAddress } from '../../../lib/ton/address';
-import { toJSNumber } from '../../../util/numbers';
+import { toNonBounceableAddress, toRawAddress } from '../../../lib/ton/address';
+import { getBigIntAbs } from '../../../util/numbers';
 import { addWebDocumentToLocalDb } from '../helpers/localDb';
 import { serializeBytes } from '../helpers/misc';
+import { buildApiStarGift } from './gifts';
 import { buildApiWebDocument } from './messageContent';
 import { buildApiPeerId } from './peers';
+import { buildApiMediaAreaCoordinates } from './stories';
 
-const MODEL_TRAIT = 'Model';
 const FRAGMENT_NFT_HOST = 'nft.fragment.com';
+const MAX_PERCENT = 100;
 const FRAGMENT_URL = 'https://fragment.com';
 const FRAGMENT_METADATA_EXTENSION = '.json';
-const BACKDROP_TRAIT = 'Backdrop';
-// Fragment puts the item type in the first segment of its metadata and image paths
-const FRAGMENT_TYPES = ['gift', 'username', 'number'] as const;
+// Usernames and numbers come only from these Telegram collections: anyone can point an item's metadata at Fragment
+const FRAGMENT_COLLECTION_TYPES: Record<string, 'username' | 'number'> = {
+  '0:80d78a35f955a14b679faa887ff4cd5bfc0f43b4a4eea2a7e6927f3701b273c2': 'username',
+  '0:0e41dc1dc3c9067ed24248580e12b3359818d83dee0304fabcf80845eafafdb2': 'number',
+};
+const FRAGMENT_GIFT_URL = `https://${FRAGMENT_NFT_HOST}/gift/`;
 
 export function buildApiTonConnectSession(session: GramJs.TonConnectSession): ApiTonConnectSession {
-  if (session.manifest?.icon) {
-    addWebDocumentToLocalDb(session.manifest.icon);
+  // A document without the proxy would be downloaded straight from the dApp's host, which then sees the user's IP
+  const icon = session.manifest?.icon instanceof GramJs.WebDocument ? session.manifest.icon : undefined;
+
+  if (icon) {
+    addWebDocumentToLocalDb(icon);
   }
 
   return {
@@ -45,7 +51,7 @@ export function buildApiTonConnectSession(session: GramJs.TonConnectSession): Ap
     manifest: session.manifest && {
       url: session.manifest.url,
       name: session.manifest.name,
-      icon: buildApiWebDocument(session.manifest.icon),
+      icon: buildApiWebDocument(icon),
     },
     manifestError: session.manifestError,
     isPending: session.pending,
@@ -77,7 +83,7 @@ export function buildApiWalletStateResult(state: GramJs.TypeWalletState): ApiWal
     state: {
       address: toNonBounceableAddress(state.address),
       publicKey: serializeBytes(state.publicKey),
-      balance: { currency: TON_CURRENCY_CODE, amount: toJSNumber(state.balance) },
+      balance: state.balance,
       isBackupEnabled: state.backupEnabled,
       canExportPhrase: state.canExportPhrase,
       canEnableBackup: state.canEnableBackup,
@@ -88,6 +94,10 @@ export function buildApiWalletStateResult(state: GramJs.TypeWalletState): ApiWal
 export function buildApiWalletTransaction(transaction: GramJs.WalletTransaction): ApiWalletTransaction {
   // With the flag set, `comment` holds the base64 payload
   const isCommentEncrypted = transaction.commentEncrypted;
+  const peer = buildApiWalletTransactionPeer(transaction.peer);
+  // Telegram writes a service reference such as `Ref#qpK1nO11N` into the comment of a gift it moves. The native apps
+  // do not show it.
+  const comment = peer.type === 'telegramGift' ? undefined : transaction.comment;
 
   return {
     id: transaction.id,
@@ -95,12 +105,12 @@ export function buildApiWalletTransaction(transaction: GramJs.WalletTransaction)
     isFailed: transaction.failed,
     isGasless: transaction.gasless,
     isKeyChange: transaction.keyChange,
-    peer: buildApiWalletTransactionPeer(transaction.peer),
+    peer,
     // The server signs the amount by direction, but `ApiWalletTransaction` keeps it positive
-    amount: Math.abs(toJSNumber(transaction.amount)),
-    fee: toJSNumber(transaction.fee),
-    comment: isCommentEncrypted ? undefined : transaction.comment,
-    encryptedComment: isCommentEncrypted ? transaction.comment : undefined,
+    amount: getBigIntAbs(transaction.amount),
+    fee: transaction.fee,
+    comment: isCommentEncrypted ? undefined : comment,
+    encryptedComment: isCommentEncrypted ? comment : undefined,
     txHash: transaction.txHash,
     timestamp: transaction.date,
     collectible: transaction.nft && buildApiWalletCollectible(transaction.nft),
@@ -128,6 +138,19 @@ function buildApiWalletTransactionPeer(peer: GramJs.TypeWalletTransactionPeer): 
       domain: peer.domain,
       providerName: peer.providerName,
     };
+  }
+
+  if (peer instanceof GramJs.WalletTransactionPeerChannel) {
+    return {
+      type: 'channel',
+      channelId: buildApiPeerId(peer.channelId, 'channel'),
+      address: toNonBounceableAddress(peer.address),
+      domain: peer.domain,
+    };
+  }
+
+  if (peer instanceof GramJs.WalletTransactionPeerTelegramGift) {
+    return { type: 'telegramGift', isOwnProfile: peer.ownProfile };
   }
 
   return { type: 'unsupported' };
@@ -161,7 +184,7 @@ export function buildApiWalletGaslessInfo(info: GramJs.UpdateWalletGaslessInfo):
     isAvailable: info.available,
     left: info.left,
     resetAt: info.resetAt,
-    minAmount: toJSNumber(info.minAmount),
+    minAmount: info.minAmount,
   };
 }
 
@@ -178,7 +201,7 @@ export function buildApiWalletCollectible(item: GramJs.wallet.NftItem): ApiWalle
   if (imageSmall) addWebDocumentToLocalDb(imageSmall);
 
   const base = {
-    address,
+    address: buildNftAddressKey(address),
     name,
     description,
     attributes: attributes?.map(({ traitType, value }) => ({ traitType, value })),
@@ -187,27 +210,74 @@ export function buildApiWalletCollectible(item: GramJs.wallet.NftItem): ApiWalle
     // An item without a page of its own is sold from the Fragment home page
     fragmentUrl: buildFragmentUrl(contentUrl?.url) || FRAGMENT_URL,
   };
-  const type = getCollectibleType(contentUrl?.url, item.image?.url);
+  const gift = buildUniqueGiftFromNft(item);
+  const type = gift ? 'gift' : getCollectibleType(item);
 
-  if (type !== 'gift') {
-    return { ...base, type };
-  }
+  return type === 'gift' ? { ...base, type, gift } : { ...base, type };
+}
+
+// As in the iOS app, a malformed card is cleaned up: a repeated NFT keeps only its last sticker, and the background must
+// be one of the stickers
+export function buildApiWalletCard(card: GramJs.wallet.Card): ApiWalletCard {
+  const {
+    address, balance, stickers, bgNftItem,
+  } = card;
+
+  const builtStickers = stickers?.map(buildApiWalletCardSticker).filter(Boolean);
+  const uniqueStickers = builtStickers?.filter((sticker, i) => (
+    !builtStickers.slice(i + 1).some(({ address: nftAddress }) => nftAddress === sticker.address)
+  ));
+  const backgroundAddress = bgNftItem && buildNftAddressKey(bgNftItem.address);
 
   return {
-    ...base,
-    type,
-    model: attributes?.find(({ traitType }) => traitType === MODEL_TRAIT)?.value,
-    backdrop: attributes?.find(({ traitType }) => traitType === BACKDROP_TRAIT)?.value,
+    address: toNonBounceableAddress(address),
+    balance,
+    stickers: uniqueStickers,
+    backgroundAddress: uniqueStickers?.some(({ address: nftAddress }) => nftAddress === backgroundAddress)
+      ? backgroundAddress
+      : undefined,
   };
 }
 
-function getCollectibleType(metadataUrl?: string, imageUrl?: string): ApiWalletCollectible['type'] {
-  for (const url of [metadataUrl, imageUrl]) {
-    const type = url && FRAGMENT_TYPES.find((item) => url.startsWith(`https://${FRAGMENT_NFT_HOST}/${item}/`));
-    if (type) return type;
-  }
+// A sticker shows the model of a collectible gift, so an NFT of another kind has nothing to draw
+function buildApiWalletCardSticker({ coordinates, nft }: GramJs.wallet.CardSticker): ApiWalletCardSticker | undefined {
+  const gift = buildUniqueGiftFromNft(nft);
+  const area = buildApiMediaAreaCoordinates(coordinates);
+  if (!gift || !getIsValidStickerArea(area)) return undefined;
 
-  return 'other';
+  return {
+    address: buildNftAddressKey(nft.address),
+    coordinates: area,
+    gift,
+  };
+}
+
+function getIsValidStickerArea({
+  x, y, width, height, rotation, radius,
+}: ApiMediaAreaCoordinates) {
+  return [x, y, width, height, rotation].every(Number.isFinite)
+    && x >= 0 && x <= MAX_PERCENT && y >= 0 && y <= MAX_PERCENT
+    && width > 0 && width <= MAX_PERCENT && height > 0 && height <= MAX_PERCENT
+    && (radius === undefined || (Number.isFinite(radius) && radius >= 0));
+}
+
+// One NFT comes in different address forms from different lists, so every list keeps the raw form, as in the iOS app
+function buildNftAddressKey(address: string) {
+  return toRawAddress(address) ?? address;
+}
+
+function buildUniqueGiftFromNft(nft: GramJs.wallet.NftItem) {
+  const gift = nft.gift && buildApiStarGift(nft.gift);
+
+  return gift?.type === 'starGiftUnique' ? gift : undefined;
+}
+
+function getCollectibleType(item: GramJs.wallet.NftItem): ApiWalletCollectible['type'] {
+  const collectionAddress = item.collectionAddress && toRawAddress(item.collectionAddress);
+  const collectionType = collectionAddress && FRAGMENT_COLLECTION_TYPES[collectionAddress];
+  if (collectionType) return collectionType;
+
+  return [item.contentUrl?.url, item.image?.url].some((url) => url?.startsWith(FRAGMENT_GIFT_URL)) ? 'gift' : 'other';
 }
 
 // The item's page is at the metadata path (`nft.fragment.com/<path>.json`) on `fragment.com`
@@ -228,62 +298,11 @@ function buildFragmentUrl(metadataUrl?: string): string | undefined {
   }
 }
 
-export function buildApiOnrampProvider(provider: GramJs.OnrampProviderInfo): ApiOnrampProvider {
-  return {
-    id: provider.id,
-    name: provider.name,
-    cryptoCurrencies: provider.cryptoCurrencies,
-    hasBaseCurrencies: provider.supportsBaseCurrencies,
-    hasLimits: provider.supportsLimits,
-    hasQuote: provider.supportsQuote,
-  };
-}
-
 export function buildApiOnrampSession(session: GramJs.OnrampSession): ApiOnrampSession {
   return {
     provider: session.provider,
     sessionId: session.sessionId,
     url: session.url,
     expiresDate: session.expiresDate,
-  };
-}
-
-export function buildApiOnrampAvailability(availability: GramJs.OnrampAvailability): ApiOnrampAvailability {
-  return {
-    isAllowed: availability.allowed,
-    isBuyAllowed: availability.buyAllowed,
-    countryCode: availability.countryCode,
-    state: availability.state,
-    methods: availability.methods.map((method) => ({
-      paymentMethod: method.paymentMethod,
-      isAvailable: method.available,
-    })),
-  };
-}
-
-export function buildApiOnrampLimits(limits: GramJs.OnrampLimits): ApiOnrampLimits {
-  return {
-    baseCurrency: limits.baseCurrency,
-    baseMinAmount: limits.baseMinAmount,
-    baseMaxAmount: limits.baseMaxAmount,
-    cryptoMinAmount: limits.cryptoMinAmount,
-    cryptoMaxAmount: limits.cryptoMaxAmount,
-    paymentMethod: limits.paymentMethod,
-  };
-}
-
-export function buildApiOnrampQuote(quote: GramJs.OnrampQuote): ApiOnrampQuote {
-  return {
-    baseCurrency: quote.baseCurrency,
-    baseAmount: quote.baseAmount,
-    cryptoCurrency: quote.cryptoCurrency,
-    cryptoAmount: quote.cryptoAmount,
-    cryptoPrice: quote.cryptoPrice,
-    feeAmount: quote.feeAmount,
-    extraFeeAmount: quote.extraFeeAmount,
-    networkFeeAmount: quote.networkFeeAmount,
-    totalAmount: quote.totalAmount,
-    paymentMethod: quote.paymentMethod,
-    expiresDate: quote.expiresDate,
   };
 }

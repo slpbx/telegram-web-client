@@ -1,4 +1,3 @@
-import type { FC } from '../../lib/teact/teact';
 import { memo, useMemo } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
@@ -19,6 +18,7 @@ import {
 import {
   selectActiveDownloads,
   selectAllowedMessageActionsSlow, selectCanForwardMessage,
+  selectCanPostInMessageList,
   selectChatFullInfo, selectCurrentChat,
   selectCurrentMessageList,
   selectIsChatProtected,
@@ -28,12 +28,14 @@ import {
 } from '../../global/selectors';
 import { isUserId } from '../../util/entities/ids';
 import selectViewableMedia from './helpers/getViewableMedia';
+import { getMediaViewerMedia } from './helpers/ghostAnimation';
 
 import useAppLayout from '../../hooks/useAppLayout';
 import useFlag from '../../hooks/useFlag';
+import useKeyboardShortcutHint from '../../hooks/useKeyboardShortcutHint';
+import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useMediaWithLoadProgress from '../../hooks/useMediaWithLoadProgress';
-import useOldLang from '../../hooks/useOldLang';
 import useZoomChange from './hooks/useZoomChangeSignal';
 
 import DeleteProfilePhotoModal from '../common/DeleteProfilePhotoModal';
@@ -68,6 +70,7 @@ type StateProps = {
   canDelete?: boolean;
   canForward?: boolean;
   canReportMessage?: boolean;
+  canPost?: boolean;
   chat?: ApiChat;
   chatFullInfo?: ApiChatFullInfo;
   canUpdate?: boolean;
@@ -77,7 +80,7 @@ type StateProps = {
   viewableMedia?: ViewableMedia;
 };
 
-const MediaViewerActions: FC<OwnProps & StateProps> = ({
+const MediaViewerActions = ({
   item,
   mediaData,
   isVideo,
@@ -89,6 +92,7 @@ const MediaViewerActions: FC<OwnProps & StateProps> = ({
   canReportMessage,
   canDelete,
   canForward,
+  canPost,
   canUpdate,
   withAnimation,
   messageListType,
@@ -99,11 +103,7 @@ const MediaViewerActions: FC<OwnProps & StateProps> = ({
   onCloseMediaViewer,
   onBeforeDelete,
   onForward,
-}) => {
-  const [isDeleteModalOpen, openDeleteModal, closeDeleteModal] = useFlag(false);
-  const [getZoomChange, setZoomChange] = useZoomChange();
-  const { isMobile } = useAppLayout();
-
+}: OwnProps & StateProps) => {
   const {
     downloadMedia,
     cancelMediaDownload,
@@ -117,14 +117,20 @@ const MediaViewerActions: FC<OwnProps & StateProps> = ({
     requestMessageMediaEditor,
   } = getActions();
 
+  const lang = useLang();
+  const closeLabel = useKeyboardShortcutHint(lang('Close'), 'closeMediaViewer');
+  const [isDeleteModalOpen, openDeleteModal, closeDeleteModal] = useFlag(false);
+  const [getZoomChange, setZoomChange] = useZoomChange();
+  const { isMobile } = useAppLayout();
+
   const isMessage = item?.type === 'message';
   const message = item?.type === 'message' ? item.message : undefined;
 
-  const { canSendPhotos } = getAllowedAttachmentOptions(chat, chatFullInfo);
+  const { canSendPhotos, canSendVideos } = getAllowedAttachmentOptions(chat, chatFullInfo);
   const canEditViewedMedia = Boolean(
-    message && !message.isEphemeral && !isMobile && !isProtected && !isChatProtected
-    && message.chatId === chat?.id
-    && canSendPhotos
+    message && !message.isEphemeral && !message.isScheduled && !isMobile && !isProtected && !isChatProtected
+    && message.chatId === chat?.id && canPost
+    && (message.content.video ? canSendVideos : canSendPhotos)
     && canEditMediaInEditor(message),
   );
 
@@ -162,7 +168,12 @@ const MediaViewerActions: FC<OwnProps & StateProps> = ({
 
   const handleEditClick = useLastCallback(() => {
     if (!message) return;
-    requestMessageMediaEditor({ chatId: message.chatId, messageId: message.id });
+    const mediaEl = getMediaViewerMedia();
+    requestMessageMediaEditor({
+      chatId: message.chatId,
+      messageId: message.id,
+      videoTime: mediaEl instanceof HTMLVideoElement ? mediaEl.currentTime : undefined,
+    });
     if (!withAnimation) {
       closeMediaViewer();
       return;
@@ -198,21 +209,19 @@ const MediaViewerActions: FC<OwnProps & StateProps> = ({
     });
   });
 
-  const lang = useOldLang();
-
-  const MenuButton: FC<{ onTrigger: () => void; isOpen?: boolean }> = useMemo(() => {
-    return ({ onTrigger, isOpen }) => (
+  const MenuButton = useMemo(() => {
+    return ({ onTrigger, isOpen }: { onTrigger: () => void; isOpen?: boolean }) => (
       <Button
         round
         size="smaller"
         color="translucent"
         className={isOpen ? 'active' : undefined}
         onClick={onTrigger}
-        ariaLabel="More actions"
+        ariaLabel={lang('AriaLabelOpenMenu')}
         iconName="more"
       />
     );
-  }, []);
+  }, [lang]);
 
   function renderDeleteModal() {
     return (item?.type === 'avatar') ? (
@@ -302,7 +311,9 @@ const MediaViewerActions: FC<OwnProps & StateProps> = ({
         menuItems.push({
           icon: isDownloading ? 'close' : 'download',
           onClick: handleDownloadClick,
-          children: isDownloading ? `${Math.round(downloadProgress * 100)}% Downloading...` : 'Download',
+          children: isDownloading
+            ? lang('MediaViewDownloading', { count: lang.number(Math.round(downloadProgress * 100)) })
+            : lang('AccActionDownload'),
         });
       } else {
         menuItems.push({
@@ -318,7 +329,7 @@ const MediaViewerActions: FC<OwnProps & StateProps> = ({
       menuItems.push({
         icon: 'flag',
         onClick: onReport,
-        children: lang('ReportPeer.Report'),
+        children: lang('ReportPeerReport'),
       });
     }
 
@@ -326,7 +337,7 @@ const MediaViewerActions: FC<OwnProps & StateProps> = ({
       menuItems.push({
         icon: 'flag',
         onClick: handleReportMessage,
-        children: lang('ReportPeer.Report'),
+        children: lang('ReportPeerReport'),
       });
     }
 
@@ -334,7 +345,7 @@ const MediaViewerActions: FC<OwnProps & StateProps> = ({
       menuItems.push({
         icon: 'copy-media',
         onClick: handleUpdate,
-        children: lang('ProfilePhoto.SetMainPhoto'),
+        children: lang('ProfilePhotoSetMainPhoto'),
       });
     }
 
@@ -422,7 +433,7 @@ const MediaViewerActions: FC<OwnProps & StateProps> = ({
           round
           size="smaller"
           color="translucent-white"
-          ariaLabel={lang(isVideo ? 'PeerInfo.ReportProfileVideo' : 'PeerInfo.ReportProfilePhoto')}
+          ariaLabel={lang(isVideo ? 'PeerInfoReportProfileVideo' : 'PeerInfoReportProfilePhoto')}
           onClick={onReport}
           iconName="flag"
         />
@@ -432,7 +443,7 @@ const MediaViewerActions: FC<OwnProps & StateProps> = ({
           round
           size="smaller"
           color="translucent-white"
-          ariaLabel={lang('ReportPeer.Report')}
+          ariaLabel={lang('ReportPeerReport')}
           onClick={handleReportMessage}
           iconName="flag"
         />
@@ -442,7 +453,7 @@ const MediaViewerActions: FC<OwnProps & StateProps> = ({
           round
           size="smaller"
           color="translucent-white"
-          ariaLabel={lang('ProfilePhoto.SetMainPhoto')}
+          ariaLabel={lang('ProfilePhotoSetMainPhoto')}
           onClick={handleUpdate}
           iconName="copy-media"
         />
@@ -461,7 +472,7 @@ const MediaViewerActions: FC<OwnProps & StateProps> = ({
         round
         size="smaller"
         color="translucent-white"
-        ariaLabel={lang('Close')}
+        ariaLabel={closeLabel}
         onClick={onCloseMediaViewer}
         iconName="close"
       />
@@ -497,7 +508,10 @@ export default memo(withGlobal<OwnProps>(
     const canForward = message && selectCanForwardMessage(global, message);
     const canUpdate = canUpdateMedia && Boolean(avatarPhoto) && !isCurrentAvatar;
     const messageListType = currentMessageList?.type;
-    const viewableMedia = selectViewableMedia(global, origin, item);
+    const canPost = Boolean(currentMessageList && selectCanPostInMessageList(
+      global, currentMessageList.chatId, currentMessageList.threadId, currentMessageList.type,
+    ));
+    const viewableMedia = selectViewableMedia(global, item);
     const withAnimation = selectPerformanceSettingsValue(global, 'mediaViewerAnimations');
 
     return {
@@ -509,6 +523,7 @@ export default memo(withGlobal<OwnProps>(
       canDelete,
       canForward,
       canReportMessage: Boolean(message?.isEphemeral && !message.isOutgoing),
+      canPost,
       canUpdate,
       withAnimation,
       messageListType,

@@ -1,7 +1,6 @@
 import { useCallback, useRef } from '../lib/teact/teact';
 import { getActions } from '../global';
 
-import { IS_TEST } from '../config';
 import { IS_IOS } from '../util/browser/windowEnvironment';
 import useEffectOnce from './useEffectOnce';
 import useLastCallback from './useLastCallback';
@@ -50,12 +49,6 @@ let deferredPopstateOperations: HistoryOperationState[] = [];
 let isSafariGestureAnimation = false;
 let isHistoryInitialized = false;
 
-// Do not remove: used for history unit tests
-if (IS_TEST) {
-  (window as any).TEST_getHistoryState = () => historyState;
-  (window as any).TEST_getHistoryCursor = () => historyCursor;
-}
-
 function handleTouchStart(event: TouchEvent) {
   const x = event.touches[0].pageX;
 
@@ -84,7 +77,7 @@ function processStateOperations(stateOperations: HistoryOperationState[]) {
   stateOperations.forEach((op) => window.history[op.type](op.data, '', op.hash));
 }
 
-function deferHistoryOperation(historyOperation: HistoryOperation) {
+function deferHistoryOperation(_historyOperation: HistoryOperation) {
   // CRM owns browser navigation; the client only maintains its virtual history
 }
 

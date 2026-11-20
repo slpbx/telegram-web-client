@@ -53,6 +53,28 @@
   justify-content: space-between;
 }
 
+.settings-highlight {
+  border-radius: var(--border-radius-default);
+  animation: settings-highlight 1.6s ease-in-out 0.2s;
+
+  body.no-page-transitions & {
+    background-color: var(--color-primary-opacity);
+    animation: none;
+  }
+}
+
+@keyframes settings-highlight {
+  0%,
+  100% {
+    background-color: transparent;
+  }
+
+  15%,
+  70% {
+    background-color: var(--color-primary-opacity);
+  }
+}
+
 .settings-more-menu {
   .bubble {
     width: auto;
@@ -276,10 +298,6 @@
     }
   }
 
-  > .Checkbox, > .Radio {
-    padding-inline-start: 4.1875rem;
-  }
-
   &__current-value {
     margin-inline-start: auto;
     padding-inline-start: 0.5rem;
@@ -293,6 +311,12 @@
 .settings-language-transition {
   height: auto;
   margin-top: 1rem;
+}
+
+.settings-custom-language {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
 }
 
 .settings-picker {
@@ -370,6 +394,10 @@
 }
 
 .settings-quick-reaction {
+  .Radio.with-icon {
+    padding-inline-start: 0.75rem;
+  }
+
   .Radio-main .label {
     display: flex;
     align-items: center;
@@ -384,17 +412,11 @@
 .settings-dropdown-section {
   .DropdownList {
     position: relative;
-    padding: 0 0 0 3rem;
+    padding: 0 0 0 2.375rem;
 
     &--open {
       transform: translate(0, 0);
     }
-  }
-}
-
-.SettingsDefaultReaction {
-  .current-default-reaction {
-    margin-inline-end: 1.75rem;
   }
 }
 
