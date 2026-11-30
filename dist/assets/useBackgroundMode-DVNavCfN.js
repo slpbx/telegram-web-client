@@ -1,2 +1,0 @@
-import{C as e,H as t,b as n,v as r}from"./teact-B5TMha6E.js";function i(t){let n=e(t);return n.current=t,n}function a(e){let t=i(e);return r((...e)=>t.current?.(...e),[])}var[o,s]=t(document.visibilityState===`hidden`),c=o;document.addEventListener(`visibilitychange`,()=>{s(document.visibilityState===`hidden`)});function l(e,t,r=!1){let i=a(e),o=a(t);n(()=>{if(!r)return c()&&i(),c.subscribe(()=>{c()?i():o()})},[r,i,o])}function u(){return c()}export{i as a,a as i,u as n,l as r,c as t};
-//# sourceMappingURL=useBackgroundMode-DVNavCfN.js.map

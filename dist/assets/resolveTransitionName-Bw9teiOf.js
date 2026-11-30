@@ -1,0 +1,2 @@
+import"./teact-C9Xggs_D.js";import{O as e,R as t}from"./colors-BrYpHYGt.js";function n(n,r,i=!1,a=!1){return i||r===0?`none`:r===1?`slideFade`:n===`slideOptimized`?a?`slideOptimizedRtl`:`slideOptimized`:n===`slide`?a?`slideRtl`:`slide`:e?`slideFade`:t?`slideLayers`:`pushSlide`}export{n as t};
+//# sourceMappingURL=resolveTransitionName-Bw9teiOf.js.map

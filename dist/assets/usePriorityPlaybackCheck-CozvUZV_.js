@@ -1,2 +1,0 @@
-import{b as e,or as t}from"./teact-B5TMha6E.js";import{i as n}from"./useBackgroundMode-DVNavCfN.js";var r=t(),i=t(),a=0,o=(t,o,s=!1)=>{let c=n(t),l=n(o);e(()=>{if(!s)return a&&c(),r.addCallback(c),i.addCallback(l),()=>{i.removeCallback(l),r.removeCallback(c)}},[s,c,l])};function s(){return a>0}function c(){a++,a===1&&r.runCallbacks();let e=!1;function t(){e||(e=!0,a--,a||i.runCallbacks())}return t}export{s as n,o as r,c as t};
-//# sourceMappingURL=usePriorityPlaybackCheck-CozvUZV_.js.map
