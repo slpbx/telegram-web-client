@@ -26,6 +26,7 @@ import useManagePermissions from '../hooks/useManagePermissions';
 import PaidMessagePrice from '../../common/paidMessage/PaidMessagePrice';
 import PrivateChatInfo from '../../common/PrivateChatInfo';
 import Island, { IslandDescription, IslandTitle } from '../../gili/layout/Island';
+import Row, { RowDividerInset, RowIcon } from '../../gili/layout/Row';
 import Switch from '../../gili/primitives/Switch';
 import PermissionCheckboxList, { MEDIA_DROPDOWN_ROW_COUNT } from '../../main/PermissionCheckboxList';
 import FloatingActionButton from '../../ui/FloatingActionButton';
@@ -51,7 +52,6 @@ type StateProps = {
 };
 
 const ITEM_HEIGHT = 48;
-const BEFORE_ITEMS_COUNT = 2;
 
 function getLangKeyForBannedRightKey(key: keyof ApiChatBannedRights) {
   switch (key) {
@@ -186,26 +186,13 @@ const ManageGroupPermissions = ({
 
     const { defaultBannedRights } = chat;
 
-    return Object.keys(bannedRights).reduce((result, k) => {
-      const key = k as keyof ApiChatBannedRights;
-      if (
-        !bannedRights[key]
-        || (defaultBannedRights?.[key])
-        || key === 'sendInline' || key === 'viewMessages' || key === 'sendGames'
-      ) {
-        return result;
-      }
-
-      const langKey = getLangKeyForBannedRightKey(key);
-
-      if (!langKey) {
-        return result;
-      }
-
-      const translatedString = lang(langKey);
-
-      return `${result}${!result.length ? translatedString : `, ${translatedString}`}`;
-    }, '');
+    return (Object.keys(bannedRights) as (keyof ApiChatBannedRights)[])
+      .filter((key) => bannedRights[key] && !defaultBannedRights?.[key]
+        && key !== 'sendInline' && key !== 'viewMessages' && key !== 'sendGames')
+      .map(getLangKeyForBannedRightKey)
+      .filter(Boolean)
+      .map((langKey) => lang(langKey))
+      .join(', ');
   }, [chat, lang]);
 
   const handleChargeStarsForMessages = useLastCallback(() => {
@@ -223,8 +210,7 @@ const ManageGroupPermissions = ({
   return (
     <div
       className="Management with-shifted-dropdown"
-      style={`--shift-height: ${MEDIA_DROPDOWN_ROW_COUNT * ITEM_HEIGHT}px;`
-        + `--before-shift-height: ${BEFORE_ITEMS_COUNT * ITEM_HEIGHT}px;`}
+      style={`--shift-height: ${MEDIA_DROPDOWN_ROW_COUNT * ITEM_HEIGHT}px;`}
     >
       <div className="panel-content custom-scroll">
         <IslandTitle dir="auto">{lang('ChannelPermissionsHeader')}</IslandTitle>
@@ -246,13 +232,17 @@ const ManageGroupPermissions = ({
 
         {arePaidMessagesAvailable && (
           <Island>
-            <ListItem onClick={handleChargeStarsForMessages}>
-              <span>{lang('GroupMessagesChargePrice')}</span>
-              <Switch
-                id="charge_for_messages"
-                checked={Boolean(isPriceForMessagesOpen)}
-              />
-            </ListItem>
+            <Row
+              title={lang('GroupMessagesChargePrice')}
+              after={(
+                <Switch
+                  id="charge_for_messages"
+                  checked={Boolean(isPriceForMessagesOpen)}
+                />
+              )}
+              dividerInset={RowDividerInset.WideRegular}
+              onClick={handleChargeStarsForMessages}
+            />
           </Island>
         )}
         {arePaidMessagesAvailable && (
@@ -273,25 +263,23 @@ const ManageGroupPermissions = ({
         )}
 
         <Island>
-          <ListItem
-            icon="delete-user"
-            multiline
-            narrow
+          <Row
+            before={<RowIcon name="delete-user" />}
+            title={lang('ChannelBlockedUsers')}
+            subtitle={removedUsersCount}
+            dividerInset={RowDividerInset.IconCompact}
             onClick={handleRemovedUsersClick}
-          >
-            <span className="title">{lang('ChannelBlockedUsers')}</span>
-            <span className="subtitle">{removedUsersCount}</span>
-          </ListItem>
+          />
         </Island>
 
         <IslandTitle dir="auto">{lang('PrivacyExceptions')}</IslandTitle>
         <Island>
-          <ListItem
-            icon="add-user"
+          <Row
+            before={<RowIcon name="add-user" />}
+            title={lang('ChannelAddException')}
+            dividerInset={RowDividerInset.IconRegular}
             onClick={handleAddExceptionClick}
-          >
-            {lang('ChannelAddException')}
-          </ListItem>
+          />
 
           {exceptionMembers.map((member) => (
             <ListItem

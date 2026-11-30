@@ -64,6 +64,7 @@ import { processAndUpdateEntities, processMessageAndUpdateThreadInfo } from '../
 import {
   getDifference,
   init as initUpdatesManager,
+  processResponseUpdate,
   processUpdate,
   requestChannelDifference as requestChannelDifferenceFromUpdates,
   reset as resetUpdatesManager,
@@ -256,6 +257,7 @@ export async function invokeWithAccount<T extends GramJs.AnyRequest>(
       autoReconnect: false,
       connectionRetries: 1,
       requestRetries: 1,
+      noMediaPreconnect: true,
     },
   ) : client;
   const controller = new AbortController();
@@ -398,7 +400,7 @@ export async function invokeRequest<T extends GramJs.AnyRequest>(
     }
 
     if (!shouldIgnoreUpdates && isResponseUpdate(result)) {
-      processUpdate(result);
+      processResponseUpdate(result);
     }
 
     return shouldReturnTrue ? result && true : result;

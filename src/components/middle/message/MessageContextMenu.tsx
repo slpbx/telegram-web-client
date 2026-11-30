@@ -51,6 +51,7 @@ import NestedMenuItem from '../../ui/NestedMenuItem';
 import Skeleton from '../../ui/placeholder/Skeleton';
 import DeleteMenuItem from './DeleteMenuItem';
 import LastEditTimeMenuItem from './LastEditTimeMenuItem';
+import { prewarmReactionPicker } from './reactions/ReactionPicker.async';
 import ReactionSelector from './reactions/ReactionSelector';
 import ReadTimeMenuItem from './ReadTimeMenuItem';
 
@@ -89,6 +90,7 @@ type OwnProps = {
   canEdit?: boolean;
   canAppendTodoList?: boolean;
   canForward?: boolean;
+  canRepostToStory?: boolean;
   canFaveSticker?: boolean;
   canUnfaveSticker?: boolean;
   canCopy?: boolean;
@@ -125,6 +127,7 @@ type OwnProps = {
   onPin?: NoneToVoidFunction;
   onUnpin?: NoneToVoidFunction;
   onForward?: NoneToVoidFunction;
+  onRepostToStory?: NoneToVoidFunction;
   onDelete?: NoneToVoidFunction;
   onFaveSticker?: NoneToVoidFunction;
   onReport?: NoneToVoidFunction;
@@ -155,6 +158,7 @@ type OwnProps = {
   userFullName?: string;
   canGift?: boolean;
   canSendGram?: boolean;
+  canDeclineOnchainOffer?: boolean;
   noForwardsNotice?: string;
 };
 
@@ -194,6 +198,7 @@ const MessageContextMenu = ({
   canUnpin,
   canDelete,
   canForward,
+  canRepostToStory,
   canReport,
   canFaveSticker,
   canUnfaveSticker,
@@ -231,6 +236,7 @@ const MessageContextMenu = ({
   onPin,
   onUnpin,
   onForward,
+  onRepostToStory,
   onDelete,
   onFaveSticker,
   onReport,
@@ -261,11 +267,13 @@ const MessageContextMenu = ({
   userFullName,
   canGift,
   canSendGram,
+  canDeclineOnchainOffer,
   noForwardsNotice,
 }: OwnProps) => {
   const {
     showNotification, openStickerSet, openCustomEmojiSets, loadStickers, openGiftModal,
     openWalletTransferLink,
+    openGiftOnchainOfferDeclineModal,
   } = getActions();
   const menuRef = useRef<HTMLDivElement>();
   const scrollableRef = useRef<HTMLDivElement>();
@@ -322,6 +330,14 @@ const MessageContextMenu = ({
 
   const handleGiftClick = useLastCallback(() => {
     openGiftModal({ forUserId: message.chatId });
+    onClose();
+  });
+
+  const handleDeclineOnchainOfferClick = useLastCallback(() => {
+    const action = message.content.action;
+    if (action?.type !== 'starGiftOnchainOffer') return;
+
+    openGiftOnchainOfferDeclineModal({ messageId: message.id, gift: action.gift, amount: action.amount });
     onClose();
   });
 
@@ -409,6 +425,10 @@ const MessageContextMenu = ({
     return disableScrolling(scrollableRef.current, '.ReactionPicker');
   }, [isOpen]);
 
+  useEffect(() => {
+    if (isOpen && withReactions) prewarmReactionPicker();
+  }, [isOpen, withReactions]);
+
   const handleOpenMessageReactionPicker = useLastCallback((position: IAnchorPosition) => {
     onReactionPickerOpen!(position);
     onClose();
@@ -468,6 +488,11 @@ const MessageContextMenu = ({
                 : lang('ConversationContextMenuSendGiftTo', { user: userFullName })}
             </MenuItem>
           )}
+        {canDeclineOnchainOffer && (
+          <MenuItem icon="close" destructive onClick={handleDeclineOnchainOfferClick}>
+            {lang('GiftOnchainOfferDeclineTitle')}
+          </MenuItem>
+        )}
         {canSendGram && (
           <MenuItem icon="gram-outline" onClick={handleSendGramClick}>
             {lang('WalletSendMoney')}
@@ -597,6 +622,9 @@ const MessageContextMenu = ({
           </MenuItem>
         )}
         {canForward && <MenuItem icon="forward" onClick={onForward}>{lang('Forward')}</MenuItem>}
+        {canRepostToStory && (
+          <MenuItem icon="play-story" onClick={onRepostToStory}>{lang('StoryRepostToStory')}</MenuItem>
+        )}
         {canSelect && <MenuItem icon="select" onClick={onSelect}>{lang('CommonSelect')}</MenuItem>}
         {canReport && <MenuItem icon="flag" onClick={onReport}>{lang('ReportPeerReport')}</MenuItem>}
         {canDelete && (message.anchorMsgId ? (

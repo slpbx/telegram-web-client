@@ -1,6 +1,6 @@
 import type { ElementRef, TeactNode } from '../../lib/teact/teact';
 import {
-  getIsHeavyAnimating, memo, useMemo, useRef,
+  getIsHeavyAnimating, memo, useEffect, useMemo, useRef,
 } from '../../lib/teact/teact';
 import { getActions, getGlobal } from '../../global';
 
@@ -209,7 +209,18 @@ const MessageListContent = ({
   useResizeObserver(messagesContainerRef, handleContentResize);
 
   const getIsHeavyAnimating2 = getIsHeavyAnimating;
-  const getIsReady = useDerivedSignal(() => isReady && !getIsHeavyAnimating2(), [isReady, getIsHeavyAnimating2]);
+  const settledThreadKeyRef = useRef<string>();
+  const threadKey = `${chatId}_${threadId}`;
+  // Messages wait for heavy animations only until the thread first settles, so later ones do not re-run their effects
+  const getIsReady = useDerivedSignal(
+    () => isReady && (settledThreadKeyRef.current === threadKey || !getIsHeavyAnimating2()),
+    [isReady, getIsHeavyAnimating2, threadKey],
+  );
+
+  // Runs after layout effects, which can start a heavy animation in the same update that renders a new thread
+  useEffect(() => {
+    if (getIsReady()) settledThreadKeyRef.current = threadKey;
+  }, [getIsReady, threadKey]);
 
   const areDatesClickable = !isSavedDialog && !isSchedule;
   const isPrivate = isUserId(chatId);
@@ -358,6 +369,7 @@ const MessageListContent = ({
       return innerAcc + (isDocumentGroup(messageOrAlbum) ? messageOrAlbum.messages.length : 1);
     }, 0);
   }, 0);
+  // Without appearance animation, all items get `appearanceOrder` 0, so prepending history keeps their props stable
   let appearanceIndex = 0;
 
   function calculateSenderGroups(
@@ -391,7 +403,7 @@ const MessageListContent = ({
             observeIntersectionForLoading={observeIntersectionForLoading}
             observeIntersectionForPlaying={observeIntersectionForPlaying}
             memoFirstUnreadIdRef={memoFirstUnreadIdRef}
-            appearanceOrder={messageCountToAnimate - ++appearanceIndex}
+            appearanceOrder={noAppearanceAnimation ? 0 : messageCountToAnimate - ++appearanceIndex}
             isJustAdded={addedMessageIdSet?.has(message.id)}
             isLastInList={isLastInList}
             getIsMessageListReady={getIsReady}
@@ -430,7 +442,8 @@ const MessageListContent = ({
 
           return compact([
             message.id === memoUnreadDividerBeforeIdRef.current && unreadDivider,
-            message.paidMessageStars && !withUsers && renderPaidMessageAction(message, album),
+            message.paidMessageStars && !withUsers && message.sendingState !== 'messageSendingStateFailed'
+            && renderPaidMessageAction(message, album),
             message.suggestedPostInfo && renderSuggestedPostInfoAction(message),
             <Message
               key={key}
@@ -449,7 +462,7 @@ const MessageListContent = ({
               messageListType={type}
               noComments={shouldHideComments}
               noReplies={!shouldHideComments || threadId !== MAIN_THREAD_ID || type === 'scheduled'}
-              appearanceOrder={messageCountToAnimate - ++appearanceIndex}
+              appearanceOrder={noAppearanceAnimation ? 0 : messageCountToAnimate - ++appearanceIndex}
               isJustAdded={isJustAdded}
               isThreadTop={isThreadTopMessage}
               isFirstInGroup={position.isFirstInGroup}
@@ -535,7 +548,7 @@ const MessageListContent = ({
           ? lastItem.messages[lastItem.messages.length - 1]
           : lastItem;
       const lastMessageId = getMessageOriginalId(lastMessage);
-      const lastAppearanceOrder = messageCountToAnimate - appearanceIndex;
+      const lastAppearanceOrder = noAppearanceAnimation ? 0 : messageCountToAnimate - appearanceIndex;
 
       const isOwn = isOwnMessage(lastMessage);
 
@@ -548,7 +561,8 @@ const MessageListContent = ({
       const shouldShowGuestAvatar = isPrivate && !withUsers && Boolean(lastMessage.guestChatViaId);
       if (!withUsers && !shouldShowGuestAvatar) return senderGroupElements;
 
-      const key = `${firstMessageId}-${lastMessageId}`;
+      // Keyed by the first message only, so appending a message updates the group instead of remounting it
+      const key = `group-${firstMessageId}`;
       const id = (firstMessageId === lastMessageId) ? `message-group-${firstMessageId}`
         : `message-group-${firstMessageId}-${lastMessageId}`;
 
@@ -584,7 +598,7 @@ const MessageListContent = ({
         onMouseDown={preventMessageInputBlur}
         onClick={areDatesClickable ? () => openHistoryCalendar({ selectedAt: dateGroup.datetime }) : undefined}
       >
-        <span dir="auto">
+        <span className="sticky-date-text" dir="auto">
           {isSchedule && dateGroup.originalDate === SCHEDULED_WHEN_ONLINE && (
             lang('MessageScheduledUntilOnline')
           )}

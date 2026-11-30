@@ -19,6 +19,7 @@ import { isGraph } from './helpers/isGraph';
 import useForceUpdate from '../../../hooks/useForceUpdate';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
+import useStatisticsCharts from './hooks/useStatisticsCharts';
 
 import Island, { IslandTitle } from '../../gili/layout/Island';
 import InfiniteScroll from '../../ui/InfiniteScroll';
@@ -58,6 +59,7 @@ function MessageStatistics({
   const [isReady, setIsReady] = useState(false);
   const loadedChartsRef = useRef<Set<string>>(new Set());
   const errorChartsRef = useRef<Set<string>>(new Set());
+  const { addChart, destroyCharts } = useStatisticsCharts();
 
   const { loadMessageStatistics, loadMessagePublicForwards, loadStatisticsAsyncGraph } = getActions();
   const forceUpdate = useForceUpdate();
@@ -75,6 +77,13 @@ function MessageStatistics({
       setIsReady(false);
     }
   }, [isActive, messageId]);
+
+  // Unsetting `isReady` replaces the chart container with `Loading`, and the charts are created again
+  useEffect(() => {
+    if (!isReady) return undefined;
+
+    return destroyCharts;
+  }, [isReady, destroyCharts]);
 
   // Load async graphs
   useEffect(() => {
@@ -128,15 +137,17 @@ function MessageStatistics({
         }
 
         const { zoomToken } = graph;
+        const title = lang(GRAPH_TITLES[name]);
 
-        new LovelyChart(containerRef.current!.children[index] as HTMLElement, {
+        addChart(new LovelyChart(containerRef.current!.children[index] as HTMLElement, {
           ...graph,
-          title: lang(GRAPH_TITLES[name]),
+          title,
+          ariaLabel: title,
           onZoom: zoomToken
             ? (x: number) => callApi('fetchStatisticsAsyncGraph', { token: zoomToken, x, dcId })
             : undefined,
           zoomOutLabel: zoomToken ? lang('GraphZoomOut') : undefined,
-        });
+        }));
 
         loadedChartsRef.current.add(name);
       });
@@ -144,7 +155,7 @@ function MessageStatistics({
       forceUpdate();
     })();
   }, [
-    isReady, statistics, lang, chatId, messageId, loadStatisticsAsyncGraph, dcId, forceUpdate,
+    isReady, statistics, lang, chatId, messageId, loadStatisticsAsyncGraph, dcId, forceUpdate, addChart,
   ]);
 
   const handleLoadMore = useLastCallback(({ direction }: { direction: LoadMoreDirection }) => {

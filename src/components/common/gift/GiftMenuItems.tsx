@@ -1,15 +1,21 @@
-import { memo, useMemo } from '../../../lib/teact/teact';
+import { memo, useCallback, useMemo } from '../../../lib/teact/teact';
 import { getActions } from '../../../global';
 
 import type {
   ApiEmojiStatusCollectible, ApiEmojiStatusType, ApiSavedStarGift, ApiStarGift,
 } from '../../../api/types';
+import type { GlobalState } from '../../../global/types';
 
-import { DEFAULT_STATUS_ICON_ID, STARS_CURRENCY_CODE, TME_LINK_PREFIX } from '../../../config';
+import { DEFAULT_STATUS_ICON_ID, TME_LINK_PREFIX } from '../../../config';
+import { getIsOnchainGiftLot } from '../../../global/helpers/wallet';
+import {
+  selectCanOfferOnchainGift, selectGiftOnchainSaleStatus, selectIsWalletGift,
+} from '../../../global/selectors';
 import { copyTextToClipboard } from '../../../util/clipboard';
 import { formatCalendarDate, secondsToDate } from '../../../util/localization/dateFormat';
 import { getServerTime } from '../../../util/serverTime';
 
+import useSelector from '../../../hooks/data/useSelector';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 
@@ -41,8 +47,8 @@ const GiftMenuItems = ({
     setEmojiStatus,
     toggleSavedGiftPinned,
     changeGiftVisibility,
-    updateStarGiftPrice,
-    closeGiftInfoModal,
+    unlistGift,
+    openGiftOnchainOfferModal,
   } = getActions();
 
   const lang = useLang();
@@ -50,6 +56,15 @@ const GiftMenuItems = ({
   const isSavedGift = typeGift && 'gift' in typeGift;
   const savedGift = isSavedGift ? typeGift : undefined;
   const gift = isSavedGift ? typeGift.gift : typeGift;
+
+  const isWalletGiftSelector = useCallback((global: GlobalState) => selectIsWalletGift(global, gift), [gift]);
+  const isWalletGift = useSelector(isWalletGiftSelector);
+  const onchainSaleStatusSelector = useCallback(
+    (global: GlobalState) => selectGiftOnchainSaleStatus(global, gift), [gift],
+  );
+  const onchainSaleStatus = useSelector(onchainSaleStatusSelector);
+  const canOfferSelector = useCallback((global: GlobalState) => selectCanOfferOnchainGift(global, gift), [gift]);
+  const canOffer = useSelector(canOfferSelector);
 
   const starGiftUniqueSlug = gift?.type === 'starGiftUnique' ? gift.slug : undefined;
   const starGiftUniqueLink = useMemo(() => {
@@ -71,7 +86,14 @@ const GiftMenuItems = ({
   const canWear = userCollectibleStatus && !canTakeOff;
   const giftResalePrice = isGiftUnique ? gift.resellPrice : undefined;
 
-  const hasPinOptions = canManage && savedGift && !savedGift.isUnsaved && isGiftUnique;
+  const hasPinOptions = canManage && savedGift?.inputGift && !savedGift.isUnsaved && isGiftUnique;
+  // A lot of the on-chain market, which the Android app reprices and unlists through the wallet
+  const isOnchainLot = onchainSaleStatus === 'available' && isGiftUnique && getIsOnchainGiftLot(gift);
+
+  const handleOffer = useLastCallback(() => {
+    if (gift.type !== 'starGiftUnique') return;
+    openGiftOnchainOfferModal({ gift });
+  });
 
   const handleTriggerVisibility = useLastCallback(() => {
     const { inputGift, isUnsaved } = savedGift!;
@@ -126,22 +148,14 @@ const GiftMenuItems = ({
       });
       return;
     }
+
     openGiftResalePriceComposerModal({ peerId, gift: savedGift });
   });
 
   const handleUnsell = useLastCallback(() => {
-    if (!savedGift || savedGift.gift.type !== 'starGiftUnique' || !savedGift.inputGift) return;
-    closeGiftInfoModal();
-    updateStarGiftPrice({ gift: savedGift.inputGift, price: {
-      currency: STARS_CURRENCY_CODE, amount: 0, nanos: 0,
-    } });
-    showNotification({
-      icon: 'unlist-outline',
-      message: {
-        key: 'NotificationGiftIsUnlist',
-        variables: { gift: lang('GiftUnique', { title: savedGift.gift.title, number: savedGift.gift.number }) },
-      },
-    });
+    if (!savedGift) return;
+
+    unlistGift({ gift: savedGift });
   });
 
   const handleWear = useLastCallback(() => {
@@ -174,7 +188,12 @@ const GiftMenuItems = ({
       <MenuItem icon="forward" onClick={handleLinkShare}>
         {lang('Share')}
       </MenuItem>
-      {canManage && isGiftUnique && (
+      {canOffer && (
+        <MenuItem icon="cash-circle" onClick={handleOffer}>
+          {lang('GiftOnchainOfferMenu')}
+        </MenuItem>
+      )}
+      {canManage && isGiftUnique && (!isWalletGift || !giftResalePrice) && (
         <MenuItem icon="diamond" onClick={handleTransfer}>
           {lang('GiftInfoTransfer')}
         </MenuItem>
@@ -184,12 +203,17 @@ const GiftMenuItems = ({
           {lang('Sell')}
         </MenuItem>
       )}
+      {canManage && isOnchainLot && (
+        <MenuItem icon="edit" onClick={handleSell}>
+          {lang('GiftWalletChangePriceTitle')}
+        </MenuItem>
+      )}
       {canManage && isGiftUnique && Boolean(giftResalePrice) && (
         <MenuItem icon="unlist-outline" onClick={handleUnsell}>
           {lang('GiftInfoUnlist')}
         </MenuItem>
       )}
-      {canManage && savedGift && (
+      {canManage && savedGift?.inputGift && (
         <MenuItem icon={savedGift.isUnsaved ? 'eye-outline' : 'eye-crossed-outline'} onClick={handleTriggerVisibility}>
           {lang(savedGift.isUnsaved ? 'GiftActionShow' : 'GiftActionHide')}
         </MenuItem>

@@ -46,6 +46,7 @@ import {
   isOwnMessage,
   isUserRightBanned,
 } from '../../../global/helpers';
+import { getMessageReplyInfo } from '../../../global/helpers/replies';
 import {
   selectActiveDownloads,
   selectAlbumMessageIdToEdit,
@@ -54,6 +55,7 @@ import {
   selectCanForwardMessage,
   selectCanGift,
   selectCanPlayAnimatedEmojis,
+  selectCanRepostMessageToStory,
   selectCanScheduleUntilOnline,
   selectCanSendMoneyToUser,
   selectCanTranslateMessage,
@@ -73,6 +75,7 @@ import {
   selectRequestedChatTranslationTone,
   selectRequestedMessageTranslationLanguage,
   selectStickerSet,
+  selectTabState,
   selectTopic,
   selectUser,
   selectUserFullInfo,
@@ -86,6 +89,8 @@ import { copyTextToClipboard } from '../../../util/clipboard';
 import { isUserId } from '../../../util/entities/ids';
 import { getTranslationCacheKey, parseTranslationCacheKey } from '../../../util/keys/translationKey';
 import { MEMO_EMPTY_ARRAY } from '../../../util/memo';
+import { getServerTime } from '../../../util/serverTime';
+import { getStarGiftOnchainOfferStatus } from '../../common/helpers/gifts';
 import { getSelectionAsFormattedText } from './helpers/getSelectionAsFormattedText';
 import { getSelectionAsRichQuote } from './helpers/getSelectionAsRichQuote';
 import { isSelectionRangeInsideMessage } from './helpers/isSelectionRangeInsideMessage';
@@ -105,6 +110,7 @@ export type OwnProps = {
   isOpen: boolean;
   message: ApiMessage;
   album?: IAlbum;
+  albumTargetMessage?: ApiMessage;
   anchor: IAnchorPosition;
   targetHref?: string;
   messageListType: MessageListType;
@@ -139,6 +145,7 @@ type StateProps = {
   canEdit?: boolean;
   canAppendTodoList?: boolean;
   canForward?: boolean;
+  canRepostToStory?: boolean;
   canFaveSticker?: boolean;
   canUnfaveSticker?: boolean;
   canCopy?: boolean;
@@ -174,6 +181,7 @@ type StateProps = {
   user?: ApiUser;
   canGift?: boolean;
   canSendGram?: boolean;
+  canDeclineOnchainOffer?: boolean;
   savedDialogId?: string;
   noForwardsMyEnabled?: boolean;
   noForwardsPeerEnabled?: boolean;
@@ -194,6 +202,7 @@ const ContextMenuContainer = ({
   messageListType,
   message,
   album,
+  albumTargetMessage,
   poll,
   webPage,
   story,
@@ -219,6 +228,7 @@ const ContextMenuContainer = ({
   isPrivate,
   isCurrentUserPremium,
   canForward,
+  canRepostToStory,
   canBuyPremium,
   canFaveSticker,
   canUnfaveSticker,
@@ -250,6 +260,7 @@ const ContextMenuContainer = ({
   user,
   canGift,
   canSendGram,
+  canDeclineOnchainOffer,
   className,
   savedDialogId,
   noForwardsMyEnabled,
@@ -303,6 +314,7 @@ const ContextMenuContainer = ({
     loadRichMessage,
     loadSavedMusicIds,
     toggleMusicInProfile,
+    openMessageStoryPublisher,
   } = getActions();
 
   const lang = useLang();
@@ -603,6 +615,12 @@ const ContextMenuContainer = ({
     closeMenu();
   });
 
+  const handleRepostToStory = useLastCallback(() => {
+    closeMenu();
+    const repostMessage = albumTargetMessage ?? message;
+    openMessageStoryPublisher({ chatId: repostMessage.chatId, messageId: repostMessage.id });
+  });
+
   const handleForward = useLastCallback(() => {
     closeMenu();
     if (album?.messages) {
@@ -847,6 +865,7 @@ const ContextMenuContainer = ({
         canEdit={canEdit}
         canAppendTodoList={canAppendTodoList}
         canForward={canForward}
+        canRepostToStory={canRepostToStory}
         canFaveSticker={canFaveSticker}
         canUnfaveSticker={canUnfaveSticker}
         canCopy={canCopy}
@@ -884,6 +903,7 @@ const ContextMenuContainer = ({
         onPin={handlePin}
         onUnpin={handleUnpin}
         onForward={handleForward}
+        onRepostToStory={handleRepostToStory}
         onDelete={handleDelete}
         onReport={handleReport}
         onFaveSticker={handleFaveSticker}
@@ -913,6 +933,7 @@ const ContextMenuContainer = ({
         userFullName={userFullName}
         canGift={canGift}
         canSendGram={canSendGram}
+        canDeclineOnchainOffer={canDeclineOnchainOffer}
         noForwardsNotice={noForwardsNotice}
       />
       <PinMessageModal
@@ -934,7 +955,9 @@ const ContextMenuContainer = ({
 };
 
 export default memo(withGlobal<OwnProps>(
-  (global, { message, messageListType, detectedLanguage, threadId }): Complete<StateProps> => {
+  (global, {
+    message, albumTargetMessage, messageListType, detectedLanguage, threadId,
+  }): Complete<StateProps> => {
     const { defaultTags, topReactions, availableReactions } = global.reactions;
 
     const activeDownloads = selectActiveDownloads(global);
@@ -1057,6 +1080,12 @@ export default memo(withGlobal<OwnProps>(
     const canSendGram = message.content.action?.type === 'gramTransfer'
       && selectCanSendMoneyToUser(global, message.chatId);
 
+    const action = message.content.action;
+    const canDeclineOnchainOffer = action?.type === 'starGiftOnchainOffer' && !action.isBuyer
+      && !getMessageReplyInfo(message)
+      && getStarGiftOnchainOfferStatus(action, getServerTime()) === 'active'
+      && !selectTabState(global).busyOnchainOfferMessages?.[message.id];
+
     const savedDialogId = selectSavedDialogIdFromMessage(global, message);
     const todoItemsMax = global.appConfig.todoItemsMax;
     const canAppendTodoList = message.content.todo?.todo.othersCanAppend
@@ -1080,6 +1109,7 @@ export default memo(withGlobal<OwnProps>(
       canEdit: !message.isEphemeral && !isPinned && canEdit,
       canAppendTodoList: !message.isEphemeral && canAppendTodoList,
       canForward: !isScheduled && canForward,
+      canRepostToStory: selectCanRepostMessageToStory(global, albumTargetMessage ?? message),
       canFaveSticker: !message.isEphemeral && !isScheduled && canFaveSticker,
       canUnfaveSticker: !message.isEphemeral && !isScheduled && canUnfaveSticker,
       canCopy: (canCopyNumber || (!isProtected && canCopy)),
@@ -1122,6 +1152,7 @@ export default memo(withGlobal<OwnProps>(
       user,
       canGift: !message.isEphemeral && canGift,
       canSendGram,
+      canDeclineOnchainOffer,
       savedDialogId,
       webPage,
       noForwardsMyEnabled: userFullInfo?.noForwardsMyEnabled,

@@ -1,11 +1,11 @@
-import { memo } from '../../lib/teact/teact';
+import { memo, useState } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
 import type {
   ApiDimensions, ApiMessage, ApiPageCaption, ApiSponsoredMessage,
 } from '../../api/types';
-import type { MediaViewerOrigin, ThreadId } from '../../types';
-import type { MediaViewerItem, ViewableMedia } from './helpers/getViewableMedia';
+import type { MediaViewerMedia, MediaViewerOrigin, ThreadId } from '../../types';
+import type { MediaViewerItem } from './helpers/getViewableMedia';
 
 import { MEDIA_TIMESTAMP_SAVE_MINIMUM_DURATION } from '../../config';
 import { isRichMediaMessage } from '../../global/helpers';
@@ -49,7 +49,8 @@ type OwnProps = {
 };
 
 type StateProps = {
-  viewableMedia?: ViewableMedia;
+  media?: MediaViewerMedia;
+  caption?: ApiPageCaption;
   textMessage?: ApiMessage | ApiSponsoredMessage;
   origin?: MediaViewerOrigin;
   isProtected?: boolean;
@@ -68,7 +69,8 @@ const PLAYBACK_SAVE_INTERVAL = 1000;
 
 const MediaViewerContent = ({
   item,
-  viewableMedia,
+  media,
+  caption,
   isActive,
   textMessage,
   origin,
@@ -93,7 +95,6 @@ const MediaViewerContent = ({
 
   const isAvatar = item.type === 'avatar';
   const isSponsoredMessage = item.type === 'sponsoredMessage';
-  const { media, caption } = viewableMedia || {};
 
   const {
     isVideo,
@@ -111,12 +112,17 @@ const MediaViewerContent = ({
 
   const [, toggleControls] = useControlsSignal();
   const [getCurrentTime] = useCurrentTimeSignal();
+  const [loadedVideoSize, setLoadedVideoSize] = useState<{ mediaId?: string; size: ApiDimensions }>();
 
   const isOpen = Boolean(media);
   const { isMobile } = useAppLayout();
 
   const toggleControlsOnMove = useLastCallback(() => {
     toggleControls(true);
+  });
+
+  const handleVideoSizeLoad = useLastCallback((size: ApiDimensions) => {
+    if (media) setLoadedVideoSize({ mediaId: media.id, size });
   });
 
   const updatePlaybackTimestamp = useThrottledCallback(() => {
@@ -194,7 +200,8 @@ const MediaViewerContent = ({
   );
   const buttonText = textMessage && 'buttonText' in textMessage ? textMessage.buttonText : undefined;
   const hasFooter = Boolean(textParts || captionParts);
-  const posterSize = calculateMediaViewerDimensions(dimensions!, hasFooter, isVideo);
+  const mediaDimensions = loadedVideoSize && loadedVideoSize.mediaId === media.id ? loadedVideoSize.size : dimensions;
+  const posterSize = calculateMediaViewerDimensions(mediaDimensions!, hasFooter, isVideo);
   const isForceMobileVersion = isMobile || shouldForceMobileVersion(posterSize);
 
   return (
@@ -236,6 +243,7 @@ const MediaViewerContent = ({
           isSponsoredMessage={isSponsoredMessage}
           handleSponsoredClick={handleSponsoredClick}
           timestamp={timestamp}
+          onVideoSizeLoad={handleVideoSizeLoad}
         />
       ))}
       {(textParts || captionParts) && (
@@ -270,7 +278,7 @@ export default memo(withGlobal<OwnProps>(
     const isRichMediaTile = message && isRichMediaMessage(message);
     const textMessage = isRichMediaTile ? undefined : message || sponsoredMessage;
     const pageMedia = item.type === 'pageBlock' ? item.pageMedia : undefined;
-    const viewableMedia = selectViewableMedia(global, item);
+    const { media, caption } = selectViewableMedia(global, item) || {};
 
     const maxTimestamp = message && selectMessageTimestampableDuration(global, message, true);
 
@@ -285,7 +293,8 @@ export default memo(withGlobal<OwnProps>(
       threadId,
       timestamp,
       maxTimestamp,
-      viewableMedia,
+      media,
+      caption,
     };
   },
 )(MediaViewerContent));

@@ -76,6 +76,7 @@ export const AUTODOWNLOAD_FILESIZE_MB_LIMITS = [1, 5, 10, 50, 100, 500];
 export const DATA_BROADCAST_CHANNEL_PREFIX = 'tt-global';
 export const ESTABLISH_BROADCAST_CHANNEL_PREFIX = 'tt-establish';
 export const MULTITAB_LOCALSTORAGE_KEY_PREFIX = 'tt-multitab';
+export const LOCAL_DB_BROADCAST_CHANNEL_PREFIX = 'tt-local-db';
 export const INTERCLIENT_BROADCAST_CHANNEL = 'tgweb';
 export const DC_IDS = [1, 2, 3, 4, 5] as const;
 
@@ -209,10 +210,30 @@ export const AVATAR_MIN_SIDE = 256; // px
 export const AVATAR_MAX_SIDE = 800; // px
 export const AVATAR_VIDEO_MAX_DURATION = 10; // s
 export const AVATAR_VIDEO_MAX_FRAME_RATE = 30;
+export const VIDEO_PROCESSING_PROGRESS_SHARE = 0.33;
+
+// Story posting
+export const STORY_FRAME_WIDTH = 1080; // px
+export const STORY_FRAME_HEIGHT = 1920; // px
+export const STORY_SMALL_FRAME_WIDTH = 720; // px
+export const STORY_SMALL_FRAME_HEIGHT = 1280; // px
+export const STORY_TALL_MEDIA_RATIO = 1.29;
+export const STORY_ZOOM_MIN = 0.5;
+export const STORY_ZOOM_MAX = 4;
+export const STORY_VIDEO_MAX_DURATION = 60; // s
+export const STORY_MUSIC_MAX_DURATION = 59; // s
+export const STORY_VIDEO_MAX_FRAME_RATE = 30;
+export const STORY_PHOTO_PASSTHROUGH_MAX_SIZE = 10 * 1024 * 1024;
+export const STORY_VIDEO_PASSTHROUGH_MAX_SIZE = 30 * 1024 * 1024;
+export const STORY_DEFAULT_PERIOD = 86400; // s
+export const STORY_PERIODS = [6 * 3600, 12 * 3600, STORY_DEFAULT_PERIOD, 2 * STORY_DEFAULT_PERIOD]; // s
+export const STORY_PREVIEW_SIDE = 320; // px
+export const STORY_POSTING_CHECK_TTL = 60; // s
 
 export const EDITABLE_INPUT_ID = 'editable-message-text';
 export const EDITABLE_INPUT_MODAL_ID = 'editable-message-text-modal';
 export const EDITABLE_STORY_INPUT_ID = 'editable-story-input-text';
+export const EDITABLE_STORY_CAPTION_INPUT_ID = 'editable-story-caption-text';
 // eslint-disable-next-line @stylistic/max-len
 export const EDITABLE_INPUT_CSS_SELECTOR = `.messages-layout .Transition_slide-active #${EDITABLE_INPUT_ID}, .messages-layout .Transition > .Transition_slide-to #${EDITABLE_INPUT_ID}`;
 export const EDITABLE_INPUT_MODAL_CSS_SELECTOR = `#${EDITABLE_INPUT_MODAL_ID}`;
@@ -315,17 +336,19 @@ export const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 export const SVG_EXTENSIONS = new Set(['svg', 'svgz']);
 
 export const VIDEO_WEBM_TYPE = 'video/webm';
+export const VIDEO_MP4_TYPE = 'video/mp4';
+export const JPEG_MIME_TYPE = 'image/jpeg';
 export const GIF_MIME_TYPE = 'image/gif';
 
 export const LOTTIE_STICKER_MIME_TYPE = 'application/x-tgsticker';
 export const VIDEO_STICKER_MIME_TYPE = VIDEO_WEBM_TYPE;
 
 export const SUPPORTED_PHOTO_CONTENT_TYPES = new Set([
-  'image/png', 'image/jpeg', GIF_MIME_TYPE,
+  'image/png', JPEG_MIME_TYPE, GIF_MIME_TYPE,
 ]);
 
 export const SUPPORTED_VIDEO_CONTENT_TYPES = new Set([
-  'video/mp4', 'video/quicktime',
+  VIDEO_MP4_TYPE, 'video/quicktime',
 ]);
 
 export const SUPPORTED_AVATAR_CONTENT_TYPES = [
@@ -400,7 +423,14 @@ export const NFT_TRANSFER_FORWARD_NANOS = 10_000_000n;
 export const MIN_SHOWN_WALLET_NANOS = 10_000_000n;
 // The most a server-built gift deposit may attach; the item contract returns the unspent part
 export const GIFT_DEPOSIT_MAX_NANOS = 1_000_000_000n;
-// Errors with which the server refuses the password of a gift move, typed or temporary
+// The price range and the durations of an on-chain gift offer
+export const GIFT_ONCHAIN_OFFER_MIN_NANOS = 1_000_000_000n;
+export const GIFT_ONCHAIN_OFFER_MAX_NANOS = 1_000_000_000_000_000n;
+export const GIFT_ONCHAIN_OFFER_DURATION_HOURS = [6, 12, 24, 36, 48, 72];
+export const GIFT_ONCHAIN_OFFER_DEFAULT_DURATION_HOURS = 48;
+// As in the Android app, an offer shows the value its wallet sends rounded up to 0.0001 Gram
+export const GIFT_ONCHAIN_OFFER_DISPLAY_STEP_NANOS = 100_000n;
+// Errors with which the server refuses a typed or temporary payment password
 export const GIFT_PASSWORD_ERRORS = new Set(['TMP_PASSWORD_INVALID', 'PASSWORD_HASH_INVALID', 'SRP_PASSWORD_CHANGED']);
 export const TON_CONNECT_BAD_REQUEST_ERROR_CODE = 1;
 export const TON_CONNECT_MANIFEST_CONTENT_ERROR_CODE = 3;
@@ -548,7 +578,7 @@ export const DEFAULT_GIFT_PROFILE_FILTER_OPTIONS: GiftProfileFilterOptions = {
 } as const;
 
 export const DEFAULT_RESALE_GIFTS_FILTER_OPTIONS: ResaleGiftsFilterOptions = {
-  sortType: 'byDate',
+  sortType: 'byPrice',
 };
 
 export const ACCOUNT_TTL_OPTIONS = [1, 3, 6, 12, 18, 24];

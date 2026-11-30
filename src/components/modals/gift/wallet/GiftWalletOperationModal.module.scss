@@ -1,0 +1,63 @@
+// The dialog glass on `::before` animates its height when the fee arrives, so the dialog shadow moves onto it
+.animatedHeight :global(.modal-dialog) {
+  box-shadow: none;
+
+  &::before {
+    box-shadow: var(--shadow-glass-light), 0 0.25rem 0.5rem 0.125rem var(--color-default-shadow);
+  }
+}
+
+.purchasePreview {
+  display: flex;
+  width: 7.5rem;
+  margin: 1rem auto;
+}
+
+.table {
+  margin-top: 1rem;
+}
+
+.price,
+.attribute {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+.fiat {
+  color: var(--color-text-secondary);
+}
+
+.message {
+  white-space: pre-wrap;
+}
+
+.hint {
+  margin-top: 1rem;
+  margin-bottom: 0;
+  text-align: center;
+}
+
+.multilineText {
+  white-space: pre-line;
+}
+
+.status {
+  min-height: 1.25rem;
+  margin-top: 1rem;
+
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+// A small spinner next to the label keeps the size of the button, see `WalletMoveToGiftsDialog`
+.spinner {
+  --spinner-size: 1.125rem;
+
+  display: inline-flex;
+  margin-inline-start: 0.5rem;
+  vertical-align: text-bottom;
+}

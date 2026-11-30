@@ -1,7 +1,7 @@
 import {
   memo, useEffect, useMemo, useRef, useState,
 } from '../../lib/teact/teact';
-import { getActions, withGlobal } from '../../global';
+import { getActions, getGlobal, withGlobal } from '../../global';
 
 import type {
   ApiChat,
@@ -18,6 +18,8 @@ import { EDITABLE_STORY_INPUT_CSS_SELECTOR, EDITABLE_STORY_INPUT_ID } from '../.
 import { isChatChannel } from '../../global/helpers';
 import { getPeerTitle } from '../../global/helpers/peers';
 import {
+  selectCanEditStory,
+  selectCanRepostStory,
   selectChat,
   selectIsCurrentUserFrozen,
   selectIsCurrentUserPremium,
@@ -98,6 +100,7 @@ interface StateProps {
   forwardSender?: ApiPeer;
   fromPeer?: ApiPeer;
   story?: ApiTypeStory;
+  isLeaving?: boolean;
   isMuted: boolean;
   orderedIds?: number[];
   shouldForcePause?: boolean;
@@ -110,6 +113,8 @@ interface StateProps {
   withHeaderAnimation?: boolean;
   paidMessagesStars?: number;
   isAccountFrozen?: boolean;
+  canEditStory?: boolean;
+  canRepostStory?: boolean;
 }
 
 const VIDEO_MIN_READY_STATE = IS_SAFARI ? 4 : 3;
@@ -130,8 +135,9 @@ function Story({
   isMuted,
   isArchivedStories,
   isPrivateStories,
-  story,
-  orderedIds,
+  story: storyProp,
+  isLeaving,
+  orderedIds: orderedIdsProp,
   isSingleStory,
   dimensions,
   shouldForcePause,
@@ -145,6 +151,8 @@ function Story({
   withHeaderAnimation,
   paidMessagesStars,
   isAccountFrozen,
+  canEditStory,
+  canRepostStory,
   onDelete,
   onClose,
   onReport,
@@ -161,6 +169,9 @@ function Story({
     openChat,
     showNotification,
     openStoryPrivacyEditor,
+    openStoryEditor,
+    openStoryPublisher,
+    closeStoryViewer,
     loadPeerSettings,
     fetchChat,
     loadStoryViews,
@@ -171,6 +182,10 @@ function Story({
   const lang = useLang();
   const closeLabel = useKeyboardShortcutHint(lang('Close'), 'closeStoryViewer');
   const { isMobile } = useAppLayout();
+  const story = useCurrentOrPrev(
+    isLeaving && storyProp && 'isDeleted' in storyProp ? undefined : storyProp, true, !isLeaving,
+  );
+  const orderedIds = useCurrentOrPrev(orderedIdsProp, true, !isLeaving);
   const [isComposerHasFocus, markComposerHasFocus, unmarkComposerHasFocus] = useFlag(false);
   const [isStoryPlaybackRequested, playStory, pauseStory] = useFlag(false);
   const [isStoryPlaying, markStoryPlaying, unmarkStoryPlaying] = useFlag(false);
@@ -283,12 +298,6 @@ function Story({
   useStoryPreloader(peerId, storyId);
 
   useEffect(() => {
-    if (storyId) {
-      viewStory({ peerId, storyId });
-    }
-  }, [storyId, peerId]);
-
-  useEffect(() => {
     loadPeerSkippedStories({ peerId });
   }, [peerId]);
 
@@ -360,6 +369,11 @@ function Story({
     // Start progress to the nest slide after media has been downloaded or it is unsupported
     if (hasAllData || isUnsupportedVideo || isUnsupportedStory) handlePlayStory();
   }, [hasAllData, isUnsupportedVideo, isUnsupportedStory]);
+
+  const isStoryShown = isStoryPlaying && (hasFullData || isUnsupportedStory);
+  useEffect(() => {
+    if (isStoryShown) viewStory({ peerId, storyId });
+  }, [isStoryShown, peerId, storyId]);
 
   useBackgroundMode(unmarkAppFocused, markAppFocused);
 
@@ -516,6 +530,15 @@ function Story({
 
   const handleInfoPrivacyEdit = useLastCallback(() => {
     openStoryPrivacyEditor();
+  });
+
+  const handleEditStoryClick = useLastCallback(() => {
+    closeStoryViewer();
+    openStoryEditor({ peerId, storyId });
+  });
+
+  const handleRepostStoryClick = useLastCallback(() => {
+    openStoryPublisher({ peerId: getGlobal().currentUserId!, repost: { peerId, storyId } });
   });
 
   const handleInfoPrivacyClick = useLastCallback(() => {
@@ -750,6 +773,13 @@ function Story({
             onOpen={handleDropdownMenuOpen}
             onClose={handleDropdownMenuClose}
           >
+            {canEditStory && <MenuItem icon="edit" onClick={handleEditStoryClick}>{lang('StoryEdit')}</MenuItem>}
+            {canRepostStory && (
+              <MenuItem icon="forward" onClick={handleRepostStoryClick}>{lang('StoryRepost')}</MenuItem>
+            )}
+            {isOut && isUserStory && (
+              <MenuItem icon="lock" onClick={handleInfoPrivacyEdit}>{lang('StoryEditPrivacy')}</MenuItem>
+            )}
             {canCopyLink && <MenuItem icon="copy" onClick={handleCopyStoryLink}>{lang('CopyLink')}</MenuItem>}
             {canPinToProfile && (
               <MenuItem icon="save-story" onClick={handlePinClick}>
@@ -978,6 +1008,7 @@ export default memo(withGlobal<OwnProps>((global, {
   const tabState = selectTabState(global);
   const {
     storyViewer: {
+      peerId: currentPeerId,
       isMuted,
       viewModal,
       isPrivacyModalOpen,
@@ -997,7 +1028,7 @@ export default memo(withGlobal<OwnProps>((global, {
   const story = selectPeerStory(global, peerId, storyId);
   const isLoadedStory = story && 'content' in story;
   const shouldForcePause = Boolean(
-    paymentMessageConfirmDialogKey
+    paymentMessageConfirmDialogKey || tabState.paidMessageConfirmModal
     || viewModal || forwardedStoryId || tabState.reactionPicker?.storyId || reportModal || isPrivacyModalOpen
     || isPremiumModalOpen || isDeleteModalOpen || safeLinkModalUrl || isStealthModalOpen || mapModal || giftInfoModal,
   );
@@ -1018,6 +1049,7 @@ export default memo(withGlobal<OwnProps>((global, {
     forwardSender,
     fromPeer,
     story,
+    isLeaving: currentPeerId !== peerId,
     orderedIds: storyList?.storyIdsByPeerId[peerId],
     isMuted,
     isCurrentUserPremium: selectIsCurrentUserPremium(global),
@@ -1030,5 +1062,7 @@ export default memo(withGlobal<OwnProps>((global, {
     withHeaderAnimation,
     paidMessagesStars,
     isAccountFrozen,
+    canEditStory: story ? selectCanEditStory(global, story) : undefined,
+    canRepostStory: story ? selectCanRepostStory(global, story) : undefined,
   };
 })(Story));

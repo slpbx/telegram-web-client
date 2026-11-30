@@ -1,4 +1,4 @@
-import { memo } from '../../lib/teact/teact';
+import { memo, useRef } from '../../lib/teact/teact';
 
 import type { GlobalState } from '../../global/types';
 
@@ -7,6 +7,7 @@ import buildClassName from '../../util/buildClassName';
 import buildStyle from '../../util/buildStyle';
 
 import useSelector from '../../hooks/data/useSelector';
+import useOffscreenClass from '../../hooks/useOffscreenClass';
 import useShowTransition from '../../hooks/useShowTransition';
 
 import styles from './Sparkles.module.scss';
@@ -30,6 +31,7 @@ type OwnProps = {
   className?: string;
   style?: string;
   noAnimation?: boolean;
+  isHidden?: boolean;
 } & PresetParameters;
 
 const SYMBOL = '✦';
@@ -98,17 +100,25 @@ const Sparkles = ({
   className,
   style,
   noAnimation,
+  isHidden,
   ...presetSettings
 }: OwnProps) => {
   const isHeavyModalOpen = useSelector(selectIsHeavyModalOpen);
 
   const { ref, shouldRender } = useShowTransition<HTMLDivElement>({
-    isOpen: !isHeavyModalOpen,
+    isOpen: !isHeavyModalOpen && !isHidden,
     withShouldRender: true,
     noMountTransition: true,
   });
 
+  const viewportProbeRef = useRef<HTMLDivElement>();
+
+  // Running symbols restyle on the main thread every frame, even when scrolled out of view
+  useOffscreenClass(ref, styles.paused, !shouldRender || noAnimation, viewportProbeRef);
+
   if (!shouldRender) return undefined;
+
+  const viewportProbe = <div ref={viewportProbeRef} className={styles.viewportProbe} />;
 
   if (presetSettings.preset === 'button') {
     return (
@@ -117,6 +127,7 @@ const Sparkles = ({
         className={buildClassName(styles.root, styles.button, className, noAnimation && styles.noAnimation)}
         style={style}
       >
+        {viewportProbe}
         {BUTTON_POSITIONS.map((position) => {
           const shiftX = Math.cos(Math.atan2(-50 + position.y, -50 + position.x)) * 100;
           const shiftY = Math.sin(Math.atan2(-50 + position.y, -50 + position.x)) * 100;
@@ -148,6 +159,7 @@ const Sparkles = ({
         className={buildClassName(styles.root, styles.progress, className)}
         style={style}
       >
+        {viewportProbe}
         {PROGRESS_POSITIONS.map((position) => {
           return (
             <div

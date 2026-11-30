@@ -442,6 +442,7 @@ const RightHeader = ({
                     round
                     color="danger"
                     size="smaller"
+                    isText
                     ariaLabel={lang('Delete')}
                     onClick={openDeleteDialog}
                     iconName="delete"

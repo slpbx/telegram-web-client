@@ -7,13 +7,18 @@ import type { Cell } from '../../../lib/ton/cell';
 import type { RegularLangFnParameters } from '../../../util/localization';
 import type {
   ApiChat,
+  ApiFormattedText,
   ApiMessage,
+  ApiPeer,
   ApiTonConnectEmulatedAction,
   ApiTonConnectEmulatedActionType,
   ApiTonConnectEmulation,
   ApiUser,
   ApiWalletCardSticker,
   ApiWalletGiftDeposit,
+  ApiWalletGiftOfferRequest,
+  ApiWalletGiftSale,
+  ApiWalletPreparedMessage,
   ApiWalletStateResult,
   ApiWalletTransferFee,
   ApiWalletTransferProgress,
@@ -53,9 +58,13 @@ import { signOwnershipProof } from '../../../lib/ton/proof';
 import { IMPORT_PROOF_DOMAIN } from '../../../lib/ton/tonConnect';
 import {
   buildNftTransferPayload,
+  buildSignedBatchTransfer,
   buildSignedGaslessTransfer,
+  buildSignedInternalBatchTransfer,
   buildSignedKeyRotation,
   buildSignedTransfer,
+  buildStateInit,
+  buildUnsignedBatchTransferBodyBoc,
   buildUnsignedKeyRotationBodyBoc,
   buildUnsignedTransferBodyBoc,
   buildWalletInitBocs,
@@ -68,10 +77,12 @@ import { WALLET_IDB_STORE } from '../../../util/browser/idb';
 import {
   bufferFromBase64, bufferFromHex, buffersEqual, bufferToBase64, bufferToHex,
 } from '../../../util/encoding/buffer';
+import { getReadableErrorKey } from '../../../util/getReadableErrorText';
 import { getBigIntMax } from '../../../util/numbers';
 import { pause } from '../../../util/schedulers';
 import { getServerTime } from '../../../util/serverTime';
 import { getIsTransferBounceable, parseTonTransferAddress } from '../../../util/tonAddress';
+import { getWalletGiftSaleCost } from '../../../util/walletTransferCost';
 import { buildLocalMessage } from '../apiBuilders/messages';
 import { buildApiPeerId } from '../apiBuilders/peers';
 import { buildApiUser } from '../apiBuilders/users';
@@ -79,11 +90,15 @@ import {
   buildApiOnrampSession,
   buildApiWalletCard,
   buildApiWalletCollectible,
+  buildApiWalletGiftOfferTx,
+  buildApiWalletGiftSale,
   buildApiWalletSentTransfer,
   buildApiWalletStateResult,
   buildApiWalletTransaction,
 } from '../apiBuilders/wallet';
-import { buildInputUser, buildInputUserFromLocalDb, buildInputWalletCardSticker } from '../gramjsBuilders';
+import {
+  buildInputPeer, buildInputTextWithEntities, buildInputUser, buildInputUserFromLocalDb, buildInputWalletCardSticker,
+} from '../gramjsBuilders';
 import { deserializeBytes, serializeBytes, wrapError } from '../helpers/misc';
 import { sendApiUpdate } from '../updates/apiUpdateEmitter';
 import { getClient, invokeRequest } from './client';
@@ -1657,12 +1672,14 @@ export async function sendTonTransfer({
 
 // The server prepares the transfer of the item to its escrow, and the gift then lands on the account
 export async function fetchWalletGiftDeposit({
-  slug, collectibleAddress, ownAddress, ownPublicKey,
+  slug, collectibleAddress, ownAddress, ownPublicKey, recipient,
 }: {
   slug: string;
   collectibleAddress: string;
   ownAddress: string;
   ownPublicKey: string;
+  // The gift goes to the current user's profile without it
+  recipient?: ApiPeer;
 }): Promise<ApiWalletGiftDeposit | { error: SendTonTransferError } | { errorKey: RegularLangFnParameters }> {
   const collectible = parseTonTransferAddress(collectibleAddress);
 
@@ -1672,7 +1689,7 @@ export async function fetchWalletGiftDeposit({
 
   try {
     const answer = await invokeRequest(new GramJs.payments.DepositStarGift({
-      peer: new GramJs.InputPeerSelf(),
+      peer: recipient ? buildInputPeer(recipient.id, recipient.accessHash) : new GramJs.InputPeerSelf(),
       slug,
     }), { shouldThrow: true });
 
@@ -1727,6 +1744,310 @@ export function parseGiftDepositBody(body: Cell, amount: bigint, ownAddress: str
   if (!transfer || transfer.responseDestination !== toRawAddress(ownAddress)) return undefined;
 
   return transfer.forwardAmount < amount && amount <= GIFT_DEPOSIT_MAX_NANOS ? transfer : undefined;
+}
+
+// Lists or reprices the gift with `price`, or unlists it without one. Nothing changes until the wallet sends the
+// messages of the answer.
+export async function prepareWalletGiftSale({
+  slug, collectibleAddress, price, ownAddress, ownPublicKey,
+}: {
+  slug: string;
+  // The address of the gift's NFT
+  collectibleAddress: string;
+  // Nanotons
+  price?: bigint;
+  ownAddress: string;
+  ownPublicKey: string;
+}): Promise<ApiWalletGiftSale | { error: SendTonTransferError } | { errorKey: RegularLangFnParameters }> {
+  try {
+    const request = price !== undefined
+      ? new GramJs.payments.UpdateStarGiftOnchainPrice({ slug, amount: price })
+      : new GramJs.payments.CancelStarGiftOnchainSale({ slug });
+    const answer = await invokeRequest(request, { shouldThrow: true });
+    const sale = answer && buildApiWalletGiftSale(answer);
+
+    if (!sale) return { error: 'SEND_FAILED' };
+
+    // To list on Fragment, the wallet sends the NFT itself. Check that the server asks to send the NFT of this gift.
+    // To unlist, the message goes to the sale contract, which holds the NFT.
+    const isFragmentListing = price !== undefined && !sale.isFixedSale;
+    if (isFragmentListing && toRawAddress(sale.messages[0].address) !== toRawAddress(collectibleAddress)) {
+      return { error: 'SEND_FAILED' };
+    }
+
+    return await prepareWalletGiftMessages(sale, ownAddress, ownPublicKey);
+  } catch (err: unknown) {
+    return buildGiftWalletPreparationError(err);
+  }
+}
+
+export async function prepareWalletGiftPurchase({
+  slug, expectedAmount, peer, message, shouldShowName, ownAddress, ownPublicKey,
+}: {
+  slug: string;
+  expectedAmount: bigint;
+  peer?: ApiPeer;
+  message?: ApiFormattedText;
+  shouldShowName?: boolean;
+  ownAddress: string;
+  ownPublicKey: string;
+}): Promise<ApiWalletGiftSale | { error: SendTonTransferError } | { errorKey: RegularLangFnParameters } | undefined> {
+  try {
+    const answer = await invokeRequest(new GramJs.payments.BuyStarGiftOnchain({
+      slug,
+      expectedAmount,
+      peer: peer && buildInputPeer(peer.id, peer.accessHash),
+      message: message && buildInputTextWithEntities(message),
+      showName: shouldShowName || undefined,
+    }), { shouldThrow: true });
+    if (!answer) return undefined;
+
+    const sale = buildApiWalletGiftSale(answer);
+    if (!sale) return { error: 'SEND_FAILED' };
+
+    return await prepareWalletGiftMessages(sale, ownAddress, ownPublicKey);
+  } catch (err: unknown) {
+    if (err instanceof RPCError && err.errorMessage === 'STARGIFT_ONCHAIN_PRICE_CHANGED') {
+      return { error: 'GIFT_PRICE_CHANGED' };
+    }
+    return buildGiftWalletPreparationError(err);
+  }
+}
+
+export async function prepareWalletGiftOffer({ request, ownAddress, ownPublicKey }: {
+  request: ApiWalletGiftOfferRequest;
+  ownAddress: string;
+  ownPublicKey: string;
+}): Promise<ApiWalletGiftSale | { error: SendTonTransferError } | { errorKey: RegularLangFnParameters } | undefined> {
+  try {
+    const answer = await invokeRequest(buildGiftOfferRequest(request), { shouldThrow: true });
+    if (!answer) return undefined;
+
+    const sale = buildApiWalletGiftOfferTx(answer);
+    if (!sale) return { error: 'SEND_FAILED' };
+
+    return await prepareWalletGiftMessages(sale, ownAddress, ownPublicKey);
+  } catch (err: unknown) {
+    const offerErrorKey = err instanceof RPCError ? getGiftOfferErrorKey(err.errorMessage, request.type) : undefined;
+    if (offerErrorKey) return { errorKey: { key: offerErrorKey } };
+
+    return buildGiftWalletPreparationError(err);
+  }
+}
+
+function getGiftOfferErrorKey(errorMessage: string, type: ApiWalletGiftOfferRequest['type']) {
+  switch (errorMessage) {
+    case 'STARGIFT_ONCHAIN_OFFER_ALREADY_ACTIVE':
+      return 'GiftOnchainOfferErrorActive';
+    case 'STARGIFT_ONCHAIN_OFFER_INTENT_CONFLICT':
+      return 'GiftOnchainOfferErrorIntent';
+    case 'STARGIFT_ONCHAIN_OFFER_NOT_ACTIVE':
+      return 'GiftOnchainOfferErrorInactive';
+    case 'STARGIFT_ONCHAIN_SALE_ACTIVE':
+      return type === 'accept' ? 'GiftOnchainOfferErrorOnSale' : undefined;
+    default:
+      return undefined;
+  }
+}
+
+function buildGiftOfferRequest(request: ApiWalletGiftOfferRequest) {
+  switch (request.type) {
+    case 'create':
+      return new GramJs.payments.SendStarGiftOnchainOffer({
+        slug: request.slug, amount: request.amount, duration: request.duration, randomId: request.randomId,
+      });
+    case 'accept':
+      return new GramJs.payments.AcceptStarGiftOnchainOffer({ offerMsgId: request.messageId });
+    default:
+      return new GramJs.payments.CancelStarGiftOnchainOffer({ offerMsgId: request.messageId });
+  }
+}
+
+function buildGiftWalletPreparationError(
+  err: unknown,
+): { error: SendTonTransferError } | { errorKey: RegularLangFnParameters } {
+  if (!(err instanceof RPCError)) return { errorKey: { key: 'ErrorTransactionCreation' } };
+  // The server prepares an operation only for a wallet that can pay for it
+  if (err.errorMessage === 'WALLET_INSUFFICIENT_BALANCE') return { error: 'INSUFFICIENT_FUNDS' };
+
+  const key = getReadableErrorKey(err.errorMessage);
+  if (key) return { errorKey: { key } };
+
+  // An unknown server error code means nothing to the user, so the window does not show it
+  const { messageKey } = wrapError(err);
+  return { errorKey: messageKey.key === 'ErrorUnexpectedMessage' ? { key: 'ErrorTransactionCreation' } : messageKey };
+}
+
+async function prepareWalletGiftMessages(sale: ApiWalletGiftSale, ownAddress: string, ownPublicKey: string) {
+  const state = await fetchToncenterWalletState(ownAddress);
+  if (state && !state.isDeployed) {
+    sale.gaslessMessages = undefined;
+    sale.isGaslessAvailable = undefined;
+  }
+  const fee = state?.isSupportedContract ? await estimateFee(
+    ownAddress,
+    await buildUnsignedBatchTransferBodyBoc({
+      messages: await parsePreparedMessages(sale.messages),
+      seqno: state.seqno,
+      now: getServerTime(),
+    }),
+    state.isDeployed ? undefined : await buildWalletInitBocs(deserializeBytes(ownPublicKey)),
+  ) : undefined;
+
+  return { ...sale, fee };
+}
+
+export async function sendWalletGiftSale({
+  sale, isGasless, ownAddress, ownPublicKey, pendingSeqno, pendingValidUntil, words, password,
+}: {
+  sale: ApiWalletGiftSale;
+  // Uses the gasless payload the user confirmed
+  isGasless?: boolean;
+  ownAddress: string;
+  ownPublicKey: string;
+  // See `ApiWalletSentTransfer`
+  pendingSeqno?: number;
+  pendingValidUntil?: number;
+  words?: string[];
+  password?: string;
+}): Promise<SendTonTransferResult | undefined> {
+  const own = parseTonTransferAddress(ownAddress);
+
+  if (!own) {
+    return { error: 'INVALID_ADDRESS' };
+  }
+
+  if (isGasless && !sale.gaslessMessages && !sale.isGaslessAvailable) {
+    return { error: 'GASLESS_UNAVAILABLE' };
+  }
+
+  const exported = await exportWalletSecretPhrase({
+    ownAddress, ownPublicKey, words, password,
+  });
+
+  if ('error' in exported) {
+    return exported;
+  }
+
+  const seeds = await deriveWalletSeeds(exported.words, ownAddress, ownPublicKey);
+
+  if (!seeds) {
+    return { error: 'UNSUPPORTED_WALLET' };
+  }
+
+  // The address, and so the state init of a wallet not deployed yet, comes from the anchor key
+  const anchorPublicKey = await getEd25519PublicKey(seeds.anchor);
+  const randomId = generateRandomBigInt();
+
+  return runWalletSend(ownAddress, async () => {
+    const state = await fetchToncenterWalletState(ownAddress);
+
+    if (!state) {
+      return undefined;
+    }
+
+    if (isTransferPending(ownAddress, state.seqno, pendingSeqno, pendingValidUntil)
+      || isTransferUnanswered(ownAddress, state.seqno)) {
+      return { error: 'TRANSFER_PENDING' };
+    }
+
+    // The user may have replaced the wallet while this transfer waited for the lock. The key of the old wallet must
+    // not send it.
+    const current = await fetchWalletState();
+
+    if (!current) {
+      return undefined;
+    }
+
+    if (current.state?.address !== ownAddress) {
+      return { error: 'WALLET_CHANGED' };
+    }
+
+    if (!state.isSupportedContract) {
+      return { error: 'UNSUPPORTED_WALLET' };
+    }
+
+    // The relayer cannot deploy the wallet. A wallet that is not deployed yet pays the network fee itself.
+    if (isGasless && !state.isDeployed) {
+      return { error: 'GASLESS_UNAVAILABLE' };
+    }
+
+    const now = getServerTime();
+    const params = {
+      ownAddress: own,
+      anchorPublicKey,
+      shouldDeploy: !state.isDeployed,
+      seqno: state.seqno,
+      now,
+      validUntil: now + TRANSFER_TTL_SECONDS,
+    };
+    const messages = await parsePreparedMessages(sale.messages);
+    const fee = await estimateFee(
+      ownAddress,
+      await buildUnsignedBatchTransferBodyBoc({ ...params, messages }),
+      state.isDeployed ? undefined : await buildWalletInitBocs(anchorPublicKey),
+    );
+    if (state.balance < getWalletGiftSaleCost(sale, fee, isGasless)) {
+      return { error: 'INSUFFICIENT_FUNDS' };
+    }
+
+    // The server broadcasts whichever of the two it chooses, and the shared seqno lets only one execute
+    const dataNormal = await buildSignedBatchTransfer({ ...params, messages, secretSeed: seeds.signing });
+    const dataGasless = isGasless ? await buildSignedInternalBatchTransfer({
+      ...params,
+      messages: await parsePreparedMessages(sale.gaslessMessages ?? sale.messages),
+      secretSeed: seeds.signing,
+    }) : undefined;
+    const bodyHashes = (dataGasless ? [dataNormal, dataGasless] : [dataNormal])
+      .map(({ bodyHash }) => bufferToBase64(bodyHash));
+
+    await rememberSentTransfer(ownAddress, params.seqno, params.validUntil);
+
+    try {
+      const result = await sendTransferData(dataNormal.boc, dataGasless?.boc, randomId);
+      const sent = buildApiWalletSentTransfer(result, { seqno: params.seqno, validUntil: params.validUntil });
+
+      if (!sent) {
+        await updateSentTransfer(ownAddress, params.seqno, { isUnanswered: true });
+        return { error: 'SEND_FAILED', isSent: true, bodyHashes };
+      }
+
+      await markSentTransferAccepted(ownAddress, params.seqno);
+
+      return sent;
+    } catch (err: unknown) {
+      forgetRefusedTransfer(ownAddress, params.seqno, err);
+
+      if (isRelayerRefusal(err, dataGasless?.boc)) {
+        return { error: 'GASLESS_UNAVAILABLE' };
+      }
+
+      if (err instanceof RPCError && err.errorMessage === 'WALLET_KEY_MISMATCH') {
+        return { error: 'KEY_MISMATCH' };
+      }
+
+      return getIsServerRefusal(err) ? { error: 'SEND_FAILED' } : { error: 'SEND_FAILED', isSent: true, bodyHashes };
+    }
+  });
+}
+
+function parsePreparedMessages(messages: ApiWalletPreparedMessage[]) {
+  return Promise.all(messages.map(async ({
+    address, amount, mode, payload, stateInit,
+  }) => {
+    const to = parseAddress(address);
+    if (!to) throw new Error('Invalid address');
+
+    return {
+      to,
+      amount,
+      mode,
+      payload: payload ? await parseBoc(payload) : undefined,
+      stateInit: stateInit
+        ? await buildStateInit(await parseBoc(stateInit.code), await parseBoc(stateInit.data))
+        : undefined,
+    };
+  }));
 }
 
 async function checkCollectibleTransferable(
@@ -2219,13 +2540,13 @@ export async function checkIsAddressActive(address: string): Promise<boolean | u
 // `endpoint` is a full path from https://toncenter.com/api/v3/index.html, e.g. `/api/v3/masterchainInfo`;
 // a bare name is rejected with `ENDPOINT_INVALID`
 async function invokeTonApiRequest<T = AnyLiteral>(params: TonApiRequestParams): Promise<T | undefined> {
-  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let timeout: number | undefined;
 
   try {
     return await Promise.race([
       requestTonApi<T>(params),
       new Promise<undefined>((resolve) => {
-        timeout = setTimeout(resolve, TON_API_REQUEST_TIMEOUT);
+        timeout = self.setTimeout(resolve, TON_API_REQUEST_TIMEOUT);
       }),
     ]);
   } finally {

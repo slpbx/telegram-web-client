@@ -159,6 +159,7 @@ const WebAppTab = ({
     openEmojiStatusAccessModal,
     openLocationAccessModal,
     changeBrowserModalState,
+    shareStoryFromWebApp,
     closeBrowserModal,
     openPreparedInlineMessageModal,
     updateContentSettings,
@@ -190,6 +191,7 @@ const WebAppTab = ({
   const isFullscreenOwnerRef = useRef(false);
   const isFullscreen = modalState === 'fullScreen';
   const isMinimizedState = modalState === 'minimized';
+  const isInForeground = isActive && !isMinimizedState;
 
   const exitFullScreenCallback = useLastCallback(() => {
     setTimeout(() => {
@@ -271,7 +273,7 @@ const WebAppTab = ({
 
   const {
     reloadFrame, forceReloadFrame, sendEvent, sendFullScreenChanged, sendViewport, sendSafeArea, sendTheme,
-  } = useWebAppFrame(frameRef, isOpen, isFullscreen, isSimple, handleEvent, webApp, markLoaded);
+  } = useWebAppFrame(frameRef, isOpen, isFullscreen, isSimple, handleEvent, webApp, markLoaded, isInForeground);
 
   const {
     allowAttribute, isReloadRequired: isMediaReloadRequired, handleMediaAccessEvent, markPermissionsApplied,
@@ -690,7 +692,7 @@ const WebAppTab = ({
     handleMediaAccessEvent(event);
 
     if (eventType === 'web_app_request_fullscreen') {
-      if (!isActive) return;
+      if (!isInForeground) return;
 
       if (getIsWebAppsFullscreenSupported()) {
         changeBrowserModalState({ state: 'fullScreen' });
@@ -710,11 +712,20 @@ const WebAppTab = ({
 
     if (eventType === 'web_app_open_tg_link') {
       // A background tab must not navigate the client
-      if (!isActive) return;
+      if (!isInForeground) return;
       changeBrowserModalState({ state: 'minimized' });
 
       const linkUrl = TME_LINK_PREFIX + eventData.path_full;
       openTelegramLink({ url: linkUrl, shouldIgnoreCache: eventData.force_request });
+    }
+
+    if (eventType === 'web_app_share_to_story') {
+      if (!isActive) return;
+
+      changeBrowserModalState({ state: 'minimized' });
+      shareStoryFromWebApp({
+        mediaUrl: eventData.media_url, text: eventData.text, widgetLink: eventData.widget_link,
+      });
     }
 
     if (eventType === 'web_app_setup_back_button') {
@@ -815,6 +826,7 @@ const WebAppTab = ({
     }
 
     if (eventType === 'web_app_switch_inline_query') {
+      if (!isInForeground) return;
       const filter = eventData.chat_types?.map(convertToApiChatType).filter(Boolean);
       const isSamePeer = !filter?.length;
 
@@ -932,7 +944,7 @@ const WebAppTab = ({
           sendLocationUnavailable();
           showNotification(
             { message: {
-              key: 'PermissionNoLocationPosition',
+              key: accessGranted ? 'ShareYouLocationUnable' : 'PermissionNoLocationPosition',
               options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
             } },
           );
@@ -1026,7 +1038,7 @@ const WebAppTab = ({
         clearTimeout(appNameDisplayTimeoutRef.current);
       }
 
-      appNameDisplayTimeoutRef.current = setTimeout(() => {
+      appNameDisplayTimeoutRef.current = window.setTimeout(() => {
         setShouldShowAppNameInFullscreen(false);
         appNameDisplayTimeoutRef.current = undefined;
       }, APP_NAME_DISPLAY_DURATION);
@@ -1051,18 +1063,18 @@ const WebAppTab = ({
     if (mainButtonFastTimeoutRef.current) clearTimeout(mainButtonFastTimeoutRef.current);
 
     if (isMainButtonVisible) {
-      mainButtonFastTimeoutRef.current = setTimeout(() => {
+      mainButtonFastTimeoutRef.current = window.setTimeout(() => {
         setShouldShowMainButton(true);
       }, 35);
       setShouldHideMainButton(false);
-      mainButtonChangeTimeoutRef.current = setTimeout(() => {
+      mainButtonChangeTimeoutRef.current = window.setTimeout(() => {
         setShouldDecreaseWebFrameSize(true);
       }, MAIN_BUTTON_ANIMATION_TIME);
     }
 
     if (!isMainButtonVisible) {
       setShouldShowMainButton(false);
-      mainButtonChangeTimeoutRef.current = setTimeout(() => {
+      mainButtonChangeTimeoutRef.current = window.setTimeout(() => {
         setShouldHideMainButton(true);
       }, MAIN_BUTTON_ANIMATION_TIME);
     }
@@ -1073,18 +1085,18 @@ const WebAppTab = ({
     if (secondaryButtonFastTimeoutRef.current) clearTimeout(secondaryButtonFastTimeoutRef.current);
 
     if (isSecondaryButtonVisible) {
-      secondaryButtonFastTimeoutRef.current = setTimeout(() => {
+      secondaryButtonFastTimeoutRef.current = window.setTimeout(() => {
         setShouldShowSecondaryButton(true);
       }, 35);
       setShouldHideSecondaryButton(false);
-      secondaryButtonChangeTimeoutRef.current = setTimeout(() => {
+      secondaryButtonChangeTimeoutRef.current = window.setTimeout(() => {
         setShouldDecreaseWebFrameSize(true);
       }, MAIN_BUTTON_ANIMATION_TIME);
     }
 
     if (!isSecondaryButtonVisible) {
       setShouldShowSecondaryButton(false);
-      secondaryButtonChangeTimeoutRef.current = setTimeout(() => {
+      secondaryButtonChangeTimeoutRef.current = window.setTimeout(() => {
         setShouldHideSecondaryButton(true);
       }, MAIN_BUTTON_ANIMATION_TIME);
     }

@@ -1,6 +1,6 @@
 {
   "name": "telegram-t",
-  "version": "13.0.2",
+  "version": "13.0.3",
   "description": "",
   "author": "Alexander Zinchuk (alexander@zinchuk.com)",
   "license": "GPL-3.0-or-later",
@@ -18,9 +18,10 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "telegraph:update_changelog": "node ./dev/telegraphChangelog.js",
-    "check:ts": "tsc && tsc -p src/lib/widget-sandbox/tsconfig.json --noEmit && eslint --cache --cache-location .cache/.eslintcache",
+    "check:ts": "tsc -p tsconfig.app.json && tsc -p tsconfig.node.json && tsc -p src/lib/widget-sandbox/tsconfig.json --noEmit && eslint --cache --cache-location .cache/.eslintcache",
+    "check:tests": "tsc -p tsconfig.test.json",
     "check:css": "stylelint \"**/*.{css,scss}\" --cache --cache-location .cache/.stylelintcache",
-    "fix:ts": "tsc && eslint --cache --cache-location .cache/.eslintcache --fix",
+    "fix:ts": "tsc -p tsconfig.app.json && tsc -p tsconfig.node.json && eslint --cache --cache-location .cache/.eslintcache --fix",
     "fix:css": "stylelint \"**/*.{css,scss}\" --cache --cache-location .cache/.stylelintcache --fix",
     "check": "npm run check:ts && npm run check:css",
     "fix": "npm run fix:ts && npm run fix:css",
@@ -32,11 +33,13 @@
     "tgs:avif": "tsx ./dev/tgsToAvif.ts",
     "test": "cross-env APP_ENV=test vitest run --silent=true",
     "postinstall": "node -e \"require('fs').rmSync('.cache', { recursive: true, force: true })\"",
-    "postversion": "echo $(node -p \"require('./package.json').version\") > public/version.txt && git commit --amend --no-verify --no-edit public/version.txt"
+    "postversion": "echo $(node -p \"require('./package.json').version\") > public/version.txt && git commit --amend --no-verify --no-edit public/version.txt",
+    "session:create": "tsx ./dev/createSession.ts",
+    "session:copy": "tsx ./dev/createSession.ts --copy"
   },
   "engines": {
     "node": "^24.15 || ^26",
-    "npm": "^11 || ^12"
+    "npm": "^12"
   },
   "lint-staged": {
     "*.{ts,tsx,js}": "eslint --cache --cache-location .cache/.eslintcache --fix",
@@ -65,6 +68,7 @@
     "@typescript-eslint/eslint-plugin": "^8.71.1",
     "@typescript-eslint/parser": "^8.71.1",
     "autoprefixer": "^10.6.1",
+    "browserslist": "^4.29.3",
     "cross-env": "^10.1.0",
     "esbuild": "0.28.2",
     "eslint": "^10.12.0",
@@ -136,12 +140,13 @@
     "async-mutex": "^0.5.0",
     "colorjs.io": "^0.7.1",
     "css-tree": "3.2.1",
-    "emoji-data-ios": "github:korenskoy/emoji-data-ios#73efe6b65daa36dd6ec188d71ef4f06f78634c5f",
+    "emoji-data-ios": "github:korenskoy/emoji-data-ios#d32a3ed2b4e8986abd8fac0ed471ddf38fa0408b",
     "fflate": "^0.8.3",
     "idb-keyval": "^6.3.0",
     "linkedom": "0.18.13",
-    "lovely-chart": "^2.0.6",
+    "lovely-chart": "^2.3.7",
     "lowlight": "^3.3.0",
+    "marked": "^17.0.6",
     "mediabunny": "1.62.0",
     "music-metadata": "^12.1.1",
     "opus-recorder": "github:Ajaxy/opus-recorder#116830a94120baad5ac60ac060c2ecd032b6107b",
@@ -161,5 +166,8 @@
     "@parcel/watcher@2.6.0": true,
     "ttf2woff2@8.0.1": true,
     "unrs-resolver@1.12.2": true
+  },
+  "patchedDependencies": {
+    "temml@0.14.0": "patches/temml@0.14.0.patch"
   }
 }

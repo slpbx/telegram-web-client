@@ -1,9 +1,19 @@
 @use "../../../styles/mixins";
 
 #Settings {
+  // Rows lie on translucent cards, so hover and pressed fills are translucent too
+  --color-chat-hover: var(--color-interactive-element-hover);
+  --color-item-active: var(--color-interactive-element-active);
+
   height: 100%;
 
-  .multiline-item .title-with-date {
+  // Chat previews outside the content keep the opaque `--color-item-hover` for their avatar cut-out rings
+  .settings-content,
+  .settings-picker-islands {
+    --color-item-hover: var(--color-interactive-element-hover);
+  }
+
+  .title-with-date {
     display: flex;
     justify-content: space-between;
 
@@ -39,9 +49,11 @@
   .left-header {
     padding-right: 0.8125rem;
 
+    // The profile and scrolled headers lift as a lighter glass band, which turns opaque with the column
+    &:not(.secondary),
     &:has(~ .scrolled),
     &:has(~ .settings-fab-wrapper .scrolled) {
-      background-color: var(--color-background);
+      background-color: color-mix(in srgb, var(--color-background) var(--left-column-glass-tint), transparent);
     }
   }
 }
@@ -53,7 +65,7 @@
   justify-content: space-between;
 }
 
-.settings-highlight {
+.settings-highlight:not([data-list-row]) {
   border-radius: var(--border-radius-default);
   animation: settings-highlight 1.6s ease-in-out 0.2s;
 
@@ -97,6 +109,11 @@
 
   @include mixins.adapt-padding-to-scrollbar(1rem);
 
+  // Shows the column glass, also through the gili `Surface` fill
+  #Settings & {
+    background-color: transparent;
+  }
+
   &.password-form .input-group.error label::first-letter {
     text-transform: uppercase;
   }
@@ -105,6 +122,25 @@
   // which cascades into the inner input and collapses the gap before the submit button
   &.password-form .settings-input .input-group {
     --input-group-margin: 1.125rem;
+  }
+
+  &.password-form .description {
+    margin: 0 1rem 1rem;
+    font-size: 0.875rem;
+  }
+
+  .passcode-strength {
+    &.low {
+      color: var(--color-error);
+    }
+
+    &.medium {
+      color: var(--color-warning);
+    }
+
+    &.high {
+      color: var(--color-text-green);
+    }
   }
 
   &.infinite-scroll {
@@ -262,32 +298,6 @@
     }
   }
 
-  .ListItem {
-    &.narrow {
-      margin-bottom: 0;
-    }
-
-    .multiline-item {
-      .subtitle.tight {
-        line-height: 1rem;
-      }
-    }
-
-    &.destructive {
-      .ListItem-button {
-        color: var(--color-error);
-
-        .icon {
-          color: inherit;
-        }
-      }
-    }
-
-    & + .settings-item-description {
-      margin-top: 0.5rem;
-    }
-  }
-
   .radio-group {
     .Radio:last-child {
       margin-bottom: 0;
@@ -299,9 +309,7 @@
   }
 
   &__current-value {
-    margin-inline-start: auto;
     padding-inline-start: 0.5rem;
-
     font-size: 0.9375rem;
     line-height: 1rem;
     color: var(--color-text-secondary);
@@ -325,11 +333,11 @@
 
 .settings-picker-islands {
   padding: 1rem;
-  background-color: var(--color-background-secondary);
 }
 
 .settings-input {
-  padding: 0.125rem;
+  // Floated labels and length counters stand out of their fields, so they keep clear of the island edges
+  padding: 0.5rem 0.125rem;
 }
 
 .settings-input > :last-child {

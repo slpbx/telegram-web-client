@@ -1,4 +1,5 @@
 import type {
+  ApiAiComposeStyle,
   ApiAiComposeToneType,
   ApiAppConfig,
   ApiAttachBot,
@@ -48,6 +49,7 @@ import type {
   ApiSticker,
   ApiStickerSet,
   ApiStoryAlbum,
+  ApiStoryPostingCheck,
   ApiTimezone,
   ApiTonAmount,
   ApiTonConnectSession,
@@ -87,6 +89,7 @@ import type {
   StarGiftCategory,
   StarsSubscriptions,
   StarsTransactionHistory,
+  StoryPostSettings,
   TextSummary,
   Thread,
   ThreadId,
@@ -118,6 +121,7 @@ export type GlobalState = {
     tones: ApiAiComposeToneType[];
     hash: string;
   };
+  aiChatStyleByChatId: Record<string, ApiAiComposeStyle>;
   isCacheApiSupported?: boolean;
   connectionState?: ApiUpdateConnectionStateType;
   currentUserId?: string;
@@ -312,6 +316,8 @@ export type GlobalState = {
     sponsoredByChatId: Record<string, ApiSponsoredMessage>;
     pollById: Record<string, ApiMessagePoll>;
     webPageById: Record<string, ApiWebPage>;
+    // Albums of chat list previews that were requested once, keyed by `chatId` and `groupedId`. Not cached.
+    requestedAlbumKeys?: Record<string, true>;
   };
 
   stories: {
@@ -326,6 +332,9 @@ export type GlobalState = {
     };
     stealthMode: ApiStealthMode;
     albumsByPeerId: Record<string, ApiStoryAlbum[]>;
+    postingCheckByPeerId?: Record<string, { check: ApiStoryPostingCheck; date: number }>;
+    blockedIds?: string[];
+    chatsToPostIds?: string[];
   };
 
   groupCalls: {
@@ -512,6 +521,7 @@ export type GlobalState = {
     botVerificationShownPeerIds: string[];
     accountDaysTtl: number;
     passkeys?: ApiPasskey[];
+    storyPostSettings?: StoryPostSettings;
   };
 
   transcriptions: Record<string, ApiTranscription>;

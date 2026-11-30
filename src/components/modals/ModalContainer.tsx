@@ -22,6 +22,7 @@ import AutoDeleteTimerModal from './autoDeleteTimer/AutoDeleteTimerModal.async';
 import BirthdaySetupModal from './birthday/BirthdaySetupModal.async';
 import BoostModal from './boost/BoostModal.async';
 import BotCreationModal from './botCreation/BotCreationModal.async';
+import BotInviteModal from './botInvite/BotInviteModal.async';
 import BrowserModal from './browser/BrowserModal.async';
 import ChatInviteModal from './chatInvite/ChatInviteModal.async';
 import ChatlistModal from './chatlist/ChatlistModal.async';
@@ -47,6 +48,8 @@ import GiftInfoModal from './gift/info/GiftInfoModal.async';
 import GiftLockedModal from './gift/locked/GiftLockedModal.async';
 import GiftDescriptionRemoveModal from './gift/message/GiftDescriptionRemoveModal.async';
 import GiftOfferAcceptModal from './gift/offer/GiftOfferAcceptModal.async';
+import GiftOnchainOfferDeclineModal from './gift/offer/GiftOnchainOfferDeclineModal.async';
+import GiftOnchainOfferModal from './gift/offer/GiftOnchainOfferModal.async';
 import GiftPreviewModal from './gift/preview/GiftPreviewModal.async';
 import GiftRecipientPicker from './gift/recipient/GiftRecipientPicker.async';
 import GiftResalePriceComposerModal from './gift/resale/GiftResalePriceComposerModal.async';
@@ -57,6 +60,7 @@ import GiftTransferConfirmModal from './gift/transfer/GiftTransferConfirmModal.a
 import GiftTransferModal from './gift/transfer/GiftTransferModal.async';
 import GiftUpgradeModal from './gift/upgrade/GiftUpgradeModal.async';
 import GiftInfoValueModal from './gift/value/GiftInfoValueModal.async';
+import GiftWalletOperationModal from './gift/wallet/GiftWalletOperationModal.async';
 import GiftWithdrawModal from './gift/withdraw/GiftWithdrawModal.async';
 import GiftCodeModal from './giftcode/GiftCodeModal.async';
 import InviteViaLinkModal from './inviteViaLink/InviteViaLinkModal.async';
@@ -68,6 +72,7 @@ import MapModal from './map/MapModal.async';
 import MediaAccessModal from './mediaAccess/MediaAccessModal.async';
 import MusicPickerModal from './musicPicker/MusicPickerModal.async';
 import OneTimeMediaModal from './oneTimeMedia/OneTimeMediaModal.async';
+import PaidMessageConfirmModal from './paidMessageConfirm/PaidMessageConfirmModal.async';
 import PaidReactionModal from './paidReaction/PaidReactionModal.async';
 import PasskeyModal from './passkey/PasskeyModal.async';
 import PollModal from './poll/PollModal.async';
@@ -90,6 +95,7 @@ import StarsBalanceModal from './stars/StarsBalanceModal.async';
 import StarsPaymentModal from './stars/StarsPaymentModal.async';
 import StarsSubscriptionModal from './stars/subscription/StarsSubscriptionModal.async';
 import StarsTransactionInfoModal from './stars/transaction/StarsTransactionModal.async';
+import GramWithdrawModal from './stars/withdraw/GramWithdrawModal.async';
 import StealthModeModal from './storyStealthMode/StealthModeModal.async';
 import SuggestedPostApprovalModal from './suggestedPostApproval/SuggestedPostApprovalModal.async';
 import SuggestedStatusModal from './suggestedStatus/SuggestedStatusModal.async';
@@ -115,6 +121,7 @@ type ModalKey = keyof Pick<TabState,
   'reportAdModal' |
   'reportModal' |
   'starsBalanceModal' |
+  'gramWithdrawModal' |
   'walletModal' |
   'walletCardModal' |
   'starsPayment' |
@@ -135,6 +142,8 @@ type ModalKey = keyof Pick<TabState,
   'giftInfoValueModal' |
   'lockedGiftModal' |
   'giftResalePriceComposerModal' |
+  'giftOnchainOfferModal' |
+  'giftOnchainOfferDeclineModal' |
   'suggestedStatusModal' |
   'emojiStatusAccessModal' |
   'locationAccessModal' |
@@ -161,6 +170,7 @@ type ModalKey = keyof Pick<TabState,
   'giftTransferModal' |
   'giftTransferConfirmModal' |
   'giftMoveToWalletModal' |
+  'giftWalletOperationModal' |
   'giftDescriptionRemoveModal' |
   'giftOfferAcceptModal' |
   'chatRefundModal' |
@@ -187,12 +197,15 @@ type ModalKey = keyof Pick<TabState,
   'languageModal' |
   'autoDeleteTimerModal' |
   'botCreationModal' |
+  'botInviteModal' |
   'settingsConfirmation' |
   'mediaAccessModal' |
-  'joinGroupCallModal'
+  'joinGroupCallModal' |
+  'paidMessageConfirmModal'
 >;
 type WrappedModalKey = 'pollModal' | 'musicPicker' | 'mapModal' | 'safeLinkModalUrl' | 'autoDeleteTimerModal'
-  | 'botCreationModal' | 'settingsConfirmation' | 'mediaAccessModal' | 'joinGroupCallModal';
+  | 'botCreationModal' | 'botInviteModal' | 'settingsConfirmation' | 'mediaAccessModal' | 'joinGroupCallModal'
+  | 'paidMessageConfirmModal';
 type LegacyModalKey = Exclude<ModalKey, WrappedModalKey>;
 
 type ModalStateProps = {
@@ -263,6 +276,7 @@ const LEGACY_MODALS: LegacyModalRegistry = {
   collectibleInfoModal: CollectibleInfoModal,
   starsPayment: StarsPaymentModal,
   starsBalanceModal: StarsBalanceModal,
+  gramWithdrawModal: GramWithdrawModal,
   walletModal: WalletModal,
   walletCardModal: WalletCardModal,
   starsTransactionModal: StarsTransactionInfoModal,
@@ -279,6 +293,8 @@ const LEGACY_MODALS: LegacyModalRegistry = {
   giftInfoValueModal: GiftInfoValueModal,
   lockedGiftModal: GiftLockedModal,
   giftResalePriceComposerModal: GiftResalePriceComposerModal,
+  giftOnchainOfferModal: GiftOnchainOfferModal,
+  giftOnchainOfferDeclineModal: GiftOnchainOfferDeclineModal,
   suggestedStatusModal: SuggestedStatusModal,
   emojiStatusAccessModal: EmojiStatusAccessModal,
   locationAccessModal: LocationAccessModal,
@@ -305,6 +321,7 @@ const LEGACY_MODALS: LegacyModalRegistry = {
   giftTransferModal: GiftTransferModal,
   giftTransferConfirmModal: GiftTransferConfirmModal,
   giftMoveToWalletModal: GiftMoveToWalletModal,
+  giftWalletOperationModal: GiftWalletOperationModal,
   giftDescriptionRemoveModal: GiftDescriptionRemoveModal,
   giftOfferAcceptModal: GiftOfferAcceptModal,
   chatRefundModal: ChatRefundModal,
@@ -337,9 +354,11 @@ const WRAPPED_MODALS: WrappedModalRegistry = {
   safeLinkModalUrl: SafeLinkModal,
   autoDeleteTimerModal: AutoDeleteTimerModal,
   botCreationModal: BotCreationModal,
+  botInviteModal: BotInviteModal,
   settingsConfirmation: SettingsConfirmationModal,
   mediaAccessModal: MediaAccessModal,
   joinGroupCallModal: JoinGroupCallModal,
+  paidMessageConfirmModal: PaidMessageConfirmModal,
 };
 
 const LEGACY_MODAL_KEYS = Object.keys(LEGACY_MODALS) as LegacyModalKey[];

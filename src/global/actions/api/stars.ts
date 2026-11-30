@@ -4,21 +4,33 @@ import type {
   ApiSavedStarGift,
   ApiStarGiftAttribute,
   ApiStarGiftUnique,
+  ApiTonAmount,
 } from '../../../api/types';
+import type { RegularLangKey } from '../../../types/language';
+import type { RegularLangFnParameters } from '../../../util/localization';
+import type { RequiredGlobalActions } from '../../index';
 import type { ActionReturnType } from '../../types';
 
 import {
   DEFAULT_RESALE_GIFTS_FILTER_OPTIONS,
+  GIFT_PASSWORD_ERRORS,
+  GRAM_TRANSFER_FEE_RESERVE,
   STARS_CURRENCY_CODE,
   TON_CURRENCY_CODE,
 } from '../../../config';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
+import { formatTonShortFromNanos } from '../../../util/formatCurrency';
 import { buildCollectionByCallback, buildCollectionByKey } from '../../../util/iteratees';
+import { getTranslationFn } from '../../../util/localization';
+import { formatTonNumber } from '../../../util/localization/format';
+import { pause } from '../../../util/schedulers';
 import { getServerTime } from '../../../util/serverTime';
 import { callApi } from '../../../api/gramjs';
 import { preloadGiftAttributeStickers } from '../../../components/common/helpers/gifts';
 import { RESALE_GIFTS_LIMIT } from '../../../limits';
-import { areInputSavedGiftsEqual, getRequestInputSavedStarGift } from '../../helpers/payments';
+import {
+  areInputSavedGiftsEqual, buildLocalTonWithdrawalId, getIsTonWithdrawal, getRequestInputSavedStarGift,
+} from '../../helpers/payments';
 import { addActionHandler, getGlobal, getPromiseActions, setGlobal } from '../../index';
 import {
   appendStarsSubscriptions,
@@ -26,9 +38,11 @@ import {
   removePeerSavedGift,
   replaceGiftAuction,
   replacePeerSavedGifts,
+  replaceTonWithdrawal,
   updateChats,
   updatePeerFullInfo,
   updatePeerStarGiftCollections,
+  updateResaleGiftsForLoad,
   updateStarsBalance,
   updateStarsSubscriptionLoading,
   updateUsers,
@@ -44,10 +58,34 @@ import {
   selectPeerFullInfo,
   selectPeerSavedGifts,
   selectPeerStarGiftCollections,
+  selectResaleGiftsRequestFilter,
   selectTabState,
 } from '../../selectors';
+import { clearOnchainOfferBusy, markOnchainOfferBusy } from './wallet';
 
 const loadingQrCodeGiftsKeys = new Set<string>();
+
+const GRAM_WITHDRAW_ERROR_KEYS: Record<string, RegularLangKey> = {
+  AVAILABLE_BALANCE_TOO_SMALL: 'GramWithdrawNothing',
+  AMOUNT_TOO_SMALL: 'GramWithdrawNothing',
+  API_WITHDRAWAL_FEATURE_DISABLED: 'GramWithdrawUnavailable',
+  FEATURE_DISABLED: 'GramWithdrawUnavailable',
+  STARS_REVENUE_ONLY_TON: 'GramWithdrawOnlyTon',
+  WALLET_CREATING: 'ErrorWalletCreating',
+  WALLET_UNAVAILABLE: 'WalletUnavailable',
+  PASSWORD_MISSING: 'GramWithdrawNoPassword',
+};
+const GRAM_WITHDRAWAL_FIRST_CHECK_DELAY = 1000;
+const GRAM_WITHDRAWAL_CHECK_INTERVAL = 4000;
+const GRAM_WITHDRAWAL_TRACKING_DURATION = 600;
+const GRAM_WITHDRAWAL_DATE_MARGIN = 120;
+const GRAM_WITHDRAWAL_HISTORY_LIMIT = 10;
+const WALLET_TOP_UP_CHECK_INTERVAL = 2000;
+const WALLET_TOP_UP_RELOAD_STEP = 5;
+const WALLET_TOP_UP_WAIT_DURATION = 180000;
+const GIFT_EARNINGS_NOTIFICATION_DURATION = 5000;
+
+let lastGramWithdrawalTrackingId = 0;
 
 addActionHandler('loadStarStatus', async (global): Promise<void> => {
   const currentStarsStatus = global.stars;
@@ -113,6 +151,340 @@ addActionHandler('loadStarStatus', async (global): Promise<void> => {
 
   setGlobal(global);
 });
+
+addActionHandler('checkGramWithdrawal', async (global, actions, payload): Promise<void> => {
+  const { tabId = getCurrentTabId() } = payload || {};
+
+  const modal = selectTabState(global, tabId).starsBalanceModal;
+  if (!modal || modal.isWithdrawalChecking) return;
+
+  const checkingModal = { ...modal, isWithdrawalChecking: true };
+  global = updateTabState(global, { starsBalanceModal: checkingModal }, tabId);
+  setGlobal(global);
+
+  const availableBalance = await callApi('fetchTonAvailableBalance');
+
+  global = getGlobal();
+
+  // The screen may have been closed, and opened again, during the request
+  if (selectTabState(global, tabId).starsBalanceModal !== checkingModal) return;
+
+  global = updateTabState(global, {
+    starsBalanceModal: { ...checkingModal, isWithdrawalChecking: undefined },
+  }, tabId);
+  setGlobal(global);
+
+  if (!availableBalance) {
+    actions.showNotification({ message: { key: 'GramWithdrawError' }, tabId });
+    return;
+  }
+
+  if (!availableBalance.amount) {
+    actions.showNotification({ message: { key: 'GramWithdrawNothing' }, tabId });
+    return;
+  }
+
+  actions.openGramWithdrawModal({ amount: availableBalance, tabId });
+});
+
+addActionHandler('withdrawGramEarnings', async (global, actions, payload): Promise<void> => {
+  const { password, tabId = getCurrentTabId() } = payload;
+
+  let modal = selectTabState(global, tabId).gramWithdrawModal;
+  if (!modal) return;
+
+  const { amount } = modal;
+
+  global = updateTabState(global, {
+    gramWithdrawModal: {
+      ...modal,
+      isLoading: true,
+      errorKey: undefined,
+      passwordErrorKey: undefined,
+    },
+  }, tabId);
+  setGlobal(global);
+
+  const { result, sentAt, knownTransactionIds } = await sendGramWithdrawal(password);
+
+  global = getGlobal();
+
+  // The dialog may have been closed, and opened again, during the request
+  modal = selectTabState(global, tabId).gramWithdrawModal;
+  const isOwnModal = modal?.amount === amount;
+
+  if (result === true) {
+    if (isOwnModal) actions.closeGramWithdrawModal({ tabId });
+    trackGramWithdrawal(actions, amount, sentAt, knownTransactionIds, tabId);
+    return;
+  }
+
+  if (!modal || !isOwnModal) return;
+
+  global = updateTabState(global, {
+    gramWithdrawModal: {
+      ...modal,
+      isLoading: false,
+      ...getGramWithdrawErrorKeys(result || undefined),
+    },
+  }, tabId);
+  setGlobal(global);
+});
+
+addActionHandler('loadGiftWalletEarnings', async (global, actions, payload): Promise<void> => {
+  const { tabId = getCurrentTabId() } = payload || {};
+
+  if (!selectTabState(global, tabId).giftWalletOperationModal) return;
+
+  // The earnings are offered against a fresh wallet balance, which may already cover the purchase. A failed balance
+  // reload leaves the stored one.
+  const [availableBalance] = await Promise.all([
+    callApi('fetchTonAvailableBalance'),
+    getPromiseActions().loadWalletState().catch(() => undefined),
+  ]);
+
+  global = getGlobal();
+
+  // A preparation in flight drops its answer once the window state is replaced, so the earnings wait for it
+  const modal = selectTabState(global, tabId).giftWalletOperationModal;
+  if (!modal || modal.isLoading) return;
+
+  // Earnings that failed to load are not offered, so the window falls back to the top-up
+  global = updateTabState(global, {
+    giftWalletOperationModal: { ...modal, earningsAmount: availableBalance?.amount ?? 0n },
+  }, tabId);
+  setGlobal(global);
+});
+
+addActionHandler('withdrawGiftWalletEarnings', async (global, actions, payload): Promise<void> => {
+  const { password, tabId = getCurrentTabId() } = payload;
+
+  let modal = selectTabState(global, tabId).giftWalletOperationModal;
+  const amount = modal?.earningsAmount;
+  if (modal?.earningsWithdrawal?.status !== 'password' || !amount) return;
+
+  const previousBalance = global.wallet?.state?.balance ?? 0n;
+
+  // The answers belong to this withdrawal only while the window still waits for them
+  const pending = { status: 'pending' } as const;
+  global = updateTabState(global, { giftWalletOperationModal: { ...modal, earningsWithdrawal: pending } }, tabId);
+  setGlobal(global);
+
+  const { result, sentAt, knownTransactionIds } = await sendGramWithdrawal(password);
+
+  global = getGlobal();
+  modal = selectTabState(global, tabId).giftWalletOperationModal;
+  const isOwnWithdrawal = modal?.earningsWithdrawal === pending;
+
+  if (result !== true) {
+    if (!isOwnWithdrawal) return;
+
+    // A wrong password is typed again. Other errors leave the earnings out of this window, so the next confirmation
+    // offers a top-up.
+    const { errorKey, passwordErrorKey } = getGramWithdrawErrorKeys(result || undefined);
+    global = updateTabState(global, {
+      giftWalletOperationModal: {
+        ...modal!,
+        earningsAmount: passwordErrorKey ? amount : 0n,
+        earningsWithdrawal: passwordErrorKey ? { status: 'password', passwordErrorKey } : undefined,
+      },
+    }, tabId);
+    setGlobal(global);
+
+    if (errorKey) actions.showNotification({ message: errorKey, tabId });
+    return;
+  }
+
+  const waiting = { status: 'waiting' } as const;
+  if (isOwnWithdrawal) {
+    global = updateTabState(global, { giftWalletOperationModal: { ...modal!, earningsWithdrawal: waiting } }, tabId);
+    setGlobal(global);
+  }
+
+  // The history shows the withdrawal on its way and reports a failure. The Gram are awaited in the wallet itself, and
+  // the window reports their arrival instead of the history.
+  let hasFailed = false;
+  void trackGramWithdrawal(
+    actions, { currency: TON_CURRENCY_CODE, amount }, sentAt, knownTransactionIds, tabId, true,
+  ).then((withdrawal) => {
+    hasFailed = Boolean(withdrawal?.hasFailed);
+  });
+
+  // As in the Android app, the wallet balance is checked every 2 s and reloaded every 10 s, for up to 3 min. The wait
+  // ends when the withdrawn Gram arrive; whether they cover the purchase is up to its preparation.
+  const hasArrived = await waitForWalletTopUp(actions, previousBalance, amount, () => hasFailed);
+
+  global = getGlobal();
+  modal = selectTabState(global, tabId).giftWalletOperationModal;
+  const isStillWaiting = modal?.earningsWithdrawal === waiting;
+
+  if (!hasFailed && !hasArrived) {
+    actions.showNotification({
+      message: { key: 'GiftWalletEarningsPending' }, duration: GIFT_EARNINGS_NOTIFICATION_DURATION, tabId,
+    });
+  } else if (hasArrived && !isStillWaiting) {
+    actions.showNotification({
+      message: { key: 'GiftWalletEarningsArrived' }, duration: GIFT_EARNINGS_NOTIFICATION_DURATION, tabId,
+    });
+  }
+
+  if (!isStillWaiting) return;
+
+  // The user confirms the purchase again; a window the wallet was short for prepares it once the balance changes. The
+  // earnings are loaded again if the wallet still lacks Gram.
+  global = updateTabState(global, {
+    giftWalletOperationModal: { ...modal!, earningsAmount: undefined, earningsWithdrawal: undefined },
+  }, tabId);
+  setGlobal(global);
+});
+
+async function waitForWalletTopUp(
+  actions: RequiredGlobalActions, previousBalance: bigint, amount: bigint, getHasFailed: () => boolean,
+) {
+  const startedAt = Date.now();
+  // The withdrawal reaches the wallet without its network fee
+  const expectedBalance = previousBalance + amount - GRAM_TRANSFER_FEE_RESERVE;
+
+  for (let checkCount = 0; Date.now() - startedAt < WALLET_TOP_UP_WAIT_DURATION; checkCount++) {
+    if (getHasFailed()) return false;
+
+    const global = getGlobal();
+    const balance = global.wallet?.state?.balance;
+    if (balance !== undefined && balance > previousBalance && balance >= expectedBalance) return true;
+
+    if (checkCount % WALLET_TOP_UP_RELOAD_STEP === 0) actions.loadWalletState();
+    await pause(WALLET_TOP_UP_CHECK_INTERVAL);
+  }
+
+  return false;
+}
+
+async function sendGramWithdrawal(password: string) {
+  const baseline = await callApi('fetchStarsTransactions', {
+    isTon: true,
+    isOutbound: true,
+    limit: GRAM_WITHDRAWAL_HISTORY_LIMIT,
+    shouldIgnoreErrors: true,
+  });
+
+  const global = getGlobal();
+  const knownTransactionIds = new Set([
+    ...(global.ton?.history.all?.transactions || []),
+    ...(baseline?.history || []),
+  ].map(({ id }) => id));
+  const sentAt = getServerTime();
+  const result = await callApi('withdrawTonRevenueToWallet', { password });
+
+  return { result, sentAt, knownTransactionIds };
+}
+
+function getGramWithdrawErrorKeys(error?: { errorMessage?: string; messageKey: RegularLangFnParameters }) {
+  const errorKey = getGramWithdrawErrorKey(error);
+  const isPasswordError = Boolean(error?.errorMessage && GIFT_PASSWORD_ERRORS.has(error.errorMessage));
+
+  return {
+    errorKey: isPasswordError ? undefined : errorKey,
+    passwordErrorKey: isPasswordError ? errorKey : undefined,
+  };
+}
+
+function getGramWithdrawErrorKey(
+  error?: { errorMessage?: string; messageKey: RegularLangFnParameters },
+): RegularLangFnParameters {
+  const key = error?.errorMessage && GRAM_WITHDRAW_ERROR_KEYS[error.errorMessage];
+  if (key) return { key };
+
+  return error && error.messageKey.key !== 'ErrorUnexpectedMessage' ? error.messageKey : { key: 'GramWithdrawError' };
+}
+
+async function trackGramWithdrawal(
+  actions: RequiredGlobalActions,
+  amount: ApiTonAmount,
+  sentAt: number,
+  knownTransactionIds: Set<string | undefined>,
+  tabId: number,
+  noSentNotification?: boolean,
+) {
+  const trackingId = ++lastGramWithdrawalTrackingId;
+  const localId = buildLocalTonWithdrawalId(trackingId);
+
+  let global = getGlobal();
+  global = replaceTonWithdrawal(global, localId, {
+    id: localId,
+    amount: { currency: TON_CURRENCY_CODE, amount: -amount.amount },
+    date: sentAt,
+    peer: { type: 'fragment' },
+    isPending: true,
+  });
+  setGlobal(global);
+
+  let delay = GRAM_WITHDRAWAL_FIRST_CHECK_DELAY;
+
+  while (getServerTime() - sentAt < GRAM_WITHDRAWAL_TRACKING_DURATION) {
+    await pause(delay);
+    delay = GRAM_WITHDRAWAL_CHECK_INTERVAL;
+
+    const result = await callApi('fetchStarsTransactions', {
+      isTon: true,
+      isOutbound: true,
+      limit: GRAM_WITHDRAWAL_HISTORY_LIMIT,
+      shouldIgnoreErrors: true,
+    });
+    if (trackingId !== lastGramWithdrawalTrackingId) break;
+    if (!result) continue;
+
+    global = getGlobal();
+    if (result.balance.amount !== global.ton?.balance.amount) {
+      global = updateStarsBalance(global, result.balance);
+    }
+
+    const withdrawal = result.history?.filter(getIsTonWithdrawal).find(({ id, date }) => (
+      id && !knownTransactionIds.has(id) && date >= sentAt - GRAM_WITHDRAWAL_DATE_MARGIN
+    ));
+    if (!withdrawal || withdrawal.isPending) {
+      setGlobal(global);
+      continue;
+    }
+
+    global = replaceTonWithdrawal(global, localId, withdrawal);
+    setGlobal(global);
+
+    actions.loadWalletState();
+    actions.loadWalletTransactions({ shouldRefresh: true });
+
+    if (withdrawal.hasFailed) {
+      actions.showNotification({
+        title: { key: 'WalletSendFailedTitle' },
+        message: { key: 'GramWithdrawError' },
+        tabId,
+      });
+      return withdrawal;
+    }
+
+    if (noSentNotification) return withdrawal;
+
+    const nanos = -withdrawal.amount.amount;
+    actions.showNotification({
+      title: {
+        key: 'GramWithdrawSent',
+        variables: { amount: formatTonNumber(getTranslationFn(), nanos, true) },
+        options: { pluralValue: Number(formatTonShortFromNanos(nanos)) },
+      },
+      message: { key: 'GramWithdrawSentText' },
+      actionText: { key: 'Open' },
+      action: { action: 'openWalletModal', payload: { tabId } },
+      tabId,
+    });
+
+    return withdrawal;
+  }
+
+  global = getGlobal();
+  global = replaceTonWithdrawal(global, localId);
+  setGlobal(global);
+
+  return undefined;
+}
 
 addActionHandler('loadStarsTransactions', async (global, actions, payload): Promise<void> => {
   const { type, isTon } = payload;
@@ -231,62 +603,74 @@ addActionHandler('loadMyUniqueGifts', async (global, actions, payload): Promise<
 });
 
 addActionHandler('updateResaleGiftsFilter', (global, actions, payload): ActionReturnType => {
-  const {
-    filter, tabId = getCurrentTabId(),
-  } = payload;
-
-  const tabState = selectTabState(global, tabId);
+  const { filter, tabId = getCurrentTabId() } = payload;
+  const { resaleGifts } = selectTabState(global, tabId);
   global = updateTabState(global, {
     resaleGifts: {
-      ...tabState.resaleGifts,
-      filter,
+      ...resaleGifts,
+      filter: {
+        ...resaleGifts.filter,
+        ...filter,
+      },
     },
   }, tabId);
-  if (tabState.resaleGifts.giftId) {
-    actions.loadResaleGifts({ giftId: tabState.resaleGifts.giftId, shouldRefresh: true, tabId });
-  }
-
   setGlobal(global);
+  if (resaleGifts.giftId) actions.loadResaleGifts({ giftId: resaleGifts.giftId, shouldRefresh: true, tabId });
 });
 
 addActionHandler('loadResaleGifts', async (global, actions, payload): Promise<void> => {
-  const {
-    giftId, shouldRefresh, tabId = getCurrentTabId(),
-  } = payload;
-
+  const { giftId, tabId = getCurrentTabId() } = payload;
   let tabState = selectTabState(global, tabId);
-  if (tabState.resaleGifts.isLoading || (tabState.resaleGifts.isAllLoaded && !shouldRefresh)) return;
+  const filter = selectResaleGiftsRequestFilter(global, tabId);
+  const shouldRefresh = Boolean(payload.shouldRefresh || filter !== tabState.resaleGifts.filter);
+  if (!shouldRefresh && (tabState.resaleGifts.isLoading || tabState.resaleGifts.isAllLoaded)) return;
 
-  global = updateTabState(global, {
-    resaleGifts: {
-      ...tabState.resaleGifts,
-      isLoading: true,
-      ...(shouldRefresh && {
+  const forPeerId = tabState.giftModal?.forPeerId;
+  global = updateResaleGiftsForLoad(global, giftId, filter, shouldRefresh, tabId);
+  const request = selectTabState(global, tabId).resaleGifts;
+  // Without a selected source the market stays empty instead of showing every source
+  if (!request.filter.starsOnly && !request.filter.tonOnly && !request.filter.fragmentOnly) {
+    global = updateTabState(global, {
+      resaleGifts: {
+        ...request,
+        gifts: [],
         count: 0,
-        nextOffset: undefined,
-        isAllLoaded: false,
-      }),
-    },
-  }, tabId);
-  setGlobal(global);
+        isLoading: false,
+        isAllLoaded: true,
+        updateIteration: request.updateIteration + 1,
+      },
+    }, tabId);
+    setGlobal(global);
+    return;
+  }
 
-  global = getGlobal();
-  tabState = selectTabState(global, tabId);
-  const nextOffset = tabState.resaleGifts.nextOffset;
-  const attributesHash = tabState.resaleGifts.attributesHash;
-  const filter = tabState.resaleGifts.filter;
+  setGlobal(global);
 
   const result = await callApi('fetchResaleGifts', {
     giftId,
-    offset: nextOffset,
+    offset: request.nextOffset,
     limit: RESALE_GIFTS_LIMIT,
-    attributesHash,
-    filter,
+    attributesHash: request.attributesHash,
+    filter: request.filter,
   });
 
-  if (!result) {
+  global = getGlobal();
+  tabState = selectTabState(global, tabId);
+  if (tabState?.resaleGifts !== request || tabState.giftModal?.forPeerId !== forPeerId) return;
+  if (selectResaleGiftsRequestFilter(global, tabId) !== request.filter) {
+    actions.loadResaleGifts({ giftId, shouldRefresh: true, tabId });
     return;
-  };
+  }
+  if (!result) {
+    global = updateTabState(global, { resaleGifts: { ...request, isLoading: false } }, tabId);
+    setGlobal(global);
+    return;
+  }
+
+  if (!result.gifts.length && request.nextOffset && result.nextOffset === request.nextOffset) {
+    actions.loadResaleGifts({ giftId, shouldRefresh: true, tabId });
+    return;
+  }
 
   const {
     chats,
@@ -296,20 +680,22 @@ addActionHandler('loadResaleGifts', async (global, actions, payload): Promise<vo
   global = getGlobal();
   tabState = selectTabState(global, tabId);
 
+  // A request without a cursor loads the first page, which replaces the gifts kept from a failed refresh
+  const isFirstPage = !request.nextOffset;
   const currentGifts = tabState.resaleGifts.gifts;
-  const newGifts = !shouldRefresh ? currentGifts.concat(result.gifts) : result.gifts;
+  const newGifts = isFirstPage ? result.gifts : currentGifts.concat(result.gifts);
   const currentUpdateIteration = tabState.resaleGifts.updateIteration;
-  const shouldUpdateIteration = tabState.resaleGifts.giftId !== giftId || shouldRefresh;
+  const shouldUpdateIteration = tabState.resaleGifts.giftId !== giftId || isFirstPage;
   const updateIteration = shouldUpdateIteration ? currentUpdateIteration + 1 : currentUpdateIteration;
   global = updateTabState(global, {
     resaleGifts: {
       ...tabState.resaleGifts,
       giftId,
-      count: result.count || tabState.resaleGifts.count,
+      count: result.count,
       gifts: newGifts,
       attributes: result.attributes || tabState.resaleGifts.attributes,
       counters: result.counters || tabState.resaleGifts.counters,
-      attributesHash: result.attributesHash,
+      attributesHash: result.attributesHash ?? tabState.resaleGifts.attributesHash,
       nextOffset: result.nextOffset,
       isLoading: false,
       isAllLoaded: !result.nextOffset,
@@ -841,6 +1227,27 @@ addActionHandler('declineStarGiftOffer', async (global, actions, payload): Promi
     offerMsgId: messageId,
     shouldDecline: true,
   });
+});
+
+addActionHandler('declineStarGiftOnchainOffer', async (global, actions, payload): Promise<void> => {
+  const { messageId, tabId = getCurrentTabId() } = payload;
+
+  // The review of the same offer closes first, so its sale cannot be signed while the decline is on its way
+  if (selectTabState(global, tabId).giftWalletOperationModal?.offerMessageId === messageId) {
+    actions.closeGiftWalletOperationModal({ tabId });
+  }
+
+  // The card stays busy until the server answers, so the offer cannot be reviewed and accepted meanwhile
+  markOnchainOfferBusy(messageId, tabId, 'declineOffer');
+
+  const result = await callApi('declineStarGiftOnchainOffer', { offerMsgId: messageId });
+  clearOnchainOfferBusy(messageId, tabId);
+  if (!result) {
+    actions.showNotification({ message: { key: 'ErrorUnexpected' }, tabId });
+    return;
+  }
+
+  actions.showNotification({ message: { key: 'GiftOnchainOfferDeclined' }, tabId });
 });
 
 addActionHandler('loadActiveGiftAuctions', async (global, actions, payload): Promise<void> => {

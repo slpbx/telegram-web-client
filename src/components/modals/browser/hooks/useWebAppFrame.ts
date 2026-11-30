@@ -44,6 +44,7 @@ function useWebAppFrame(
   onEvent: (event: WebAppInboundEvent) => void,
   webApp?: WebApp,
   onLoad?: () => void,
+  isInForeground?: boolean,
 ) {
   const {
     showNotification,
@@ -122,7 +123,7 @@ function useWebAppFrame(
       sendEvent({
         eventType: 'reload_iframe',
       });
-      reloadTimeoutRef.current = setTimeout(() => {
+      reloadTimeoutRef.current = window.setTimeout(() => {
         forceReloadFrame(url);
       }, RELOAD_TIMEOUT);
       return;
@@ -252,6 +253,7 @@ function useWebAppFrame(
       }
 
       if (eventType === 'web_app_open_link') {
+        if (!isInForeground) return;
         if (!isValidProtocol(eventData.url, getGlobal().appConfig.webAppAllowedProtocols)) {
           return;
         }

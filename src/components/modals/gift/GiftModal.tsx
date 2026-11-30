@@ -13,7 +13,7 @@ import type {
   ApiStarsAmount,
 } from '../../../api/types';
 import type { TabState } from '../../../global/types';
-import type { ResaleGiftsFilterOptions, StarGiftCategory } from '../../../types';
+import type { StarGiftCategory } from '../../../types';
 
 import { STARS_CURRENCY_CODE } from '../../../config';
 import { getUserFullName } from '../../../global/helpers';
@@ -34,7 +34,6 @@ import Avatar from '../../common/Avatar';
 import InteractiveSparkles from '../../common/InteractiveSparkles';
 import SafeLink from '../../common/SafeLink';
 import Button from '../../ui/Button';
-import Checkbox from '../../ui/Checkbox';
 import InfiniteScroll from '../../ui/InfiniteScroll';
 import Modal from '../../ui/Modal';
 import Transition from '../../ui/Transition';
@@ -66,7 +65,6 @@ type StateProps = {
   resaleGiftsCount?: number;
   areResaleGiftsLoading?: boolean;
   selectedResaleGift?: ApiStarGift;
-  resaleFilter?: ResaleGiftsFilterOptions;
   tabId: number;
 };
 
@@ -91,18 +89,15 @@ const GiftModal = ({
   resaleGiftsCount,
   areResaleGiftsLoading,
   selectedResaleGift,
-  resaleFilter,
   tabId,
 }: OwnProps & StateProps) => {
   const {
     closeGiftModal,
     openGiftInfoModal,
-    resetResaleGifts,
     loadResaleGifts,
     openGiftInMarket,
     closeResaleGiftsMarket,
     loadMyUniqueGifts,
-    updateResaleGiftsFilter,
     openGiftTransferConfirmModal,
     setGiftModalSelectedGift,
   } = getActions();
@@ -127,7 +122,6 @@ const GiftModal = ({
   const [isGiftScreenHeaderForStarGifts, setIsGiftScreenHeaderForStarGifts] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<StarGiftCategory>('all');
   const [isCategoryListPinned, pinCategoryList, unpinCategoryList] = useFlag(false);
-  const [wasStarsOnlyToggleShown, markStarsOnlyToggleShown, resetStarsOnlyToggleShown] = useFlag(false);
   const triggerSparklesRef = useRef<(() => void) | undefined>();
 
   const areAllGiftsDisallowed = useMemo(() => {
@@ -188,7 +182,7 @@ const GiftModal = ({
       const giftId = 'regularGiftId' in selectedResaleGift
         ? selectedResaleGift.regularGiftId
         : selectedResaleGift.id;
-      loadResaleGifts({ giftId });
+      loadResaleGifts({ giftId, shouldRefresh: true });
     }
   }, [selectedResaleGift]);
 
@@ -197,6 +191,7 @@ const GiftModal = ({
       setShouldShowMainScreenHeader(false);
       setGiftModalSelectedGift({ gift: undefined });
       setSelectedCategory('all');
+      unpinCategoryList();
     }
   }, [isOpen]);
 
@@ -218,18 +213,19 @@ const GiftModal = ({
         const { top: transitionTop } = transitionRef.current.getBoundingClientRect();
         setIsMainScreenHeaderForStarGifts(headerTop - transitionTop <= 0);
       }
-
-      if (categoryListRef.current && scrollerRef.current) {
-        const { top: listTop } = categoryListRef.current.getBoundingClientRect();
-        const { top: scrollerTop } = scrollerRef.current.getBoundingClientRect();
-        const isPinned = listTop - scrollerTop <= CATEGORY_LIST_STICKY_TOP;
-        if (isPinned) {
-          pinCategoryList();
-        } else {
-          unpinCategoryList();
-        }
-      }
     });
+
+    // The pinned category list covers the gifts under it, so it follows every scroll event without a throttle
+    if (categoryListRef.current && scrollerRef.current) {
+      const { top: listTop } = categoryListRef.current.getBoundingClientRect();
+      const { top: scrollerTop } = scrollerRef.current.getBoundingClientRect();
+      const isPinned = listTop - scrollerTop <= CATEGORY_LIST_STICKY_TOP;
+      if (isPinned) {
+        pinCategoryList();
+      } else {
+        unpinCategoryList();
+      }
+    }
   });
 
   const giftPremiumDescription = lang('GiftPremiumDescription', {
@@ -435,7 +431,6 @@ const GiftModal = ({
 
   const handleCloseModal = useLastCallback(() => {
     setGiftModalSelectedGift({ gift: undefined });
-    resetResaleGifts();
     closeGiftModal();
   });
 
@@ -458,28 +453,6 @@ const GiftModal = ({
   const handleRequestAnimation = useLastCallback((animate: NoneToVoidFunction) => {
     triggerSparklesRef.current = animate;
   });
-
-  const handleStarsOnlyChange = useLastCallback((isChecked: boolean) => {
-    updateResaleGiftsFilter({
-      filter: {
-        ...resaleFilter,
-        sortType: resaleFilter?.sortType || 'byDate',
-        starsOnly: isChecked,
-      },
-    });
-  });
-
-  const isStarsOnly = Boolean(resaleFilter?.starsOnly);
-
-  useEffect(() => {
-    resetStarsOnlyToggleShown();
-  }, [selectedResaleGift, resetStarsOnlyToggleShown]);
-
-  useEffect(() => {
-    if (resaleGiftsCount && !areResaleGiftsLoading) {
-      markStarsOnlyToggleShown();
-    }
-  }, [resaleGiftsCount, areResaleGiftsLoading, markStarsOnlyToggleShown]);
 
   function renderMainScreen() {
     return (
@@ -631,18 +604,6 @@ const GiftModal = ({
           />
         )}
       </Transition>
-      {isResaleScreen && (
-        <Checkbox
-          className={buildClassName(
-            styles.starsOnlyToggle,
-            wasStarsOnlyToggleShown && styles.starsOnlyToggleVisible,
-          )}
-          label={lang('GiftResaleStarsOnly')}
-          checked={isStarsOnly}
-          isRound
-          onCheck={handleStarsOnlyChange}
-        />
-      )}
     </Modal>
   );
 };
@@ -675,7 +636,6 @@ export default memo(withGlobal<OwnProps>((global, { modal }): Complete<StateProp
     resaleGiftsCount,
     areResaleGiftsLoading,
     selectedResaleGift,
-    resaleFilter: resaleGifts.filter,
     tabId: selectTabState(global).id,
   };
 })(GiftModal));

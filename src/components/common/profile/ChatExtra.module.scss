@@ -36,7 +36,7 @@
 }
 
 .phone, .description, .link, .miniapp, .notifications, .location, .note, .savedMessages, .botEmojiStatus,
-.botLocation, .botCamera, .botMicrophone, .subscribers {
+.botLocation, .botCamera, .botMicrophone, .subscribers, .botInvite {
   @include mixins.with-vt-type('chatExtra');
 }
 
@@ -52,11 +52,12 @@
 
 .botVerificationSection {
   padding-inline: 1.25rem;
+  overflow-wrap: anywhere;
 
   @include mixins.with-vt-type('chatExtra');
 }
 
-.botManager {
+.botManager, .botInviteInfo {
   @include mixins.with-vt-type('chatExtra');
 }
 
@@ -112,33 +113,16 @@
 }
 
 .noteText {
-  position: relative;
   overflow: hidden;
   display: inline-block;
   width: 100%;
 
-  &::after {
-    pointer-events: none;
-    content: '';
-
-    position: absolute;
-    bottom: 0;
-    left: 0;
-
-    width: 100%;
-    height: 1.5rem;
-
-    opacity: 0;
-    background: linear-gradient(to top, var(--color-background) 0%, transparent 100%);
-
-    transition: opacity 0.3s ease;
-  }
-
   @include mixins.with-vt-type('profileNote');
 }
 
-.noteTextCollapsed::after {
-  opacity: 1;
+// Fades the cut text out with a mask, so the translucent card shows through
+.noteTextCollapsed {
+  @include mixins.gradient-border-bottom(1.5rem);
 }
 
 .noteExpandIcon {

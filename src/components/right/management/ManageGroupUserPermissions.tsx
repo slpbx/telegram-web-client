@@ -16,6 +16,7 @@ import useManagePermissions from '../hooks/useManagePermissions';
 
 import PrivateChatInfo from '../../common/PrivateChatInfo';
 import Island, { IslandTitle } from '../../gili/layout/Island';
+import Row, { RowDividerInset, RowIcon } from '../../gili/layout/Row';
 import PermissionCheckboxList, { MEDIA_DROPDOWN_ROW_COUNT } from '../../main/PermissionCheckboxList';
 import ConfirmDialog from '../../ui/ConfirmDialog';
 import FloatingActionButton from '../../ui/FloatingActionButton';
@@ -38,9 +39,6 @@ type StateProps = {
 };
 
 const ITEM_HEIGHT = 48;
-const SHIFT_HEIGHT_MINUS = 1;
-const BEFORE_ITEMS_COUNT = 2;
-const BEFORE_USER_INFO_HEIGHT = 96;
 
 const ManageGroupUserPermissions = ({
   chat,
@@ -127,8 +125,7 @@ const ManageGroupUserPermissions = ({
   return (
     <div
       className="Management with-shifted-dropdown"
-      style={`--shift-height: ${MEDIA_DROPDOWN_ROW_COUNT * ITEM_HEIGHT - SHIFT_HEIGHT_MINUS}px;`
-        + `--before-shift-height: ${BEFORE_ITEMS_COUNT * ITEM_HEIGHT + BEFORE_USER_INFO_HEIGHT}px;`}
+      style={`--shift-height: ${MEDIA_DROPDOWN_ROW_COUNT * ITEM_HEIGHT}px;`}
     >
       <div className="custom-scroll">
         <Island className={buildClassName('without-bottom-shadow', isMediaDropdownOpen && 'dropdown-open')}>
@@ -160,9 +157,14 @@ const ManageGroupUserPermissions = ({
               isMediaDropdownOpen && 'shifted',
             )}
           >
-            <ListItem icon="delete-user" ripple destructive onClick={openBanConfirmationDialog}>
-              {lang('UserRestrictionsBlock')}
-            </ListItem>
+            <Row
+              before={<RowIcon name="delete-user" />}
+              title={lang('UserRestrictionsBlock')}
+              dividerInset={RowDividerInset.IconRegular}
+              tone="destructive"
+              ripple
+              onClick={openBanConfirmationDialog}
+            />
           </Island>
         )}
       </div>

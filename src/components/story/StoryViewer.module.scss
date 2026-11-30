@@ -148,6 +148,13 @@
   }
 }
 
+.slideRemoved {
+  .slideInner {
+    opacity: 0;
+    transition: opacity 350ms ease-in-out;
+  }
+}
+
 .slide {
   position: absolute;
   top: 50%;
@@ -788,7 +795,6 @@
     --color-text-lighter: #ccc;
     --color-text: #fff;
     --color-default-shadow: rgba(0, 0, 0, 0.3);
-    --color-background-selected: rgba(0, 0, 0, 0.2);
   }
 
   :global(.composer-wrapper) {

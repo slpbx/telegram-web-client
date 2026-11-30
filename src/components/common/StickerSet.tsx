@@ -1,7 +1,7 @@
 import {
   memo, useEffect, useMemo, useRef, useState,
 } from '../../lib/teact/teact';
-import { getActions, withGlobal } from '../../global';
+import { getActions } from '../../global';
 
 import type {
   ApiAvailableReaction, ApiEmojiStatusType, ApiReactionWithPaid, ApiSticker,
@@ -24,6 +24,7 @@ import {
 import { getIsStickerSetInstalled, getReactionKey } from '../../global/helpers';
 import { selectIsSetPremium } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
+import windowSize from '../../util/windowSize';
 
 import useAppLayout from '../../hooks/useAppLayout';
 import useFlag from '../../hooks/useFlag';
@@ -32,7 +33,6 @@ import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useMediaTransitionDeprecated from '../../hooks/useMediaTransitionDeprecated';
 import useResizeObserver from '../../hooks/useResizeObserver';
-import useWindowSize from '../../hooks/window/useWindowSize';
 
 import Button from '../ui/Button';
 import ConfirmDialog from '../ui/ConfirmDialog';
@@ -67,6 +67,7 @@ type OwnProps = {
   noContextMenus?: boolean;
   noAddButton?: boolean;
   forcePlayback?: boolean;
+  collectibleStatuses?: ApiEmojiStatusType[];
   observeIntersection?: ObserveFn;
   observeIntersectionForPlayingItems: ObserveFn;
   observeIntersectionForShowingItems: ObserveFn;
@@ -78,10 +79,6 @@ type OwnProps = {
   onStickerFave?: (sticker: ApiSticker) => void;
   onStickerRemoveRecent?: (sticker: ApiSticker) => void;
   onDismiss?: NoneToVoidFunction;
-};
-
-type StateProps = {
-  collectibleStatuses?: ApiEmojiStatusType[];
 };
 
 const ITEMS_PER_ROW_FALLBACK = 8;
@@ -125,7 +122,7 @@ const StickerSet = ({
   onStickerFave,
   onStickerRemoveRecent,
   onDismiss,
-}: OwnProps & StateProps) => {
+}: OwnProps) => {
   const {
     clearRecentStickers,
     clearRecentCustomEmoji,
@@ -138,11 +135,10 @@ const StickerSet = ({
   const ref = useRef<HTMLDivElement>();
 
   const lang = useLang();
-  const { width: windowWidth } = useWindowSize();
   const [isConfirmModalOpen, openConfirmModal, closeConfirmModal] = useFlag();
   const { isMobile } = useAppLayout();
 
-  const [itemsPerRow, setItemsPerRow] = useState(() => getItemsPerRowFallback(windowWidth));
+  const [itemsPerRow, setItemsPerRow] = useState(() => getItemsPerRowFallback(windowSize.get().width));
 
   const isIntersecting = useIsIntersecting(ref, observeIntersection ?? observeIntersectionForShowingItems);
   const transitionClassNames = useMediaTransitionDeprecated(isIntersecting || isNearActive || withInstantThumbs);
@@ -213,7 +209,7 @@ const StickerSet = ({
 
   const calculateItemsPerRow = useLastCallback((width: number) => {
     if (!width) {
-      return getItemsPerRowFallback(windowWidth);
+      return getItemsPerRowFallback(windowSize.get().width);
     }
 
     return Math.floor((width + margin) / (itemSize + margin));
@@ -445,13 +441,7 @@ const StickerSet = ({
   );
 };
 
-export default memo(withGlobal<OwnProps>(
-  (global): Complete<StateProps> => {
-    const collectibleStatuses = global.collectibleEmojiStatuses?.statuses;
-
-    return { collectibleStatuses };
-  },
-)(StickerSet));
+export default memo(StickerSet);
 
 function getItemsPerRowFallback(windowWidth: number): number {
   return windowWidth > MOBILE_WIDTH_THRESHOLD_PX

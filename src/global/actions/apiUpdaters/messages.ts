@@ -132,6 +132,7 @@ import {
   selectThreadLocalStateParam,
   selectThreadReadState,
 } from '../../selectors/threads';
+import { handlePaidMessageSendError } from '../api/messages';
 
 const ANIMATION_DELAY = 350;
 const VIDEO_PROCESSING_NOTIFICATION_DELAY = 1000;
@@ -453,8 +454,10 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
       }
 
       const chatListType = chat?.folderId === ARCHIVED_FOLDER_ID ? 'archived' : 'active';
+      // A basic group created on another device has only its creation service message
+      const isChatCreation = newMessage.content.action?.type === 'chatCreate';
       const shouldRestoreChatInList = (
-        !isLocal && !isActionMessage(newMessage) && !chat?.isNotJoined
+        !isLocal && (!isActionMessage(newMessage) || isChatCreation) && !chat?.isNotJoined
         && !selectIsChatListed(global, chatId, chatListType)
       );
       if (shouldRestoreChatInList && chat) {
@@ -1269,6 +1272,16 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
           actions.showAllowedMessageTypesNotification({ chatId, tabId });
         });
       }
+
+      const message = selectChatMessage(global, chatId, localId);
+      if (message?.paidMessageStars) {
+        const messageKey = getMessageKey(message);
+        Object.values(global.byTabId).forEach(({ id: tabId }) => {
+          actions.dismissNotification({ localId: messageKey, tabId });
+        });
+      }
+
+      handlePaidMessageSendError(global, actions, chatId, error);
 
       global = updateChatMessage(global, chatId, localId, { sendingState: 'messageSendingStateFailed' });
       setGlobal(global);

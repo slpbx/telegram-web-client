@@ -1,4 +1,4 @@
-import type { ChangeEvent, FocusEvent } from 'react';
+import type { ChangeEvent, CompositionEvent, FocusEvent } from 'react';
 
 import type { Signal } from '../../util/signals';
 import type {
@@ -16,6 +16,7 @@ import { addEventListener, removeAllDelegatedListeners, removeEventListener } fr
 import {
   captureImmediateEffects,
   cloneElement,
+  getIsMemoHit,
   hasElementChanged,
   isElementUsed,
   isParentElement,
@@ -32,8 +33,8 @@ interface VirtualDomHead {
 }
 
 interface SelectionState {
-  selectionStart: number | null;
-  selectionEnd: number | null;
+  selectionStart: number;
+  selectionEnd: number;
   isCaretAtEnd: boolean;
 }
 
@@ -64,6 +65,8 @@ const extraStyles = new WeakMap<Element, Record<string, string>>();
 const controlledInputProps = new WeakMap<Element, AnyLiteral>();
 const composingInputs = new WeakSet<Element>();
 const selectionStates = new WeakMap<Element, SelectionState>();
+// The handlers that props came with. Props shared by two mounts of reused JSX already hold the first mount's wrappers.
+const controlledHandlersByProps = new WeakMap<AnyLiteral, AnyLiteral>();
 
 const uniqueChildKeysCache = new WeakMap<VirtualElementChildren, (keyof any)[]>();
 
@@ -157,6 +160,11 @@ function renderWithVirtual<T extends VirtualElement | undefined>(
   }
 
   if ($current === $new) {
+    // A memo component that skips its render, or JSX rendered again as is, still moves where its list needs it
+    if ($current && (nextSibling || options.forceMoveToEnd)) {
+      moveNodes(parentEl, $current, nextSibling);
+    }
+
     return $new;
   }
 
@@ -254,8 +262,7 @@ function renderWithVirtual<T extends VirtualElement | undefined>(
         if (isTag) {
           const $newAsTag = $new as VirtualElementTag;
 
-          setElementRef($current, undefined);
-          setElementRef($newAsTag, currentTarget as DOMElement);
+          updateElementRef($current, $newAsTag, currentTarget as DOMElement);
 
           if (nextSibling || options.forceMoveToEnd) {
             insertBefore(parentEl, currentTarget, nextSibling);
@@ -293,9 +300,17 @@ function initComponent(
 }
 
 function updateComponent($current: VirtualElementComponent, $new: VirtualElementComponent) {
-  $current.componentInstance.props = $new.componentInstance.props;
+  const { componentInstance } = $current;
+  const newProps = $new.componentInstance.props;
 
-  return renderComponent($current.componentInstance);
+  // Check before `renderComponent` marks the instance, so its own update queued for this pass still renders
+  if (getIsMemoHit(componentInstance, newProps)) {
+    return componentInstance.$element;
+  }
+
+  componentInstance.props = newProps;
+
+  return renderComponent(componentInstance);
 }
 
 function setupComponentUpdateListener(
@@ -439,9 +454,7 @@ function unmountRealTree($element: VirtualElement) {
   } else {
     if ($element.type === VirtualType.Tag) {
       extraClasses.delete($element.target!);
-      controlledInputProps.delete($element.target!);
-      composingInputs.delete($element.target!);
-      selectionStates.delete($element.target!);
+      forgetControlledInput($element.target!);
       setElementRef($element, undefined);
       removeAllDelegatedListeners($element.target!);
     }
@@ -456,6 +469,22 @@ function unmountRealTree($element: VirtualElement) {
   for (const $child of $element.children) {
     unmountRealTree($child);
   }
+}
+
+function moveNodes(parentEl: DOMElement, $element: VirtualElement, nextSibling?: ChildNode) {
+  if ($element.type === VirtualType.Component || $element.type === VirtualType.Fragment) {
+    if ($element.type === VirtualType.Fragment && $element.placeholderTarget) {
+      insertBefore(parentEl, $element.placeholderTarget, nextSibling);
+    }
+
+    for (const $child of $element.children) {
+      moveNodes(parentEl, $child, nextSibling);
+    }
+
+    return;
+  }
+
+  insertBefore(parentEl, $element.target!, nextSibling);
 }
 
 function insertBefore(parentEl: DOMElement | DocumentFragment, node: Node, nextSibling?: ChildNode) {
@@ -714,44 +743,83 @@ function setElementRef($element: VirtualElementTag, element: DOMElement | undefi
   }
 }
 
+function updateElementRef($current: VirtualElementTag, $new: VirtualElementTag, element: DOMElement) {
+  const { ref } = $new.props;
+
+  if (ref !== $current.props.ref) {
+    setElementRef($current, undefined);
+    setElementRef($new, element);
+    return;
+  }
+
+  // A ref object shared by several elements, such as `Transition` slides, points to the one updated last
+  if (typeof ref === 'object' && ref.current !== element) {
+    ref.current = element;
+    ref.onChange?.();
+  }
+}
+
+/**
+ * Makes `value` and `checked` of a field follow its props. The field is brought back to the props after the render
+ * that follows an input, so a handler that rejects or trims the input gets its result in the field.
+ *
+ * Nothing is written into the field inside the input event or while an IME composes text, as with Chinese pinyin
+ * or the word an Android keyboard underlines. Such a write takes the text away from the keyboard: candidates
+ * disappear, the typed word is lost, or an autocorrected word lands next to the misspelled one.
+ */
 function processControlled(element: DOMElement, props: AnyLiteral) {
-  // TODO Remove after tests
+  if (!CONTROLLABLE_TAGS.includes(element.tagName)) {
+    return;
+  }
+
   const isValueControlled = props.value !== undefined;
-  const isCheckedControlled = props.checked !== undefined;
-  const isControlled = props.teactExperimentControlled
-    && (isValueControlled || isCheckedControlled) && CONTROLLABLE_TAGS.includes(element.tagName);
-  if (!isControlled) {
-    controlledInputProps.delete(element);
-    composingInputs.delete(element);
-    selectionStates.delete(element);
+  // TODO Remove `teactExperimentControlled` after tests
+  if (!props.teactExperimentControlled || (!isValueControlled && props.checked === undefined)) {
+    forgetControlledInput(element);
     return;
   }
 
   controlledInputProps.set(element, props);
 
+  let handlers = controlledHandlersByProps.get(props);
+  if (!handlers) {
+    handlers = {
+      onInput: props.onInput,
+      onChange: props.onChange,
+      onBlur: props.onBlur,
+      onCompositionStart: props.onCompositionStart,
+      onCompositionEnd: props.onCompositionEnd,
+    };
+    controlledHandlersByProps.set(props, handlers);
+  }
+
   const {
     onInput, onChange, onBlur, onCompositionStart, onCompositionEnd,
-  } = props;
+  } = handlers;
 
-  props.onCompositionStart = (e: React.CompositionEvent<HTMLInputElement>) => {
+  props.onCompositionStart = (e: CompositionEvent<HTMLInputElement>) => {
     composingInputs.add(element);
     selectionStates.delete(element);
     onCompositionStart?.(e);
   };
-  props.onCompositionEnd = (e: React.CompositionEvent<HTMLInputElement>) => {
+  props.onCompositionEnd = (e: CompositionEvent<HTMLInputElement>) => {
+    composingInputs.delete(element);
     if (isValueControlled) {
       saveInputSelection(e.currentTarget);
     }
 
-    composingInputs.delete(element);
     onCompositionEnd?.(e);
-
     requestAfterRender(() => reconcileControlledInput(element));
   };
-  props.onChange = undefined;
+  const isSelect = element.tagName === 'SELECT';
+  if (!isSelect) {
+    props.onChange = undefined;
+  }
   props.onInput = (e: ChangeEvent<HTMLInputElement> & InputEvent) => {
     onInput?.(e);
-    onChange?.(e);
+    if (!isSelect) {
+      onChange?.(e);
+    }
 
     if (e.isComposing || composingInputs.has(element)) return;
 
@@ -763,6 +831,11 @@ function processControlled(element: DOMElement, props: AnyLiteral) {
   };
   props.onBlur = (e: FocusEvent<HTMLInputElement>) => {
     selectionStates.delete(element);
+
+    // A field that loses focus before `compositionend` arrives must not keep ignoring its `value`
+    if (composingInputs.delete(element)) {
+      requestAfterRender(() => reconcileControlledInput(element));
+    }
 
     onBlur?.(e);
   };
@@ -783,9 +856,16 @@ function reconcileControlledInput(element: DOMElement) {
   if (props.value !== undefined) {
     setAttribute(element, 'value', props.value);
   }
+
   if (props.checked !== undefined && (element as HTMLInputElement).checked !== props.checked) {
     setAttribute(element, 'checked', props.checked);
   }
+}
+
+function forgetControlledInput(element: DOMElement) {
+  controlledInputProps.delete(element);
+  composingInputs.delete(element);
+  selectionStates.delete(element);
 }
 
 function processUncontrolledOnMount(element: DOMElement, props: AnyLiteral) {
@@ -849,14 +929,14 @@ function setAttribute(element: DOMElement, key: string, value: any, namespace?: 
     if (inputEl.value !== value) {
       inputEl.value = value;
 
-      const selectionState = selectionStates.get(element);
+      const selectionState = selectionStates.get(inputEl);
       if (selectionState) {
         const { selectionStart, selectionEnd, isCaretAtEnd } = selectionState;
 
         if (isCaretAtEnd) {
           const length = inputEl.value.length;
           inputEl.setSelectionRange(length, length);
-        } else if (typeof selectionStart === 'number' && typeof selectionEnd === 'number') {
+        } else {
           inputEl.setSelectionRange(selectionStart, selectionEnd);
         }
       }

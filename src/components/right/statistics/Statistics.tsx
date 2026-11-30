@@ -27,6 +27,7 @@ import { isGraph } from './helpers/isGraph';
 
 import useForceUpdate from '../../../hooks/useForceUpdate';
 import useLang from '../../../hooks/useLang';
+import useStatisticsCharts from './hooks/useStatisticsCharts';
 
 import Island from '../../gili/layout/Island';
 import Loading from '../../ui/Loading';
@@ -88,6 +89,7 @@ const Statistics = ({
   const [isReady, setIsReady] = useState(false);
   const loadedChartsRef = useRef<Set<string>>(new Set());
   const errorChartsRef = useRef<Set<string>>(new Set());
+  const { addChart } = useStatisticsCharts();
 
   const { loadStatistics, loadStatisticsAsyncGraph } = getActions();
   const forceUpdate = useForceUpdate();
@@ -163,15 +165,17 @@ const Statistics = ({
         }
 
         const { zoomToken } = graph;
+        const title = lang(graphTitles[name]);
 
-        new LovelyChart(containerRef.current!.children[index] as HTMLElement, {
+        addChart(new LovelyChart(containerRef.current!.children[index] as HTMLElement, {
           ...graph,
-          title: lang(graphTitles[name]),
+          title,
+          ariaLabel: title,
           onZoom: zoomToken
             ? (x: number) => callApi('fetchStatisticsAsyncGraph', { token: zoomToken, x, dcId })
             : undefined,
           zoomOutLabel: zoomToken ? lang('GraphZoomOut') : undefined,
-        });
+        }));
 
         loadedChartsRef.current.add(name);
 
@@ -181,7 +185,7 @@ const Statistics = ({
       forceUpdate();
     })();
   }, [
-    graphs, graphTitles, isReady, statistics, lang, chatId, loadStatisticsAsyncGraph, dcId, forceUpdate,
+    graphs, graphTitles, isReady, statistics, lang, chatId, loadStatisticsAsyncGraph, dcId, forceUpdate, addChart,
   ]);
 
   return (

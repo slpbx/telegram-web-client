@@ -35,10 +35,12 @@ import { selectSharedSettings } from '../../global/selectors/sharedState';
 import { IS_TAURI } from '../../util/browser/globalEnvironment';
 import { IS_ANDROID, IS_IOS, IS_MAC_OS, IS_WAVE_TRANSFORM_SUPPORTED } from '../../util/browser/windowEnvironment';
 import buildClassName from '../../util/buildClassName';
+import { startCacheCleanup } from '../../util/cacheApi';
 import { waitForTransitionEnd } from '../../util/cssAnimationEndListeners';
 import { processDeepLink } from '../../util/deeplink';
 import { Bundles, loadBundle } from '../../util/moduleLoader';
 import { parseInitialLocationHash, parseLocationHash } from '../../util/routing';
+import { reconcileCanceledStoryUploads } from '../../util/storyUploadQueue';
 import updateIcon from '../../util/updateIcon';
 import { REM } from '../common/helpers/mediaDimensions';
 import { updateTopReserveWithScrollCompensation } from '../middle/helpers/messageListReserves';
@@ -78,6 +80,8 @@ import ModalContainer from '../modals/ModalContainer';
 import PaymentModal from '../payment/PaymentModal.async';
 import ReceiptModal from '../payment/ReceiptModal.async';
 import RightColumn from '../right/RightColumn';
+import StoryDraftsModal from '../story/publish/StoryDraftsModal.async';
+import StoryPublisher from '../story/publish/StoryPublisher.async';
 import StoryViewer from '../story/StoryViewer.async';
 import AttachBotRecipientPicker from './AttachBotRecipientPicker.async';
 import BotTrustModal from './BotTrustModal.async';
@@ -114,6 +118,8 @@ type StateProps = {
   isRightColumnOpen: boolean;
   isMediaViewerOpen: boolean;
   isStoryViewerOpen: boolean;
+  isStoryPublisherOpen: boolean;
+  isStoryDraftsOpen?: boolean;
   isForwardModalOpen: boolean;
   isHistoryCalendarOpen: boolean;
   shouldSkipHistoryAnimations?: boolean;
@@ -157,6 +163,7 @@ type StateProps = {
 const APP_OUTDATED_TIMEOUT_MS = 5 * 60 * 1000; // 5 min
 const CALL_BUNDLE_LOADING_DELAY_MS = 5000; // 5 sec
 const EDITOR_BUNDLE_LOADING_DELAY_MS = 10000; // 10 sec
+const CACHE_CLEANUP_DELAY_MS = 60000; // 1 min
 
 let DEBUG_isLogged = false;
 
@@ -168,6 +175,8 @@ const Main = ({
   isRightColumnOpen,
   isMediaViewerOpen,
   isStoryViewerOpen,
+  isStoryPublisherOpen,
+  isStoryDraftsOpen,
   isForwardModalOpen,
   activeGroupCallId,
   isHistoryCalendarOpen,
@@ -294,6 +303,10 @@ const Main = ({
     });
   }, isSynced ? EDITOR_BUNDLE_LOADING_DELAY_MS : undefined);
 
+  useTimeout(() => {
+    onFullyIdle(startCacheCleanup);
+  }, CACHE_CLEANUP_DELAY_MS);
+
   const containerRef = useRef<HTMLDivElement>();
   const leftColumnRef = useRef<HTMLDivElement>();
 
@@ -384,6 +397,11 @@ const Main = ({
     }
   }, [isMasterTab, isSynced, isAppConfigLoaded, isAccountFrozen, hasCurrentUser]);
 
+  // Every tab, not only the master: a reloaded tab may have left its own canceled posts
+  useEffect(() => {
+    if (isSynced && hasCurrentUser) void reconcileCanceledStoryUploads();
+  }, [isSynced, hasCurrentUser]);
+
   // Initial Premium API calls
   useEffect(() => {
     if (isMasterTab && isCurrentUserPremium && isAppConfigLoaded && !isAccountFrozen) {
@@ -459,17 +477,18 @@ const Main = ({
     }
   }, [isSynced]);
 
-  useTauriEvent<string>('deeplink', (event) => {
-    try {
-      const url = event.payload || '';
-      const decodedUrl = decodeURIComponent(url);
-      processDeepLink(decodedUrl, { type: 'inner' });
-    } catch (e) {
-      if (DEBUG) {
-        // eslint-disable-next-line no-console
-        console.error('Failed to process deep link', e);
+  useTauriEvent<string[]>('deeplink', (event) => {
+    event.payload.forEach((url) => {
+      try {
+        const decodedUrl = decodeURIComponent(url);
+        processDeepLink(decodedUrl, { type: 'inner' });
+      } catch (e) {
+        if (DEBUG) {
+          // eslint-disable-next-line no-console
+          console.error('Failed to process deep link', e);
+        }
       }
-    }
+    });
   });
 
   useEffect(() => {
@@ -652,6 +671,8 @@ const Main = ({
       <RightColumn isMobile={isMobile} />
       <MediaViewer isOpen={isMediaViewerOpen} />
       <StoryViewer isOpen={isStoryViewerOpen} />
+      <StoryPublisher isOpen={isStoryPublisherOpen} />
+      <StoryDraftsModal isOpen={isStoryDraftsOpen} />
       <ForwardRecipientPicker isOpen={isForwardModalOpen} />
       <DraftRecipientPicker requestedDraft={requestedDraft} />
       <Dialogs />
@@ -756,6 +777,8 @@ export default memo(withGlobal<OwnProps>(
       isRightColumnOpen: selectIsRightColumnShown(global, isMobile),
       isMediaViewerOpen: selectIsMediaViewerOpen(global),
       isStoryViewerOpen: selectIsStoryViewerOpen(global),
+      isStoryPublisherOpen: Boolean(selectTabState(global).storyPublisher),
+      isStoryDraftsOpen: selectTabState(global).isStoryDraftsOpen,
       isForwardModalOpen: selectIsForwardModalOpen(global),
       isReactionPickerOpen: selectIsReactionPickerOpen(global),
       isHistoryCalendarOpen: Boolean(historyCalendarSelectedAt),

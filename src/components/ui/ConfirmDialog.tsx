@@ -1,4 +1,4 @@
-import type { FC, TeactNode } from '../../lib/teact/teact';
+import type { ElementRef, TeactNode } from '../../lib/teact/teact';
 import { memo, useCallback, useRef } from '../../lib/teact/teact';
 
 import type { TextPart } from '../../types';
@@ -19,19 +19,23 @@ type OwnProps = {
   textParts?: TextPart;
   text?: string;
   confirmLabel?: TeactNode;
+  cancelLabel?: TeactNode;
   confirmIsDestructive?: boolean;
   isConfirmDisabled?: boolean;
   isConfirmLoading?: boolean;
   isOnlyConfirm?: boolean;
   areButtonsInColumn?: boolean;
   className?: string;
+  dialogRef?: ElementRef<HTMLDivElement>;
   children?: React.ReactNode;
   confirmHandler: NoneToVoidFunction;
+  // The second button does this instead of closing the dialog
+  cancelHandler?: NoneToVoidFunction;
   onClose: NoneToVoidFunction;
   onCloseAnimationEnd?: NoneToVoidFunction;
 };
 
-const ConfirmDialog: FC<OwnProps> = ({
+const ConfirmDialog = ({
   isOpen,
   title,
   noDefaultTitle,
@@ -39,17 +43,20 @@ const ConfirmDialog: FC<OwnProps> = ({
   text,
   textParts,
   confirmLabel,
+  cancelLabel,
   confirmIsDestructive,
   isConfirmDisabled,
   isConfirmLoading,
   isOnlyConfirm,
   areButtonsInColumn,
   className,
+  dialogRef,
   children,
   confirmHandler,
+  cancelHandler,
   onClose,
   onCloseAnimationEnd,
-}) => {
+}: OwnProps) => {
   const lang = useLang();
 
   const containerRef = useRef<HTMLDivElement>();
@@ -66,6 +73,7 @@ const ConfirmDialog: FC<OwnProps> = ({
   return (
     <Modal
       className={buildClassName('confirm', className)}
+      dialogRef={dialogRef}
       title={(title || (!noDefaultTitle ? lang('Telegram') : undefined))}
       header={header}
       isOpen={isOpen}
@@ -96,8 +104,13 @@ const ConfirmDialog: FC<OwnProps> = ({
           {confirmLabel || lang('GeneralConfirm')}
         </Button>
         {!isOnlyConfirm && (
-          <Button className="confirm-dialog-button" isText onClick={onClose} autoFocus={confirmIsDestructive}>
-            {lang('Cancel')}
+          <Button
+            className="confirm-dialog-button"
+            isText
+            onClick={cancelHandler ?? onClose}
+            autoFocus={confirmIsDestructive}
+          >
+            {cancelLabel || lang('Cancel')}
           </Button>
         )}
       </div>

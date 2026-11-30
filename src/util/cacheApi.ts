@@ -21,12 +21,8 @@ const CLEANUP_INTERVAL = 1 * 60 * 60 * 1000; // 1 hour
 const CLEARABLE_CACHE_NAMES = [MEDIA_CACHE_NAME, MEDIA_CACHE_NAME_AVATARS, MEDIA_PROGRESSIVE_CACHE_NAME];
 const CACHE_KEY_BASE = `${self.location.origin}/`;
 
-void cleanup(CLEARABLE_CACHE_NAMES).catch(() => undefined);
-setInterval(() => {
-  void cleanup(CLEARABLE_CACHE_NAMES).catch(() => undefined);
-}, CLEANUP_INTERVAL);
-
 let isSupported: boolean | undefined;
+let cleanupInterval: number | undefined;
 
 export async function isCacheApiSupported() {
   if (!cacheApi) return false;
@@ -224,7 +220,17 @@ async function clearCache(resolvedCacheName: string) {
   }
 }
 
-export async function cleanup(cacheNames: string[]) {
+// The sweep reads every cached entry, so only the main thread runs it, once started after the app loads
+export function startCacheCleanup() {
+  if (cleanupInterval) return;
+
+  void cleanup(CLEARABLE_CACHE_NAMES).catch(() => undefined);
+  cleanupInterval = self.setInterval(() => {
+    void cleanup(CLEARABLE_CACHE_NAMES).catch(() => undefined);
+  }, CLEANUP_INTERVAL);
+}
+
+async function cleanup(cacheNames: string[]) {
   if (!cacheApi) return;
   if (await loadPasscodeMeta()) return;
 
@@ -278,9 +284,8 @@ async function getAccountScopedCacheNames(cacheName: string) {
 }
 
 function buildCacheRequest(key: string) {
-  // To avoid the error "Request scheme 'webdocument' is unsupported"
-  const normalizedKey = key.replace(/:/g, '_');
-  return new Request(new URL(normalizedKey, CACHE_KEY_BASE));
+  // Encoded as one path segment, so `:` and bot-supplied `../` cannot make keys collide
+  return new Request(new URL(encodeURIComponent(key), CACHE_KEY_BASE));
 }
 
 function isPasscodeProtectedCache(cacheName: string) {

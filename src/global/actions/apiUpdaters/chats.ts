@@ -20,6 +20,7 @@ import {
   replaceChatMessages,
   replacePeerPhotos,
   replacePinnedTopicIds,
+  updateAiChatStyle,
   updateChat,
   updateChatFullInfo,
   updateChatListType,
@@ -406,6 +407,13 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
         if (isFolderActive) {
           global = updateTabState(global, { activeChatFolder: 0 }, tabId);
         }
+
+        // A new folder can reuse the deleted folder's ID
+        if (isDeleted && tabState.unreadOnlyFolderIds?.includes(id)) {
+          global = updateTabState(global, {
+            unreadOnlyFolderIds: tabState.unreadOnlyFolderIds.filter((folderId) => folderId !== id),
+          }, tabId);
+        }
       });
 
       const newChatFoldersById = !isDeleted ? { ...chatFoldersById, [id]: folder } : omit(chatFoldersById, [id]);
@@ -510,6 +518,10 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
 
       global = replaceThreadLocalStateParam(global, chatId, threadId || MAIN_THREAD_ID, 'draft', draft);
       return global;
+    }
+
+    case 'updateAiChatStyle': {
+      return updateAiChatStyle(global, update.chatId, update.style);
     }
 
     case 'updatePendingJoinRequests': {

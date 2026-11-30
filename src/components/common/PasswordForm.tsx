@@ -1,6 +1,6 @@
 import type { ChangeEvent } from 'react';
 import {
-  memo, useEffect, useRef, useState,
+  memo, type TeactNode, useEffect, useRef, useState,
 } from '../../lib/teact/teact';
 
 import { MIN_PASSWORD_LENGTH } from '../../config';
@@ -15,7 +15,10 @@ import useAppLayout from '../../hooks/useAppLayout';
 import useLang from '../../hooks/useLang';
 
 import Button from '../ui/Button';
+import Spinner from '../ui/Spinner';
 import Icon from './icons/Icon';
+
+import styles from './PasswordForm.module.scss';
 
 type OwnProps = {
   className?: string;
@@ -23,7 +26,7 @@ type OwnProps = {
   error?: string;
   hint?: string;
   placeholder?: string;
-  description?: string;
+  description?: TeactNode;
   isLoading?: boolean;
   shouldDisablePasswordManager?: boolean;
   shouldShowSubmit?: boolean;
@@ -69,8 +72,9 @@ const PasswordForm = ({
     if (shouldResetValue) {
       setPassword('');
       setCanSubmit(false);
+      onInputChange?.('');
     }
-  }, [shouldResetValue]);
+  }, [shouldResetValue, onInputChange]);
 
   useTimeout(() => {
     if (!IS_TOUCH_ENV) {
@@ -161,10 +165,21 @@ const PasswordForm = ({
           <Icon name={isPasswordVisible ? 'eye' : 'eye-crossed'} />
         </div>
       </div>
-      {description && <p className="description">{description}</p>}
+      {Boolean(description) && <p className="description">{description}</p>}
       {onSubmit && (canSubmit || shouldShowSubmit) && (
-        <Button type="submit" ripple={!noRipple} isLoading={isLoading} disabled={!canSubmit}>
-          {submitLabel || lang('PasswordFormSubmit')}
+        <Button
+          type="submit"
+          ripple={!noRipple}
+          disabled={!canSubmit}
+          className={isLoading ? styles.submitLoading : undefined}
+        >
+          <span className={styles.submitLabel} aria-hidden={isLoading}>
+            {submitLabel || lang('PasswordFormSubmit')}
+          </span>
+          <div className={styles.submitProgress} aria-hidden={!isLoading}>
+            <span dir={lang.isRtl ? 'auto' : undefined}>{lang('PleaseWait')}</span>
+            <Spinner color="white" />
+          </div>
         </Button>
       )}
     </form>

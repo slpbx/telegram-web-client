@@ -242,6 +242,13 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
       botId: buildApiPeerId(action.botId, 'user'),
     };
   }
+  if (action instanceof GramJs.MessageActionBotInvite) {
+    return {
+      mediaType: 'action',
+      type: 'botInvite',
+      inviterId: buildApiPeerId(action.inviterId, 'user'),
+    };
+  }
   if (action instanceof GramJs.MessageActionBoostApply) {
     const { boosts } = action;
     return {
@@ -466,7 +473,7 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
 
   if (action instanceof GramJs.MessageActionGramTransfer) {
     const {
-      amount, peerAddress, transactionId, comment, commentEncrypted,
+      amount, peerAddress, transactionId, comment, commentEncrypted, onrampProviderName,
     } = action;
 
     // With the flag set, `comment` holds the base64 payload
@@ -477,6 +484,7 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
       amount: getBigIntAbs(amount),
       peerAddress,
       transactionId,
+      onrampProviderName,
       comment: commentEncrypted ? undefined : comment,
       encryptedComment: commentEncrypted ? comment : undefined,
     };
@@ -534,7 +542,7 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
   if (action instanceof GramJs.MessageActionStarGiftUnique) {
     const {
       upgrade, transferred, saved, refunded, gift, canExportAt, transferStars, fromId, peer, savedId,
-      resaleAmount, prepaidUpgrade, dropOriginalDetailsStars, fromOffer, canCraftAt, nameHidden, message,
+      resaleAmount, prepaidUpgrade, dropOriginalDetailsStars, fromOffer, assigned, canCraftAt, nameHidden, message,
     } = action;
 
     const starGift = buildApiStarGift(gift);
@@ -551,6 +559,7 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
       isRefunded: refunded,
       isPrepaidUpgrade: prepaidUpgrade,
       isFromOffer: fromOffer,
+      isAssigned: assigned,
       gift: starGift,
       canExportAt,
       transferStars: toJSNumber(transferStars),
@@ -691,6 +700,30 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
       isExpired: expired,
       gift: starGift,
       price: buildApiCurrencyAmount(price),
+    };
+  }
+  if (action instanceof GramJs.MessageActionStarGiftOnchainOffer) {
+    const starGift = buildApiStarGift(action.gift);
+    if (starGift.type !== 'starGiftUnique') return UNSUPPORTED_ACTION;
+
+    return {
+      mediaType: 'action',
+      type: 'starGiftOnchainOffer',
+      offerId: action.offerId.toString(),
+      gift: starGift,
+      amount: action.amount,
+      feeBps: action.feeBps,
+      expiresAt: action.expiresAt,
+      offerAddress: action.offerAddress,
+      isBuyer: action.buyer,
+      isAccepted: action.accepted,
+      isSettled: action.settled,
+      isDeclined: action.declined,
+      isCancelled: action.cancelled,
+      isExpired: action.expired,
+      isCancelling: action.cancelling,
+      buyerRefund: action.buyerRefund,
+      fine: action.fine,
     };
   }
   if (action instanceof GramJs.MessageActionNewCreatorPending) {

@@ -1,21 +1,103 @@
-import type { ApiPeer, ApiWalletTransactionPeer } from '../../api/types';
-import type { GlobalState } from '../types';
+import type {
+  ApiPeer, ApiStarGift, ApiWalletCollectible, ApiWalletTransactionPeer,
+} from '../../api/types';
+import type { GlobalState, TabState } from '../types';
 
 import {
   DEFAULT_OLD_WALLET_BOT_USERNAME, DEFAULT_TON_EXPLORER_URL, SERVICE_NOTIFICATIONS_USER_ID, USD_CURRENCY_CODE,
 } from '../../config';
-import { toNonBounceableAddress } from '../../lib/ton/address';
+import { toNonBounceableAddress, toRawAddress } from '../../lib/ton/address';
 import memoized from '../../util/memoized';
-import { getWalletPeerId, isDeletedUser, isUserBot } from '../helpers';
+import { getServerTime } from '../../util/serverTime';
+import { getStarGiftOnchainOfferStatus } from '../../components/common/helpers/gifts';
+import {
+  getIsOnchainGiftLot, getWalletPeerId, isDeletedUser, isUserBot,
+} from '../helpers';
+import { selectChatMessage } from './messages';
 import { selectPeer } from './peers';
+import { selectTabState } from './tabs';
 import { selectUser, selectUserFullInfo } from './users';
 
 export function selectWalletAddress<T extends GlobalState>(global: T) {
   return global.wallet?.state?.address;
 }
 
+export function selectIsWalletActiveInTab<T extends GlobalState>(global: T, address: string, tabId: number) {
+  return selectWalletAddress(global) === address && Boolean(selectTabState(global, tabId));
+}
+
 export function selectWalletPublicKey<T extends GlobalState>(global: T) {
   return global.wallet?.state?.publicKey;
+}
+
+const buildCollectibleAddresses = memoized((collectibles: ApiWalletCollectible[]) => (
+  new Set(collectibles.map(({ address }) => address))
+));
+
+// The NFT of the gift is in the wallet of the user, by the rules of the Android app. The server marks the lots of the
+// user and the gifts that the profile shows. Without these marks, the NFT belongs to the address of the wallet, or it
+// is in the list of NFTs of the wallet. If the NFT is in an old wallet, the server refuses the operation.
+export function selectIsWalletGift<T extends GlobalState>(global: T, gift?: ApiStarGift) {
+  if (gift?.type !== 'starGiftUnique' || !gift.giftAddress) return false;
+
+  if (gift.isMySale || (gift.ownerAddress && gift.hostPeerId === global.currentUserId)) return true;
+
+  const ownAddress = selectWalletAddress(global);
+  if (!ownAddress) return false;
+
+  if (gift.ownerAddress && toRawAddress(gift.ownerAddress) === toRawAddress(ownAddress)) return true;
+
+  const collectibles = global.wallet?.collectibles;
+
+  return Boolean(collectibles && buildCollectibleAddresses(collectibles).has(toRawAddress(gift.giftAddress)!));
+}
+
+// As the Android app decides it, the gift is sold through the wallet when its NFT is there, or when the server sells the
+// user's own gift on-chain. While the config switches on-chain sales off, only a lot already listed stays manageable.
+export function selectGiftOnchainSaleStatus<T extends GlobalState>(
+  global: T, gift?: ApiStarGift,
+): 'available' | 'disabled' | undefined {
+  if (gift?.type !== 'starGiftUnique') return undefined;
+
+  const isOwnOnchainGift = Boolean(gift.ownerId && gift.ownerId === global.currentUserId
+    && (gift.isOnchainSale || gift.isFixedSale));
+  if (!isOwnOnchainGift && !selectIsWalletGift(global, gift)) return undefined;
+
+  const { isStarGiftFixedSaleEnabled, isStarGiftFragmentResaleEnabled } = global.appConfig;
+
+  return isStarGiftFixedSaleEnabled || isStarGiftFragmentResaleEnabled || gift.isMySale ? 'available' : 'disabled';
+}
+
+// As in the Android app, a gift takes offers when the server sets their minimum and its NFT is in a wallet
+export function selectCanOfferOnchainGift<T extends GlobalState>(global: T, gift?: ApiStarGift) {
+  if (global.appConfig.isStarGiftOnchainOfferEnabled === false) return false;
+  if (gift?.type !== 'starGiftUnique' || !gift.giftAddress || !gift.ownerAddress || !gift.offerMinAmount
+    || gift.resellPrice?.length) {
+    return false;
+  }
+  if (!selectIsWalletAvailable(global)) return false;
+
+  const { currentUserId } = global;
+  return gift.ownerId !== currentUserId && gift.hostPeerId !== currentUserId && !selectIsWalletGift(global, gift);
+}
+
+// The other side may withdraw, decline or settle the offer while it is reviewed, and its terms must not be signed then
+export function selectIsGiftOfferInactive<T extends GlobalState>(
+  global: T, modal: TabState['giftWalletOperationModal'],
+) {
+  const action = modal?.offerChatId && modal.offerMessageId
+    ? selectChatMessage(global, modal.offerChatId, modal.offerMessageId)?.content.action : undefined;
+  if (action?.type !== 'starGiftOnchainOffer') return false;
+
+  const status = getStarGiftOnchainOfferStatus(action, getServerTime());
+  // An expired offer can still be withdrawn until its refund arrives
+  return status !== 'active' && !(modal!.operation === 'cancelOffer' && status === 'awaitingRefund');
+}
+
+// As in the Android app, a lot on Fragment is not shown while the config turns Fragment sales off
+export function selectIsGiftLotHidden<T extends GlobalState>(global: T, gift?: ApiStarGift) {
+  return gift?.type === 'starGiftUnique' && getIsOnchainGiftLot(gift) && !gift.isFixedSale
+    && !global.appConfig.isStarGiftFragmentResaleEnabled;
 }
 
 export function selectWalletCollectibleGift<T extends GlobalState>(global: T, collectibleAddress: string) {

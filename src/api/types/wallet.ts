@@ -140,8 +140,21 @@ export type ApiWalletTransactionPeer =
   | { type: 'onramp'; address: string; domain?: string; providerName: string }
   | { type: 'channel'; channelId: string; address: string; domain?: string }
   // The other side is Telegram itself; `isOwnProfile` marks a gift moved between the wallet and the user's profile
-  | { type: 'telegramGift'; isOwnProfile?: boolean }
+  // `recipientId` is set only on the local row of a transfer to another user. The server does not list the recipient.
+  | { type: 'telegramGift'; isOwnProfile?: boolean; recipientId?: string }
+  // A purchase, listing or offer on the gift market; the gift itself is in `collectible`
+  | { type: 'onchainGift'; action: ApiWalletOnchainGiftAction }
   | { type: 'unsupported' };
+
+// Prices are nanotons
+export type ApiWalletOnchainGiftAction =
+  | { type: 'buy' }
+  // Without `oldPrice` the gift was put on sale
+  | { type: 'changePrice'; oldPrice?: bigint; newPrice: bigint }
+  | { type: 'delist' }
+  | { type: 'offerCreate'; price: bigint }
+  | { type: 'offerAccept'; isBuyer?: boolean; price: bigint }
+  | { type: 'offerCancel' | 'offerDecline' | 'offerExpire'; price?: bigint };
 
 export interface ApiWalletTransaction {
   id: string;
@@ -218,6 +231,7 @@ export interface ApiWalletGaslessInfo {
   resetAt: number;
   // Nanotons
   minAmount: bigint;
+  relayerAddress: string;
 }
 
 // `type` is what Fragment sells the item as; an item from elsewhere is `other`
@@ -261,6 +275,46 @@ export interface ApiWalletGiftDeposit {
   forwardAmount: bigint;
   fee?: bigint;
 }
+
+// A message the server built for the wallet to sign as it is
+export interface ApiWalletPreparedMessage {
+  address: string;
+  // Nanotons
+  amount: bigint;
+  mode?: number;
+  // Base64 BOCs
+  payload?: string;
+  stateInit?: { code: string; data: string };
+}
+
+// The messages of an on-chain gift operation, sent in one transfer
+export interface ApiWalletGiftSale {
+  messages: ApiWalletPreparedMessage[];
+  // The same operation for the relayer to pay the network fee, sent instead of `messages`
+  gaslessMessages?: ApiWalletPreparedMessage[];
+  isGaslessAvailable?: boolean;
+  // Nanotons, the network fee of `messages`
+  fee?: bigint;
+  // The server prepared a sale at a fixed price, not a sale on Fragment
+  isFixedSale?: boolean;
+  offerExpiresAt?: number;
+  // Nanotons
+  offerFine?: bigint;
+}
+
+export type ApiWalletGiftOfferRequest = {
+  type: 'create';
+  slug: string;
+  // Nanotons
+  amount: bigint;
+  // Seconds
+  duration: number;
+  randomId: bigint;
+} | {
+  type: 'accept' | 'cancel';
+  // The offer card of the current user
+  messageId: number;
+};
 
 export interface ApiOnrampSession {
   provider: string;
@@ -311,6 +365,7 @@ export interface ApiWalletTransferFee {
 export type SendTonTransferError =
   'INVALID_ADDRESS' | 'INSUFFICIENT_FUNDS' | 'UNSUPPORTED_WALLET' | 'SEND_FAILED'
   | 'TRANSFER_PENDING' | 'COMMENT_ENCRYPTION_UNAVAILABLE' | 'WALLET_CHANGED' | 'GASLESS_UNAVAILABLE'
+  | 'GIFT_PRICE_CHANGED'
   | 'NFT_NOT_OWNED' | 'NFT_ON_SALE' | 'NFT_NOT_INITIALIZED' | 'NFT_UNAVAILABLE'
   // The key was changed elsewhere since the transfer was signed
   | 'KEY_MISMATCH' | ExportSecretPhraseError;

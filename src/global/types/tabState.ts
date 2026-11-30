@@ -1,4 +1,5 @@
 import type {
+  ApiAiComposeStyle,
   ApiAiComposeTone,
   ApiAiComposeToneExample,
   ApiAttachBot,
@@ -20,6 +21,7 @@ import type {
   ApiGlobalMessageSearchType,
   ApiGroupStatistics,
   ApiInputAiComposeTone,
+  ApiInputDraftReplyInfo,
   ApiInputInvoice,
   ApiInputRichMessage,
   ApiLanguage,
@@ -60,6 +62,7 @@ import type {
   ApiStarTopupOption,
   ApiSticker,
   ApiThumbnail,
+  ApiTonAmount,
   ApiTonConnectConnectRequest,
   ApiTonConnectError,
   ApiTonConnectRequest,
@@ -73,6 +76,7 @@ import type {
   ApiUser,
   ApiVideo,
   ApiWalletGiftDeposit,
+  ApiWalletGiftSale,
   ApiWidgetWalletCall,
   DecryptWalletCommentError,
   ExportSecretPhraseError,
@@ -120,6 +124,8 @@ import type {
   ShippingOption,
   ShuffleState,
   StarGiftInfo,
+  StoryPublisherState,
+  StoryUpload,
   StoryViewerOrigin,
   TabThread,
   ThreadId,
@@ -184,6 +190,9 @@ type ReportCommentSection = {
 };
 
 export type ReportSection = ReportOptionsSection | ReportCommentSection;
+
+export type GiftWalletOperation = 'transfer' | 'list' | 'changePrice' | 'unlist' | 'buy'
+  | 'offer' | 'acceptOffer' | 'cancelOffer';
 
 type MessageReportContext = {
   option: string;
@@ -265,6 +274,7 @@ export type TabState = {
   };
 
   activeChatFolder: number;
+  unreadOnlyFolderIds?: number[];
   tabThreads: Record<string, Record<ThreadId, TabThread>>;
   forumPanelChatId?: string;
   communityPanelId?: string;
@@ -424,6 +434,11 @@ export type TabState = {
   };
 
   paymentMessageConfirmDialogKey?: string;
+  paidMessageConfirmModal?: {
+    chatId: string;
+    messagePriceInStars: number;
+    messagesCount: number;
+  };
 
   storyViewer: {
     isRibbonShown?: boolean;
@@ -453,6 +468,10 @@ export type TabState = {
       storyIdsByPeerId: Record<string, number[]>;
     };
   };
+  storyPublisher?: StoryPublisherState;
+  storyUploads?: StoryUpload[];
+  isStoryDraftsOpen?: true;
+
   storyStealthModal?: {
     targetPeerId: string;
   } | Record<string, never>;
@@ -518,7 +537,6 @@ export type TabState = {
     messageIds?: number[];
     storyId?: number;
     audioItem?: PlaybackItemRef;
-    audioPendingSend?: { toChatId: string; toThreadId?: ThreadId; stars: number };
     toChatId?: string;
     toThreadId?: ThreadId;
     withMyScore?: boolean;
@@ -678,6 +696,7 @@ export type TabState = {
     threadId: ThreadId;
     messageListType: MessageListType;
     shouldInsertToRichInput?: boolean;
+    isForStory?: true;
     shared?: MusicPickerSharedResults;
     global?: MusicPickerGlobalResults;
   };
@@ -709,6 +728,10 @@ export type TabState = {
     suggestedName?: string;
     suggestedUsername?: string;
     occupiedUsername?: string;
+  };
+
+  botInviteModal?: {
+    botId: string;
   };
 
   sharePreparedMessageModal?: {
@@ -858,6 +881,26 @@ export type TabState = {
     isSilent?: boolean;
     scheduledAt?: number;
     scheduleRepeatPeriod?: number;
+  };
+
+  aiRewriteOnSend?: {
+    chatId: string;
+    threadId: ThreadId;
+    messageListType: MessageListType;
+    route: {
+      replyInfo?: ApiInputDraftReplyInfo;
+      forwardFromChatId?: string;
+      forwardMessageIds?: number[];
+    };
+    requestId: number;
+    status: 'loading' | 'applying' | 'failed';
+    source: ApiFormattedText;
+    result?: ApiFormattedText;
+    style: ApiAiComposeStyle;
+    isSilent?: boolean;
+    scheduledAt?: number;
+    scheduleRepeatPeriod?: number;
+    confirmedStars?: number;
   };
 
   giveawayModal?: {
@@ -1188,6 +1231,7 @@ export type TabState = {
       purpose?: string;
     };
     currency?: ApiTypeCurrencyAmount['currency'];
+    isWithdrawalChecking?: boolean;
     shouldReturnToWallet?: boolean;
   };
 
@@ -1212,6 +1256,65 @@ export type TabState = {
   giftResalePriceComposerModal?: {
     peerId?: string;
     gift: ApiSavedStarGift | ApiStarGift;
+  };
+
+  giftOnchainOfferModal?: {
+    gift: ApiStarGiftUnique;
+  };
+
+  giftOnchainOfferDeclineModal?: {
+    // The offer card of the current user
+    messageId: number;
+    gift: ApiStarGiftUnique;
+    // Nanotons
+    amount: bigint;
+  };
+
+  // Offer cards with an operation in progress. As in the Android app, a sent acceptance or withdrawal keeps the card
+  // busy for a while, so the same operation is not prepared again before the card shows the result. A decline keeps it
+  // busy until the server answers.
+  busyOnchainOfferMessages?: Record<number, 'acceptOffer' | 'cancelOffer' | 'declineOffer'>;
+
+  // An operation on a gift in the wallet, signed by the wallet
+  giftWalletOperationModal?: {
+    gift: ApiStarGiftUnique;
+    operation: GiftWalletOperation;
+    recipientId?: string;
+    message?: ApiFormattedText;
+    shouldShowName?: boolean;
+    // Nanotons, for buying, listing, repricing and offering
+    price?: bigint;
+    // Seconds, how long a new offer stays open
+    offerDuration?: number;
+    // The intent of a new offer. A retry of the same offer reuses it, so the server returns the same deployment.
+    offerRandomId?: bigint;
+    // The offer card of the current user, for accepting and cancelling
+    offerChatId?: string;
+    offerMessageId?: number;
+    // The wallet the operation is prepared for; a wallet swapped in since must not sign it
+    walletAddress?: string;
+    // Nanotons, the wallet balance the operation was prepared with. A short wallet whose balance changed since is asked again.
+    preparationBalance?: bigint;
+    // `deposit` transfers the gift, `sale` prepares a market operation
+    deposit?: ApiWalletGiftDeposit;
+    sale?: ApiWalletGiftSale;
+    isLoading?: boolean;
+    error?: SendTonTransferError;
+    errorKey?: RegularLangFnParameters;
+    // The send status of the sale. It is separate from `walletTransfer`, which the send form of the wallet uses.
+    saleTransfer?: {
+      status: 'pending' | 'queued' | 'error';
+      error?: SendTonTransferError;
+    };
+    // The relayer refused to pay for the sale. The next try pays the network fee, and the user confirms it again.
+    isGaslessRefused?: boolean;
+    // Nanotons, Gram Earnings that can be withdrawn to the wallet. Loaded when the wallet lacks Gram for a purchase.
+    earningsAmount?: bigint;
+    // Gram Earnings moving to the wallet to pay for the purchase
+    earningsWithdrawal?: {
+      status: 'password' | 'pending' | 'waiting';
+      passwordErrorKey?: RegularLangFnParameters;
+    };
   };
 
   giftTransferModal?: {
@@ -1293,6 +1396,14 @@ export type TabState = {
 
   giftMoveToWalletModal?: {
     gift: ApiSavedStarGift;
+    isPasswordStep?: boolean;
+    isLoading?: boolean;
+    errorKey?: RegularLangFnParameters;
+    passwordErrorKey?: RegularLangFnParameters;
+  };
+
+  gramWithdrawModal?: {
+    amount: ApiTonAmount;
     isPasswordStep?: boolean;
     isLoading?: boolean;
     errorKey?: RegularLangFnParameters;

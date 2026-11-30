@@ -1,7 +1,7 @@
+@use "../../../styles/mixins";
+
 @layer component.chatFolderTabList {
   .root {
-    --fade-mask-height: 2.625rem;
-
     position: absolute;
     z-index: 12;
     inset-inline: var(--chat-list-inline-inset);
@@ -25,19 +25,23 @@
     color: white;
     text-align: center;
 
-    background: var(--color-gray);
+    background: var(--color-badge-muted);
   }
 
   .badgeActive {
     background: var(--color-primary);
   }
 
+  // The capsule blurs the rows scrolling under it
   .tabList {
-    box-shadow: var(--shadow-chat-list-panel);
-  }
+    @include mixins.glass-fill;
 
-  :global(html.theme-dark) .tabList {
-    border: 1px solid var(--color-borders);
-    box-shadow: none;
+    // On the light glass, the capsule casts its shadow only downward and has no light of its own, so it hangs over
+    // the rows as a curtain instead of rising off the column
+    @supports (backdrop-filter: blur(0)) {
+      :global(html.theme-light body:not(.no-glass-effect)) & {
+        box-shadow: 0 0.625rem 1.25rem -0.625rem rgba(0, 0, 0, 0.08);
+      }
+    }
   }
 }

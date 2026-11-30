@@ -30,6 +30,7 @@ const asCacheApiType = {
 const PROGRESSIVE_URL_PREFIX = './progressive/';
 const DOWNLOAD_URL_PREFIX = './download/';
 const MAX_MEDIA_RETRIES = 5;
+const RELEASE_REVOKE_DELAY = 60000; // Lets the browser finish reading a blob it started saving
 
 const memoryCache = new Map<string, ApiPreparedMedia>();
 const fetchPromises = new Map<string, Promise<ApiPreparedMedia | undefined>>();
@@ -58,6 +59,12 @@ export function fetch<T extends ApiMediaFormat>(
         ? Promise.resolve(getDownloadUrl(url))
         : fetch(url, ApiMediaFormat.BlobUrl, onProgress, callbackUniqueId)
     );
+  }
+
+  // Fetching again would replace the cached blob URL, which stays in use, without revoking it
+  const cached = memoryCache.get(url);
+  if (cached !== undefined) {
+    return Promise.resolve(cached);
   }
 
   if (!fetchPromises.has(url)) {
@@ -95,6 +102,16 @@ export function fetch<T extends ApiMediaFormat>(
 
 export function getFromMemory(url: string) {
   return memoryCache.get(url) as ApiPreparedMedia;
+}
+
+// For media that nothing shows, such as a saved download
+export function release(url: string) {
+  const media = memoryCache.get(url);
+  memoryCache.delete(url);
+
+  if (typeof media === 'string' && media.startsWith('blob:')) {
+    setTimeout(() => URL.revokeObjectURL(media), RELEASE_REVOKE_DELAY);
+  }
 }
 
 export function clearMemoryCache() {

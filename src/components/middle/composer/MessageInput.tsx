@@ -43,9 +43,11 @@ import {
 import { RICH_INPUT_MODE_CHANGED_META } from './helpers/richEditorMode';
 
 import useAppLayout from '../../../hooks/useAppLayout';
+import useDerivedState from '../../../hooks/useDerivedState';
 import useFlag from '../../../hooks/useFlag';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
+import useLayoutEffectWithPrevDeps from '../../../hooks/useLayoutEffectWithPrevDeps';
 import useScrollableHint from '../../../hooks/useScrollableHint';
 import { useStateRef } from '../../../hooks/useStateRef';
 
@@ -76,6 +78,7 @@ export type OwnProps = {
   isStoryInput?: boolean;
   editableInputId?: string;
   isActive: boolean;
+  isInvalid?: boolean;
   placeholder: TeactNode | string;
   noFocusInterception?: boolean;
   canAutoFocus: boolean;
@@ -84,6 +87,7 @@ export type OwnProps = {
   isRichInputExpanded?: boolean;
   isNeedPremium?: boolean;
   isRichOnlyContent?: boolean;
+  isReadOnly?: boolean;
   messageListType?: MessageListType;
   maxLength?: number;
   onRichInputCollapse?: NoneToVoidFunction;
@@ -124,6 +128,7 @@ const MessageInput = ({
   isStoryInput,
   editableInputId,
   isActive,
+  isInvalid,
   placeholder,
   canSendPlainText,
   isRichInputExpanded,
@@ -135,6 +140,7 @@ const MessageInput = ({
   messageSendKeyCombo,
   isNeedPremium,
   isRichOnlyContent,
+  isReadOnly,
   messageListType,
   onRichInputCollapse,
   onRichInputExpand,
@@ -163,7 +169,6 @@ const MessageInput = ({
   const scrollerCloneRef = useRef<HTMLDivElement>();
   const sharedCanvasRef = useRef<HTMLCanvasElement>();
   const scrollerRef = useRef<HTMLDivElement>();
-  const updateRafRef = useRef<number>();
 
   const lang = useLang();
   const onBlurRef = useStateRef(onBlur);
@@ -174,10 +179,12 @@ const MessageInput = ({
   const [isDateEditorOpen, openDateEditor, closeDateEditor] = useFlag();
   const { isMobile } = useAppLayout();
   const isMobileDevice = isMobile && (IS_IOS || IS_ANDROID);
-  const richValue = richEditor.value;
-  const richValueRef = useStateRef(richValue);
+  const getRichValue = richEditor.getCurrentValue;
   const isRichEditorReady = richEditor.isReady;
-  const isInputEmpty = isRichEditorReady ? richEditor.isEmpty() : !richValue.blocks.length;
+  const isInputEmpty = useDerivedState(
+    () => (isRichEditorReady ? richEditor.isEmpty() : !getRichValue().blocks.length),
+    [getRichValue, isRichEditorReady, richEditor],
+  );
 
   const maxInputHeight = isAttachmentModalInput
     ? MAX_ATTACHMENT_MODAL_INPUT_HEIGHT
@@ -194,14 +201,12 @@ const MessageInput = ({
   const placeholderAriaLabel = typeof placeholder === 'string' ? placeholder : undefined;
   const canRenderRichEditor = Boolean(isAttachmentModalInput || canSendPlainText);
   const isMainInput = !isAttachmentModalInput && !isStoryInput;
-  const hasUnsupportedRichContent = canRenderRichEditor && Boolean(richValue && hasUnsupportedRichBlocks(richValue));
-  const isCollapsedRichOnlyPreview = Boolean(
-    isMainInput
-    && !isRichInputExpanded
-    && isRichOnlyContent
-    && !hasUnsupportedRichContent,
-  );
-  const isRichEditorEditable = isRichEditorReady && !isCollapsedRichOnlyPreview;
+  const isCollapsedRichOnlyPreview = useDerivedState(() => Boolean(
+    isMainInput && !isRichInputExpanded && isRichOnlyContent
+    && !(canRenderRichEditor && hasUnsupportedRichBlocks(getRichValue())),
+  ), [canRenderRichEditor, getRichValue, isMainInput, isRichInputExpanded, isRichOnlyContent]);
+  const isEditorEditable = !isCollapsedRichOnlyPreview && !isReadOnly;
+  const isRichEditorEditable = isRichEditorReady && isEditorEditable;
   useScrollableHint(scrollerRef, { isDisabled: !isRichInputExpanded });
   const registerRichEditorRoot = richEditor.registerRoot;
   const isMainInputLocked = !isAttachmentModalInput && !canSendPlainText;
@@ -225,15 +230,13 @@ const MessageInput = ({
     } : undefined,
     getContext: getTooltipContext,
   } : undefined), [getIsRootFormatterEnabled, getTooltipContext, tooltips]);
-  const remainingLength = useMemo(() => {
-    if (maxLength === undefined || !richValue) {
-      return undefined;
-    }
+  const remainingLength = useDerivedState(() => {
+    if (maxLength === undefined) return undefined;
 
-    return maxLength - getRichInputLength(richValue);
-  }, [maxLength, richValue]);
-  const canShowLengthIndicator = remainingLength !== undefined
-    && remainingLength < MAX_REMAINING_LENGTH_TO_SHOW;
+    const length = maxLength - getRichInputLength(getRichValue());
+    return length < MAX_REMAINING_LENGTH_TO_SHOW ? length : undefined;
+  }, [getRichValue, maxLength]);
+  const canShowLengthIndicator = remainingLength !== undefined;
 
   const handleDateClick = useLastCallback((target: RichEditorDateClickTarget) => {
     setDateEditTarget(target);
@@ -333,20 +336,6 @@ const MessageInput = ({
     clone.replaceChildren(...Array.from(source.childNodes).map((child) => child.cloneNode(true)));
   });
 
-  const handleEditorUpdate = useLastCallback((
-    isEmpty: boolean,
-    source: HTMLElement,
-  ) => {
-    if (updateRafRef.current) {
-      cancelAnimationFrame(updateRafRef.current);
-    }
-
-    updateRafRef.current = requestAnimationFrame(() => {
-      syncCloneWithSource(source);
-      updateInputHeight(isEmpty);
-    });
-  });
-
   const wasRichOnlyContentRef = useRef(isRichOnlyContent);
   useEffect(() => {
     const shouldExpandRichInput = isMainInput
@@ -382,10 +371,15 @@ const MessageInput = ({
     input.setAttribute('tabindex', isCollapsedRichOnlyPreview ? '-1' : '0');
     input.setAttribute('contenteditable', isRichEditorEditable ? 'true' : 'false');
     input.toggleAttribute('data-dropzone', Boolean(isMainInput && isRichInputExpanded));
-    if (isCollapsedRichOnlyPreview) {
+    if (isCollapsedRichOnlyPreview || isReadOnly) {
       input.setAttribute('aria-readonly', 'true');
     } else {
       input.removeAttribute('aria-readonly');
+    }
+    if (isReadOnly) {
+      input.setAttribute('aria-busy', 'true');
+    } else {
+      input.removeAttribute('aria-busy');
     }
     if (IS_TAURI) {
       input.setAttribute('spellcheck', 'false');
@@ -429,28 +423,19 @@ const MessageInput = ({
     }
 
     syncEditorElementAttributes(input);
-    const unregisterRichEditorRoot = registerRichEditorRoot({
+    return registerRichEditorRoot({
       element: input,
       sharedCanvasRef,
       tooltips: rootTooltips,
       getIsRichInputExpanded,
       onReady: handleEditorReady,
-      onUpdate: handleEditorUpdate,
       onDateClick: handleDateClick,
       onMediaEdit: handleMediaEdit,
       onMediaFiles: handleMediaFiles,
     });
-
-    return () => {
-      if (updateRafRef.current) {
-        cancelAnimationFrame(updateRafRef.current);
-      }
-      unregisterRichEditorRoot();
-    };
   }, [
     canRenderRichEditor, getIsRichInputExpanded, handleDateClick, handleEditorReady,
-    handleEditorUpdate, handleMediaEdit, handleMediaFiles,
-    isActive, registerRichEditorRoot, richValueRef, rootTooltips,
+    handleMediaEdit, handleMediaFiles, isActive, registerRichEditorRoot, rootTooltips,
     syncCloneWithSource, syncEditorElementAttributes, updateInputHeight,
   ]);
 
@@ -462,10 +447,9 @@ const MessageInput = ({
     editor.view.dispatch(editor.state.tr
       .setMeta(RICH_INPUT_MODE_CHANGED_META, true)
       .setMeta('addToHistory', false));
-    editor.setEditable(!isCollapsedRichOnlyPreview, false);
+    editor.setEditable(isEditorEditable, false);
     syncEditorElementAttributes(editor.view.dom);
-  }, [editor, isActive, isCollapsedRichOnlyPreview, isMainInput, isRichInputExpanded,
-    syncEditorElementAttributes]);
+  }, [editor, isActive, isEditorEditable, isMainInput, isRichInputExpanded, syncEditorElementAttributes]);
 
   const refreshCodeBlockHighlighting = useLastCallback(() => {
     if (!editor || editor.isDestroyed) {
@@ -487,10 +471,13 @@ const MessageInput = ({
     return subscribeToCodeLanguageLoad(throttleWith(requestMutation, refreshCodeBlockHighlighting));
   }, [refreshCodeBlockHighlighting]);
 
-  useLayoutEffect(() => {
-    if (!isActive && inputRef.current) {
-      inputRef.current.blur();
-      updateInputHeight(true);
+  useLayoutEffectWithPrevDeps(([prevIsActive]) => {
+    if (!isActive) {
+      // The shared value signal also changes while another input is active, so this runs on deactivation only
+      if (prevIsActive !== isActive) {
+        inputRef.current?.blur();
+        updateInputHeight(true);
+      }
       return;
     }
 
@@ -498,8 +485,11 @@ const MessageInput = ({
       syncCloneWithSource(editor.view.dom);
     }
 
-    updateInputHeight(isInputEmpty);
-  }, [editor, isActive, isInputEmpty, isRichEditorReady, richValue, syncCloneWithSource, updateInputHeight]);
+    // A value change can run this before the render that updates `isInputEmpty`
+    updateInputHeight(richEditor.isEmpty());
+  }, [
+    isActive, editor, isInputEmpty, isRichEditorReady, getRichValue, richEditor, syncCloneWithSource, updateInputHeight,
+  ]);
 
   useLayoutEffect(() => {
     if (!inputRef.current || !canRenderRichEditor) {
@@ -596,7 +586,7 @@ const MessageInput = ({
       return;
     }
 
-    if (e.isComposing) return;
+    if (isReadOnly || e.isComposing) return;
 
     // Capture send shortcuts before ProseMirror handles them as editor commands
     if (isSendShortcut(e)) {
@@ -604,7 +594,7 @@ const MessageInput = ({
       return;
     }
 
-    if (!richEditor.isEmpty()) return;
+    if (!isMainInput || !richEditor.isEmpty()) return;
 
     if (getIsKeyboardShortcut(e, 'editLastMessage')) {
       handleEmptyInputShortcut(e);
@@ -677,6 +667,7 @@ const MessageInput = ({
       const shouldHandleDocumentKeyDown =
         canRenderRichEditor
         && !isCollapsedRichOnlyPreview
+        && !isReadOnly
         && isActive && input && target
         && target !== input
         && target.tagName !== 'INPUT'
@@ -717,7 +708,7 @@ const MessageInput = ({
       document.removeEventListener('keydown', handleDocumentKeyDown, true);
     };
   }, [canRenderRichEditor, chatId, editableInputId, isCollapsedRichOnlyPreview, isMobileDevice,
-    isActive, isSelectModeActive, noFocusInterception]);
+    isActive, isSelectModeActive, noFocusInterception, isReadOnly]);
 
   useEffect(() => {
     const captureFirstTab = debounce((e: KeyboardEvent) => {
@@ -788,6 +779,7 @@ const MessageInput = ({
               contentEditable={canRenderRichEditor && isRichEditorEditable}
               role="textbox"
               aria-disabled={canRenderRichEditor && !isRichEditorReady}
+              aria-invalid={isInvalid || undefined}
               aria-readonly={isCollapsedRichOnlyPreview || undefined}
               dir="auto"
               spellCheck={IS_TAURI ? false : undefined}

@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from '../../../lib/teact/teact';
-import { getActions, withGlobal } from '../../../global';
+import { getActions, getGlobal } from '../../../global';
 
 import type { ApiMediaExtendedPreview, ApiPhoto } from '../../../api/types';
 import type { ObserveFn } from '../../../hooks/useIntersectionObserver';
@@ -57,10 +57,6 @@ export type OwnProps<T> = {
   onCancelUpload?: (arg: T) => void;
 };
 
-type StateProps = {
-  needsAgeVerification?: boolean;
-};
-
 const Photo = <T,>({
   id,
   photo,
@@ -83,8 +79,7 @@ const Photo = <T,>({
   observeIntersection,
   onClick,
   onCancelUpload,
-  needsAgeVerification,
-}: OwnProps<T> & StateProps) => {
+}: OwnProps<T>) => {
   const ref = useRef<HTMLDivElement>();
   const isPaidPreview = photo.mediaType === 'extendedMediaPreview';
   const { width, height } = getMediaDimensions(photo);
@@ -116,6 +111,7 @@ const Photo = <T,>({
 
   const { updateContentSettings, openAgeVerificationModal } = getActions();
   const [isNsfwModalOpen, openNsfwModal, closeNsfwModal] = useFlag();
+  const [shouldRenderNsfwModal, markRenderNsfwModal, unmarkRenderNsfwModal] = useFlag();
   const [shouldAlwaysShowNsfw, setShouldAlwaysShowNsfw] = useState(false);
 
   const shouldShowSpoiler = isPaidPreview || photo.isSpoiler || isMediaNsfw;
@@ -194,10 +190,11 @@ const Photo = <T,>({
     // The spoiler hides loading controls, so the first click only reveals the media
     if (isSpoilerShown) {
       if (isMediaNsfw) {
-        if (needsAgeVerification) {
+        if (getGlobal().appConfig.needAgeVideoVerification) {
           openAgeVerificationModal();
           return;
         }
+        markRenderNsfwModal();
         openNsfwModal();
         return;
       }
@@ -301,22 +298,18 @@ const Photo = <T,>({
           {`${Math.round(transferProgress * 100)}%`}
         </MediaBadge>
       )}
-      <SensitiveContentConfirmModal
-        isOpen={isNsfwModalOpen}
-        onClose={closeNsfwModal}
-        shouldAlwaysShow={shouldAlwaysShowNsfw}
-        onAlwaysShowChanged={setShouldAlwaysShowNsfw}
-        confirmHandler={handleNsfwConfirm}
-      />
+      {shouldRenderNsfwModal && (
+        <SensitiveContentConfirmModal
+          isOpen={isNsfwModalOpen}
+          shouldAlwaysShow={shouldAlwaysShowNsfw}
+          onClose={closeNsfwModal}
+          onCloseAnimationEnd={unmarkRenderNsfwModal}
+          onAlwaysShowChanged={setShouldAlwaysShowNsfw}
+          confirmHandler={handleNsfwConfirm}
+        />
+      )}
     </div>
   );
 };
 
-export default memo(withGlobal((global): Complete<StateProps> => {
-  const appConfig = global.appConfig;
-  const needsAgeVerification = appConfig.needAgeVideoVerification;
-
-  return {
-    needsAgeVerification,
-  };
-})(Photo));
+export default memo(Photo);

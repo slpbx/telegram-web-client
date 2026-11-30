@@ -9,6 +9,9 @@ import type {
   ApiWalletCardSticker,
   ApiWalletCollectible,
   ApiWalletGaslessInfo,
+  ApiWalletGiftSale,
+  ApiWalletOnchainGiftAction,
+  ApiWalletPreparedMessage,
   ApiWalletSentTransfer,
   ApiWalletStateResult,
   ApiWalletTransaction,
@@ -16,6 +19,8 @@ import type {
 } from '../../types';
 
 import { toNonBounceableAddress, toRawAddress } from '../../../lib/ton/address';
+import { SEND_MODE_CARRY_ALL_BALANCE, WALLET_MAX_BATCH_MESSAGES } from '../../../lib/ton/wallet';
+import { bufferToBase64 } from '../../../util/encoding/buffer';
 import { getBigIntAbs } from '../../../util/numbers';
 import { addWebDocumentToLocalDb } from '../helpers/localDb';
 import { serializeBytes } from '../helpers/misc';
@@ -26,6 +31,7 @@ import { buildApiMediaAreaCoordinates } from './stories';
 
 const FRAGMENT_NFT_HOST = 'nft.fragment.com';
 const MAX_PERCENT = 100;
+const MAX_SEND_MODE = 255;
 const FRAGMENT_URL = 'https://fragment.com';
 const FRAGMENT_METADATA_EXTENSION = '.json';
 // Usernames and numbers come only from these Telegram collections: anyone can point an item's metadata at Fragment
@@ -153,7 +159,95 @@ function buildApiWalletTransactionPeer(peer: GramJs.TypeWalletTransactionPeer): 
     return { type: 'telegramGift', isOwnProfile: peer.ownProfile };
   }
 
+  if (peer instanceof GramJs.WalletTransactionPeerOnchainGift) {
+    const action = buildApiWalletOnchainGiftAction(peer.action);
+
+    return action ? { type: 'onchainGift', action } : { type: 'unsupported' };
+  }
+
   return { type: 'unsupported' };
+}
+
+function buildApiWalletOnchainGiftAction(
+  action: GramJs.TypeWalletOnchainGiftAction,
+): ApiWalletOnchainGiftAction | undefined {
+  if (action instanceof GramJs.WalletOnchainGiftActionBuy) return { type: 'buy' };
+
+  if (action instanceof GramJs.WalletOnchainGiftActionChangePrice) {
+    return { type: 'changePrice', oldPrice: action.oldPrice, newPrice: action.newPrice };
+  }
+
+  if (action instanceof GramJs.WalletOnchainGiftActionDelist) return { type: 'delist' };
+
+  if (action instanceof GramJs.WalletOnchainGiftActionOfferCreate) return { type: 'offerCreate', price: action.price };
+
+  if (action instanceof GramJs.WalletOnchainGiftActionOfferAccept) {
+    return { type: 'offerAccept', isBuyer: action.buyer, price: action.price };
+  }
+
+  if (action instanceof GramJs.WalletOnchainGiftActionOfferCancel) return { type: 'offerCancel', price: action.price };
+
+  if (action instanceof GramJs.WalletOnchainGiftActionOfferDecline) {
+    return { type: 'offerDecline', price: action.price };
+  }
+
+  if (action instanceof GramJs.WalletOnchainGiftActionOfferExpire) return { type: 'offerExpire', price: action.price };
+
+  return undefined;
+}
+
+// The wallet preserves the server's message order, values and send modes
+export function buildApiWalletGiftSale(
+  sale: GramJs.payments.TypeStarGiftOnchainSalePayload,
+): ApiWalletGiftSale | undefined {
+  if (sale instanceof GramJs.payments.StarGiftOnchainSalePayload) {
+    return {
+      messages: [{ address: sale.nftAddress, amount: sale.amount, payload: bufferToBase64(sale.payload) }],
+      isGaslessAvailable: sale.gaslessAvailable,
+    };
+  }
+
+  const messages = buildApiWalletPreparedMessages(sale.messages);
+  if (!messages?.length) return undefined;
+
+  const gaslessMessages = sale.gaslessMessages && buildApiWalletPreparedMessages(sale.gaslessMessages);
+
+  return { messages, gaslessMessages: gaslessMessages?.length ? gaslessMessages : undefined, isFixedSale: true };
+}
+
+export function buildApiWalletGiftOfferTx(tx: GramJs.payments.StarGiftOnchainOfferTx): ApiWalletGiftSale | undefined {
+  const messages = buildApiWalletPreparedMessages([tx.message]);
+  if (!messages) return undefined;
+
+  const gaslessMessages = tx.gaslessMessage && buildApiWalletPreparedMessages([tx.gaslessMessage]);
+
+  return {
+    messages,
+    gaslessMessages,
+    offerExpiresAt: tx.expiresAt,
+    offerFine: tx.fine,
+  };
+}
+
+function buildApiWalletPreparedMessages(
+  messages: GramJs.payments.TypeStarGiftOnchainOfferTxMessage[],
+): ApiWalletPreparedMessage[] | undefined {
+  // A gift quote cannot bound a carry-all transfer, which ignores the server's `value`
+  if (messages.length > WALLET_MAX_BATCH_MESSAGES
+    || messages.some(({ mode, value }) => !Number.isInteger(mode) || mode < 0 || mode > MAX_SEND_MODE
+      || (mode & SEND_MODE_CARRY_ALL_BALANCE) !== 0 || value < 0n)) {
+    return undefined;
+  }
+
+  return messages.map(({
+    destination, value, mode, body, initState,
+  }) => ({
+    address: destination,
+    amount: value,
+    mode,
+    payload: bufferToBase64(body),
+    stateInit: initState && { code: bufferToBase64(initState.code), data: bufferToBase64(initState.data) },
+  }));
 }
 
 // The outcome travels inside the `Updates` answer; the other updates in it are dispatched as usual
@@ -185,6 +279,7 @@ export function buildApiWalletGaslessInfo(info: GramJs.UpdateWalletGaslessInfo):
     left: info.left,
     resetAt: info.resetAt,
     minAmount: info.minAmount,
+    relayerAddress: info.relayerAddress,
   };
 }
 

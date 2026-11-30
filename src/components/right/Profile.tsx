@@ -48,6 +48,7 @@ import {
   selectActiveDownloads,
   selectCanBanUsers,
   selectCanEditRank,
+  selectCanPostStories,
   selectCanUpdateMainTab,
   selectChat,
   selectChatFullInfo,
@@ -79,13 +80,16 @@ import {
   VTT_RIGHT_PROFILE_EXPAND,
 } from '../../util/animations/viewTransitionTypes.ts';
 import { areDeepEqual } from '../../util/areDeepEqual';
+import { areRecordsShallowEqual } from '../../util/areShallowEqual';
 import { IS_TOUCH_ENV } from '../../util/browser/windowEnvironment';
 import buildClassName from '../../util/buildClassName';
 import { captureEvents, SwipeDirection } from '../../util/captureEvents';
 import { isUserId } from '../../util/entities/ids';
 import { getGridCornerClassName } from '../../util/gridCorners';
 import { buildCollectionByKey } from '../../util/iteratees.ts';
+import { MEMO_EMPTY_ARRAY } from '../../util/memo';
 import { resolveTransitionName } from '../../util/resolveTransitionName.ts';
+import { openStoryMediaPicker } from '../../util/storyPosting';
 import { LOCAL_TGS_URLS } from '../common/helpers/animatedAssets';
 import renderText from '../common/helpers/renderText';
 import { getSenderName } from '../left/search/helpers/getSenderName';
@@ -94,6 +98,7 @@ import { useViewTransition } from '../../hooks/animations/useViewTransition';
 import { useVtn } from '../../hooks/animations/useVtn.ts';
 import usePeerStoriesPolling from '../../hooks/polling/usePeerStoriesPolling';
 import useTopOverscroll from '../../hooks/scroll/useTopOverscroll.tsx';
+import useCurrentOrPrev from '../../hooks/useCurrentOrPrev';
 import useEffectWithPrevDeps from '../../hooks/useEffectWithPrevDeps';
 import useFlag from '../../hooks/useFlag';
 import { useIntersectionObserver } from '../../hooks/useIntersectionObserver';
@@ -102,6 +107,7 @@ import useLastCallback from '../../hooks/useLastCallback';
 import useMediaTransition from '../../hooks/useMediaTransition';
 import useSyncEffect from '../../hooks/useSyncEffect';
 import useSyncEffectWithPrevDeps from '../../hooks/useSyncEffectWithPrevDeps.ts';
+import useStoryFileDrop from '../story/hooks/useStoryFileDrop';
 import useAsyncRendering from './hooks/useAsyncRendering';
 import useProfileState from './hooks/useProfileState';
 import useProfileViewportIds from './hooks/useProfileViewportIds';
@@ -122,6 +128,7 @@ import ProfileInfo from '../common/profile/ProfileInfo.tsx';
 import ProfilePoll from '../common/ProfilePoll';
 import WebLink from '../common/WebLink';
 import Island from '../gili/layout/Island';
+import Row, { RowDividerInset } from '../gili/layout/Row';
 import Surface from '../gili/layout/Surface';
 import ChatList from '../left/main/ChatList';
 import MediaStory from '../story/MediaStory';
@@ -170,6 +177,7 @@ type StateProps = {
   giftCollections?: ApiStarGiftCollection[];
   areMembersHidden?: boolean;
   canAddMembers?: boolean;
+  canPostStories?: boolean;
   canDeleteMembers?: boolean;
   members?: ApiChatMember[];
   adminMembersById?: Record<string, ApiChatMember>;
@@ -181,9 +189,9 @@ type StateProps = {
   selectedStoryAlbumId: ProfileCollectionKey;
   activeCollectionId: ProfileCollectionKey;
   giftsFilter?: any;
-  chatsById: Record<string, ApiChat>;
-  usersById: Record<string, ApiUser>;
-  userStatusesById: Record<string, ApiUserStatus>;
+  chatsById?: Record<string, ApiChat>;
+  usersById?: Record<string, ApiUser>;
+  userStatusesById?: Record<string, ApiUserStatus>;
   isRightColumnShown: boolean;
   isRestricted?: boolean;
   activeDownloads: TabState['activeDownloads'];
@@ -268,6 +276,15 @@ const CONTENT_LIST_CLASS: Record<string, string> = {
   similarBots: styles.similarBotsList,
 };
 
+type StablePick<K extends PropertyKey, T> = {
+  source: Record<K, T>;
+  picked: Record<K, T>;
+};
+
+const FOUND_MESSAGES = new WeakMap<readonly number[], StablePick<number, ApiMessage>>();
+const MEMBER_USERS = new WeakMap<readonly ApiChatMember[], StablePick<string, ApiUser>>();
+const MEMBER_STATUSES = new WeakMap<readonly ApiChatMember[], StablePick<string, ApiUserStatus>>();
+
 const Profile = ({
   chatId,
   isActive,
@@ -303,6 +320,7 @@ const Profile = ({
   botPreviewMedia,
   areMembersHidden,
   canAddMembers,
+  canPostStories,
   canDeleteMembers,
   commonChatIds,
   members,
@@ -677,13 +695,13 @@ const Profile = ({
   useEffect(() => {
     const timers: number[] = [];
     if (hasGiftsCollections) {
-      timers.push(setTimeout(markGiftCollectionsShowed, CONTENT_PANEL_SHOW_DELAY));
+      timers.push(window.setTimeout(markGiftCollectionsShowed, CONTENT_PANEL_SHOW_DELAY));
     } else {
       unmarkGiftCollectionsShowed();
     }
 
     if (hasStoryAlbums) {
-      timers.push(setTimeout(markStoryAlbumsShowed, CONTENT_PANEL_SHOW_DELAY));
+      timers.push(window.setTimeout(markStoryAlbumsShowed, CONTENT_PANEL_SHOW_DELAY));
     } else {
       unmarkStoryAlbums();
     }
@@ -730,6 +748,18 @@ const Profile = ({
     throttleMs: INTERSECTION_THROTTLE,
   });
 
+  const handleAddStoryClick = useLastCallback(() => {
+    openStoryMediaPicker(chatId);
+  });
+
+  const canAddStory = canPostStories && isOwnProfile && resultType === 'stories';
+  const {
+    isDragOver: isStoryDragOver,
+    handleDragOver: handleStoryDragOver,
+    handleDragLeave: handleStoryDragLeave,
+    handleDrop: handleStoryDrop,
+  } = useStoryFileDrop(chatId);
+
   const handleNewMemberDialogOpen = useLastCallback(() => {
     setNewChatMembersDialogState({ newChatMembersProgress: NewChatMembersProgress.InProgress });
   });
@@ -769,15 +799,26 @@ const Profile = ({
     focusMessage({ chatId: message.chatId, messageId: message.id });
   });
 
-  const getMessageContextActions = useLastCallback((message: ApiMessage): MenuItemContextAction[] => {
-    return [{
-      title: lang('FocusMessage'),
-      icon: 'show-message',
-      handler: () => {
-        handleMessageFocus(message);
-      },
-    }];
-  });
+  const getMessageContextActions = useMemo(() => {
+    const title = lang('FocusMessage');
+    const actionsByMessage = new WeakMap<ApiMessage, MenuItemContextAction[]>();
+
+    return (message: ApiMessage) => {
+      let actions = actionsByMessage.get(message);
+      if (!actions) {
+        actions = [{
+          title,
+          icon: 'show-message',
+          handler: () => {
+            handleMessageFocus(message);
+          },
+        }];
+        actionsByMessage.set(message, actions);
+      }
+
+      return actions;
+    };
+  }, [lang]);
 
   const handleResetGiftsFilter = useLastCallback(() => {
     resetGiftProfileFilter({ peerId: chatId });
@@ -825,6 +866,8 @@ const Profile = ({
 
   const canRenderContent = useAsyncRendering([chatId, threadId, resultType,
     activeTabIndex, activeCollectionId, selectedStoryAlbumId], renderingDelay);
+  // Tab switches re-run the content delay, which must not restart the header video
+  const canPlayProfileVideo = Boolean(useCurrentOrPrev(canRenderContent || undefined, true));
 
   function getMemberContextAction(memberId: string): MenuItemContextAction[] | undefined {
     const global = getGlobal();
@@ -1177,7 +1220,7 @@ const Profile = ({
                 key={id}
                 theme={theme}
                 message={message}
-                senderTitle={getSenderName(lang, message, chatsById, usersById)}
+                senderTitle={getSenderName(lang, message, chatsById!, usersById!)}
                 variant="sharedMedia"
                 threadId={threadId}
                 date={message.date}
@@ -1362,24 +1405,23 @@ const Profile = ({
         />
         {linkedCommunity && (
           <Island className={styles.linkedCommunityIsland}>
-            <ListItem
-              leftElement={(
+            <Row
+              before={(
                 <Avatar
                   className={styles.linkedCommunityAvatar}
                   peer={linkedCommunity}
                   size="medium"
                 />
               )}
-              multiline
-              narrow
+              title={renderText(linkedCommunity.title)}
+              titleClassName={!linkedCommunityStatus ? styles.linkedCommunityTitleOnly : undefined}
+              titleDir="auto"
+              subtitle={linkedCommunityStatus}
+              subtitleDir="auto"
+              dividerInset={RowDividerInset.WideCompact}
               ripple
               onClick={handleOpenLinkedCommunity}
-            >
-              <span className="title" dir="auto">{renderText(linkedCommunity.title)}</span>
-              {linkedCommunityStatus && (
-                <span className="subtitle" dir="auto">{linkedCommunityStatus}</span>
-              )}
-            </ListItem>
+            />
           </Island>
         )}
         <ChatExtra
@@ -1433,11 +1475,15 @@ const Profile = ({
       noPadding
       className={buildClassName(styles.root, 'Profile', isGeneralSavedMessages && 'is-saved-messages')}
       onScroll={handleScroll}
+      data-dropzone={isStoryDragOver || undefined}
+      onDragOver={canAddStory ? handleStoryDragOver : undefined}
+      onDragLeave={canAddStory ? handleStoryDragLeave : undefined}
+      onDrop={canAddStory ? handleStoryDrop : undefined}
     >
       {!noProfileInfo && !isSavedMessages && (
         renderProfileInfo(
           monoforumChannel?.id || profileId,
-          isRightColumnShown && canRenderContent,
+          isRightColumnShown && canPlayProfileVideo,
         )
       )}
       {!isRestricted && (
@@ -1481,6 +1527,19 @@ const Profile = ({
           iconName="add-user-filled"
         />
       )}
+      {canPostStories && (
+        <FloatingActionButton
+          className={buildClassName(
+            styles.addStory,
+            isStoryDragOver && styles.addStoryDragOver,
+            !isActive && styles.hidden,
+          )}
+          isShown={Boolean(canRenderContent && canAddStory)}
+          onClick={handleAddStoryClick}
+          ariaLabel={lang('StoryAdd')}
+          iconName="add-story"
+        />
+      )}
     </Surface>
   );
 };
@@ -1504,7 +1563,7 @@ export default memo(withGlobal<OwnProps>(
     const chat = selectChat(global, chatId);
     const chatFullInfo = selectChatFullInfo(global, chatId);
     const userFullInfo = selectUserFullInfo(global, chatId);
-    const messagesById = selectChatMessages(global, chatId);
+    const chatMessages = selectChatMessages(global, chatId);
 
     const tabState = selectTabState(global);
     const { chatInfo, savedGifts } = tabState;
@@ -1514,6 +1573,8 @@ export default memo(withGlobal<OwnProps>(
 
     const { currentType: mediaSearchType, resultsByType } = selectCurrentSharedMediaSearch(global) || {};
     const { foundIds } = (resultsByType && mediaSearchType && resultsByType[mediaSearchType]) || {};
+    // `Profile` shows only the found messages, so other messages of the chat do not re-render it
+    const messagesById = chatMessages && pickStable(FOUND_MESSAGES, foundIds || MEMO_EMPTY_ARRAY, getId, chatMessages);
 
     const isTopicInfo = Boolean(chat?.isForum && threadId && threadId !== MAIN_THREAD_ID);
 
@@ -1546,6 +1607,10 @@ export default memo(withGlobal<OwnProps>(
     const hasCommonChatsTab = user && !user.isSelf && !isSavedMessages
       && Boolean(userFullInfo?.commonChatsCount);
     const commonChats = selectUserCommonChats(global, chatId);
+
+    // `Profile` shows the main tab while `profileTab` is unset or missing from its tabs
+    const canShowVoiceMessages = mediaSearchType === 'voice' || chatInfo.profileTab === 'voice'
+      || peerFullInfo?.mainTab === 'voice';
 
     const hasPreviewMediaTab = userFullInfo?.botInfo?.hasPreviewMedia;
     const botPreviewMedia = global.users.previewMediaByBotId[chatId];
@@ -1598,14 +1663,18 @@ export default memo(withGlobal<OwnProps>(
       hasPreviewMediaTab,
       areMembersHidden,
       canAddMembers,
+      canPostStories: chatId === global.currentUserId && selectCanPostStories(global, chatId),
       canDeleteMembers,
       currentUserId: global.currentUserId,
       isRightColumnShown: selectIsRightColumnShown(global, isMobile),
       isRestricted,
       activeDownloads,
-      usersById,
-      userStatusesById,
-      chatsById,
+      // Members are sorted by their users and statuses, so updates of other users do not re-render `Profile`
+      usersById: canShowVoiceMessages ? usersById
+        : hasMembersTab && members ? pickStable(MEMBER_USERS, members, getMemberUserId, usersById) : undefined,
+      userStatusesById: hasMembersTab && members
+        ? pickStable(MEMBER_STATUSES, members, getMemberUserId, userStatusesById) : undefined,
+      chatsById: hasCommonChatsTab || canShowVoiceMessages ? chatsById : undefined,
       storyIds,
       hasGiftsTab,
       areProfileTabsKnown,
@@ -1644,3 +1713,30 @@ export default memo(withGlobal<OwnProps>(
     };
   },
 )(Profile));
+
+// Keeps the previous record while the picked entries stay the same
+function pickStable<I, K extends PropertyKey, T>(
+  cache: WeakMap<readonly I[], StablePick<K, T>>, items: readonly I[], getKey: (item: I) => K, source: Record<K, T>,
+) {
+  const cached = cache.get(items);
+  if (cached?.source === source) return cached.picked;
+
+  const picked = {} as Record<K, T>;
+  items.forEach((item) => {
+    const key = getKey(item);
+    if (source[key]) picked[key] = source[key];
+  });
+
+  const stablePicked = cached && areRecordsShallowEqual(cached.picked, picked) ? cached.picked : picked;
+  cache.set(items, { source, picked: stablePicked });
+
+  return stablePicked;
+}
+
+function getId(id: number) {
+  return id;
+}
+
+function getMemberUserId(member: ApiChatMember) {
+  return member.userId;
+}

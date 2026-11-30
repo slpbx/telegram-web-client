@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef } from '../../../../lib/teact/teact';
 
 import { requestNextMutation } from '../../../../lib/fasterdom/fasterdom';
-import { mapValues } from '../../../../util/iteratees';
 import { useChatAnimationType } from './useChatAnimationType';
 
 import useForceUpdate from '../../../../hooks/useForceUpdate';
@@ -45,20 +44,35 @@ export default function useOrderDiff(orderedIds: (string | number)[] | undefined
   });
 
   const shiftDiff = prevTopOffset !== undefined ? topOffset - prevTopOffset : 0;
+  const isReorderJustDiffedRef = useRef(false);
 
   useSyncEffect(() => {
-    if (!orderById || !prevOrderById || key !== prevChatId || prevOrderById === orderById) {
+    const isReorderJustDiffed = isReorderJustDiffedRef.current;
+    isReorderJustDiffedRef.current = false;
+
+    if (!orderById || !prevOrderById || key !== prevChatId) {
       orderDiffByIdRef.current = EMPTY_ORDER_DIFF;
       return;
     }
 
-    const diff = mapValues(orderById, (order, id) => {
-      return prevOrderById[id] !== undefined ? order - prevOrderById[id] : -Infinity;
-    });
+    if (prevOrderById === orderById) {
+      // Keep the reorder through one pane resize right after it, so moved rows also animate the shift
+      if (!isReorderJustDiffed || topOffset === prevTopOffset) orderDiffByIdRef.current = EMPTY_ORDER_DIFF;
+      return;
+    }
 
-    const hasChanges = Object.values(diff).some((value) => value !== 0);
-    orderDiffByIdRef.current = hasChanges ? diff : EMPTY_ORDER_DIFF;
-  }, [key, orderById, prevChatId, prevOrderById, topOffset]);
+    // Unmoved ids stay out so their rows keep `orderDiff` undefined and skip re-rendering
+    const diff: Record<string, number> = {};
+    for (const [id, order] of Object.entries(orderById)) {
+      const prevOrder = prevOrderById[id];
+      if (prevOrder === order) continue;
+
+      diff[id] = prevOrder !== undefined ? order - prevOrder : -Infinity;
+    }
+
+    orderDiffByIdRef.current = Object.keys(diff).length ? diff : EMPTY_ORDER_DIFF;
+    isReorderJustDiffedRef.current = true;
+  }, [key, orderById, prevChatId, prevOrderById, topOffset, prevTopOffset]);
 
   const getAnimationType = useChatAnimationType(
     orderDiffByIdRef.current,

@@ -5,12 +5,15 @@ import type {
   ApiChatFolder,
   ApiChatFullInfo,
   ApiChatInviteInfo,
+  ApiChatMember,
   ApiMessage,
   ApiPeer,
   ApiPeerColorCollectible,
   ApiPreparedInlineMessage,
   ApiThreadInfo,
   ApiTopic,
+  ApiUser,
+  ApiUserStatus,
 } from '../../api/types';
 import type {
   CustomPeer, ThreadId,
@@ -26,11 +29,12 @@ import {
 } from '../../config';
 import { getPeerIdDividend, isUserId } from '../../util/entities/ids';
 import { formatDateTime, secondsToDate } from '../../util/localization/dateFormat';
+import memoized from '../../util/memoized';
 import { getServerTime } from '../../util/serverTime';
 import { selectIsChatRestricted } from '../selectors';
 import { getGlobal } from '..';
 import { isSystemBot } from './bots';
-import { getMainUsername } from './users';
+import { getMainUsername, isUserOnline } from './users';
 
 type AdminPermissionContainer = {
   adminRights?: ApiChatAdminRights;
@@ -207,11 +211,11 @@ export function getAllowedAttachmentOptions(
   isChatWithBot = false,
   isSavedMessages = false,
   isStoryReply = false,
-  paidMessagesStars?: number,
+  isPaidChat = false,
   isInScheduledList = false,
   isEphemeral = false,
 ): IAllowedAttachmentOptions {
-  if (!chat || (paidMessagesStars && isInScheduledList)) {
+  if (!chat || (isPaidChat && isInScheduledList)) {
     return {
       canAttachMedia: false,
       canAttachPolls: false,
@@ -464,4 +468,35 @@ export function getIsCommunityPeerJoined(peer: ApiChat, lastMessage?: ApiMessage
 // The last message may not be loaded yet, so fall back the same way the chat list order does
 export function getCommunityPeerDate(peer: ApiChat, lastMessage?: ApiMessage) {
   return Math.max(peer.creationDate || 0, lastMessage?.date || 0);
+}
+
+// Loops over up to 200 members, and the chat header maps it on every global update.
+// A single cached result, so groups that are no longer shown don't keep old copies of the user records.
+export const getChatMembersOnlineCount = memoized((
+  members: ApiChatMember[],
+  usersById: Record<string, ApiUser>,
+  statusesById: Record<string, ApiUserStatus>,
+  currentUserId: string | undefined,
+) => {
+  return members.reduce((count, { userId }) => {
+    const user = usersById[userId];
+    return userId !== currentUserId && user && isUserOnline(user, statusesById[userId]) ? count + 1 : count;
+  }, 0);
+});
+
+const MEMBERS_BY_USER_ID = new WeakMap<ApiChatMember[], Map<string, ApiChatMember>>();
+
+// Every message looks up its sender on each global update, so each loaded member list is indexed once
+export function getChatMemberByUserId(members: ApiChatMember[], userId: string) {
+  let membersById = MEMBERS_BY_USER_ID.get(members);
+  if (!membersById) {
+    membersById = new Map();
+    // Iterate backwards so the first entry for a user wins
+    for (let i = members.length - 1; i >= 0; i--) {
+      membersById.set(members[i].userId, members[i]);
+    }
+    MEMBERS_BY_USER_ID.set(members, membersById);
+  }
+
+  return membersById.get(userId);
 }

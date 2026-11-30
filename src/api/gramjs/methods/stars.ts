@@ -11,7 +11,7 @@ import type {
   ApiTypeCurrencyAmount,
 } from '../../types';
 
-import { GIFT_PASSWORD_ERRORS } from '../../../config';
+import { GIFT_PASSWORD_ERRORS, TON_CURRENCY_CODE } from '../../../config';
 import { buildApiChatFromPreview } from '../apiBuilders/chats';
 import {
   buildApiFormattedText,
@@ -137,6 +137,8 @@ export async function fetchResaleGifts({
     sortByPrice: filter?.sortType === 'byPrice' || undefined,
     sortByNum: filter?.sortType === 'byNumber' || undefined,
     starsOnly: filter?.starsOnly || undefined,
+    tonOnly: filter?.tonOnly || undefined,
+    fragmentOnly: !forCraft ? filter?.fragmentOnly || undefined : undefined,
   };
 
   const result = await invokeRequest(new GramJs.payments.GetResaleStarGifts(params));
@@ -291,6 +293,7 @@ export async function fetchStarsTransactions({
   isInbound,
   isOutbound,
   isTon,
+  shouldIgnoreErrors,
 }: {
   peer?: ApiPeer;
   offset?: string;
@@ -298,6 +301,7 @@ export async function fetchStarsTransactions({
   isInbound?: boolean;
   isOutbound?: boolean;
   isTon?: boolean;
+  shouldIgnoreErrors?: boolean;
 }) {
   const inputPeer = peer ? buildInputPeer(peer.id, peer.accessHash) : new GramJs.InputPeerSelf();
   const result = await invokeRequest(new GramJs.payments.GetStarsTransactions({
@@ -307,7 +311,9 @@ export async function fetchStarsTransactions({
     inbound: isInbound || undefined,
     outbound: isOutbound || undefined,
     ton: isTon || undefined,
-  }));
+  }), {
+    shouldIgnoreErrors,
+  });
 
   if (!result) {
     return undefined;
@@ -652,6 +658,55 @@ export async function withdrawStarGift({
   }
 }
 
+export async function fetchTonAvailableBalance() {
+  const result = await invokeRequest(new GramJs.payments.GetStarsRevenueStats({
+    ton: true,
+    peer: new GramJs.InputPeerSelf(),
+  }), {
+    shouldIgnoreErrors: true,
+  });
+
+  if (!result) {
+    return undefined;
+  }
+
+  const { status } = result;
+  const availableBalance = buildApiCurrencyAmount(status.availableBalance);
+  if (availableBalance.currency !== TON_CURRENCY_CODE) {
+    return undefined;
+  }
+
+  return status.withdrawalEnabled ? availableBalance : { ...availableBalance, amount: 0n };
+}
+
+export async function withdrawTonRevenueToWallet({ password }: { password: string }) {
+  try {
+    const tmpPasswordResult = await getTemporaryPaymentPassword(password);
+
+    if (!tmpPasswordResult) {
+      return undefined;
+    }
+
+    if ('error' in tmpPasswordResult) {
+      return tmpPasswordResult;
+    }
+
+    const result = await invokeRequest(new GramJs.payments.WithdrawStarsRevenueToWallet({
+      ton: true,
+      peer: new GramJs.InputPeerSelf(),
+      tmpPassword: tmpPasswordResult.tmpPassword,
+    }), {
+      shouldThrow: true,
+    });
+
+    return result;
+  } catch (err: unknown) {
+    if (!checkErrorType(err)) return undefined;
+
+    return wrapError(err);
+  }
+}
+
 // Without a typed password the request goes with the stored temporary one, if it is still valid
 async function invokeWithGiftTmpPassword<T>(
   password: string | undefined,
@@ -717,6 +772,12 @@ export function resolveStarGiftOffer({
     offerMsgId,
     decline: shouldDecline || undefined,
   }), {
+    shouldReturnTrue: true,
+  });
+}
+
+export function declineStarGiftOnchainOffer({ offerMsgId }: { offerMsgId: number }) {
+  return invokeRequest(new GramJs.payments.DeclineStarGiftOnchainOffer({ offerMsgId }), {
     shouldReturnTrue: true,
   });
 }

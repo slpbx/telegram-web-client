@@ -125,7 +125,7 @@ const MusicPickerModal = ({
 }: OwnProps & StateProps) => {
   const {
     closeMusicPicker, loadSavedMusic, loadMusicPickerShared, loadMusicPickerGlobal, requestRichInputMedia, sendMessage,
-    openLimitReachedModal, showNotification,
+    openLimitReachedModal, showNotification, setStoryPublisherMusic,
   } = getActions();
 
   const lang = useLang();
@@ -139,8 +139,10 @@ const MusicPickerModal = ({
     shouldAutoApprove,
     setAutoApprove,
     handleWithConfirmation,
+    cancelWaitingForStars,
   } = usePaidMessageConfirmation(
     PAYMENT_DIALOG_KEY,
+    modal.chatId,
     paidMessagesStars || 0,
     isStarsBalanceModalOpen,
     starsBalance,
@@ -306,6 +308,7 @@ const MusicPickerModal = ({
     sendMessage({
       messageList,
       audio,
+      confirmedStars: paidMessagesStars || 0,
       attachments: attachment && [attachment],
       isSilent: scheduledAt ? undefined : isSilentPosting,
       scheduledAt,
@@ -324,6 +327,11 @@ const MusicPickerModal = ({
     handleWithConfirmation(submitContent, content);
   });
 
+  const handleClose = useLastCallback(() => {
+    cancelWaitingForStars();
+    closeMusicPicker();
+  });
+
   const insertToRichInput = useLastCallback((media: RichInputMedia) => {
     requestRichInputMedia({
       chatId: modal.chatId,
@@ -335,6 +343,12 @@ const MusicPickerModal = ({
   });
 
   const handleSend = useLastCallback((audio: ApiAudio) => {
+    if (modal.isForStory) {
+      setStoryPublisherMusic({ music: audio });
+      closeMusicPicker();
+      return;
+    }
+
     if (modal.shouldInsertToRichInput) {
       insertToRichInput({ audio });
       return;
@@ -497,7 +511,7 @@ const MusicPickerModal = ({
     <>
       <Modal
         isOpen={isOpen}
-        onClose={closeMusicPicker}
+        onClose={handleClose}
         header={header}
         ariaLabel={lang('AttachMusic')}
         width="slim"
@@ -514,11 +528,13 @@ const MusicPickerModal = ({
           noScrollRestore
           noFastList
         >
-          <Island className={styles.filesIsland}>
-            <Interactive clickable ripple className={styles.filesButton} onClick={handleSelectFromFiles}>
-              {lang('AttachmentSelectFromFiles')}
-            </Interactive>
-          </Island>
+          {!modal.isForStory && (
+            <Island className={styles.filesIsland}>
+              <Interactive clickable ripple className={styles.filesButton} onClick={handleSelectFromFiles}>
+                {lang('AttachmentSelectFromFiles')}
+              </Interactive>
+            </Island>
+          )}
           <Transition name="fade" activeKey={contentActiveKey} shouldCleanup onStop={handleTransitionStop}>
             {searchDisplay ? renderSearchResults(searchDisplay) : isDefaultReady ? renderDefaultLists() : undefined}
           </Transition>

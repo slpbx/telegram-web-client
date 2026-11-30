@@ -20,6 +20,7 @@ import type {
   ApiInputRichMessage,
   ApiInputSuggestedPostInfo,
   ApiLabeledPrice,
+  ApiMediaArea,
   ApiMediaFormat,
   ApiMessage,
   ApiMessageEntity,
@@ -55,6 +56,7 @@ import type { DC_IDS } from '../config';
 import type { SearchResultKey } from '../util/keys/searchResultKey';
 import type { IconName } from './icons';
 import type { RegularLangKey } from './language';
+import type { MediaEditState, MediaTrim, StoryWidget } from './mediaEditor';
 
 export type TextPart = TeactNode;
 
@@ -120,6 +122,7 @@ export type ThreadId = string | number;
 export type ForwardTarget = {
   chatId: string;
   topicId?: number;
+  confirmedStars?: number;
 };
 
 export type ThemeKey = 'light' | 'dark';
@@ -127,7 +130,7 @@ export type AnimationLevel = 0 | 1 | 2;
 export type FoldersPosition = 'top' | 'left';
 export type PerformanceTypeKey = (
   'pageTransitions' | 'messageSendingAnimations' | 'mediaViewerAnimations'
-  | 'messageComposerAnimations' | 'contextMenuAnimations' | 'contextMenuBlur'
+  | 'messageComposerAnimations' | 'contextMenuAnimations' | 'contextMenuBlur' | 'glassEffect'
   | 'rightColumnAnimations' | 'animatedEmoji' | 'loopAnimatedStickers' | 'reactionEffects' | 'stickerEffects'
   | 'autoplayGifs' | 'autoplayVideos' | 'storyRibbonAnimations' | 'textStreaming'
 );
@@ -222,7 +225,7 @@ export type SettingsHighlight = {
 export type SettingsConfirmation = 'askQuestion' | 'logOut' | 'terminateAllSessions' | 'terminateAllWebSessions';
 
 export type SettingsAction = SettingsConfirmation | 'openPremium' | 'openStars' | 'openTon' | 'sendGift' | 'openFaq'
-  | 'openPrivacyPolicy' | 'uploadWallpaper' | 'resetWallpaper' | 'clearMediaCache' | 'openPasskeys' | 'setBirthday'
+  | 'openPrivacyPolicy' | 'uploadWallpaper' | 'resetWallpaper' | 'openPasskeys' | 'setBirthday'
   | 'setAccountTtl' | 'openWallet';
 
 export enum SettingsScreens {
@@ -409,6 +412,81 @@ export enum StoryViewerOrigin {
   ChatList,
   SearchResult,
 }
+
+export type StoryPublisherStep = 'loading' | 'editor' | 'settings';
+
+export type StoryPublisherSource = {
+  blobUrl: string;
+  mimeType: string;
+  filename: string;
+  size: number;
+};
+
+export type StoryPublisherEdit = {
+  storyId: number;
+  editState?: MediaEditState;
+  caption?: ApiFormattedText;
+  // Areas of a story made in another client, which the editor has no layers for
+  retainedAreas?: ApiMediaArea[];
+};
+
+export type StoryPublisherDraft = {
+  id: string;
+  editState: MediaEditState;
+  caption?: ApiFormattedText;
+  period: number;
+  music?: { audioId: string; trim: MediaTrim; blobUrl: string };
+};
+
+export type StoryPublisherRepost = {
+  peerId: string;
+  storyId: number;
+};
+
+export type StoryPublisherState = {
+  peerId: string;
+  step: StoryPublisherStep;
+  // Downloaded media arrives after the publisher opens; a repost has none and goes straight to the settings
+  source?: StoryPublisherSource;
+  // Ties the media that is still loading to the publisher that asked for it
+  loadingId?: string;
+  edit?: StoryPublisherEdit;
+  draft?: StoryPublisherDraft;
+  repost?: StoryPublisherRepost;
+  caption?: ApiFormattedText;
+  widget?: StoryWidget;
+  music?: ApiAudio;
+};
+
+export type StoryPrivacyVisibility = 'everybody' | 'contacts' | 'closeFriends' | 'nobody';
+
+export type StoryPrivacyChoice = {
+  visibility: StoryPrivacyVisibility;
+  excludedEveryoneIds: string[];
+  excludedContactIds: string[];
+  selectedIds: string[];
+};
+
+export type StoryPostSettings = {
+  privacy: StoryPrivacyChoice;
+  isPinned: boolean;
+  isNoForwards: boolean;
+  period: number;
+};
+
+export type StoryPublishSettings = StoryPostSettings & {
+  peerId: string;
+  albumIds?: number[];
+};
+
+export type StoryUploadState = 'preparing' | 'uploading' | 'failed';
+
+export type StoryUpload = {
+  id: string;
+  peerId: string;
+  state: StoryUploadState;
+  progress: number;
+};
 
 export type AudioVariant = 'inline' | 'sharedMedia' | 'search' | 'attachment' | 'oneTimeModal';
 
@@ -875,6 +953,8 @@ export type ResaleGiftsFilterOptions = {
   patternAttributes?: ApiStarGiftAttributeIdPattern[];
   backdropAttributes?: ApiStarGiftAttributeIdBackdrop[];
   starsOnly?: boolean;
+  tonOnly?: boolean;
+  fragmentOnly?: boolean;
 };
 
 export type SendMessageParams = {

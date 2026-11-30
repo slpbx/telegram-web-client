@@ -3,6 +3,7 @@ import { getActions, getGlobal } from '../global';
 
 import type { MenuItemContextAction } from '../components/ui/ListItem';
 import type { TabWithProperties } from '../components/ui/SquareTabList';
+import type { ObserveFn } from './useIntersectionObserver';
 import {
   type ApiChatFolder,
   type ApiChatlistExportedInvite,
@@ -26,6 +27,7 @@ type FolderNameOptions = {
   entities?: ApiMessageEntity[];
   noCustomEmojiPlayback?: boolean;
   emojiSize?: number;
+  observeIntersectionForPlaying?: ObserveFn;
 };
 
 type Params = {
@@ -34,11 +36,14 @@ type Params = {
   chatFoldersById: Record<number, ApiChatFolder>;
   maxFolders: number;
   noEmoticons?: boolean;
+  observeIntersectionForPlaying?: ObserveFn;
 } & ({
   isReadOnly?: false;
   maxChatLists: number;
   folderInvitesById: Record<number, ApiChatlistExportedInvite[]>;
   maxFolderInvites: number;
+  unreadOnlyFolderIds?: number[];
+  onOpenFolder: (index: number) => void;
 } | {
   isReadOnly: true;
 });
@@ -51,12 +56,15 @@ const useFolderTabs = (params: Params) => {
     maxFolders,
     noEmoticons,
     isReadOnly,
+    observeIntersectionForPlaying,
   } = params;
 
   const {
     maxChatLists,
     folderInvitesById,
     maxFolderInvites,
+    unreadOnlyFolderIds,
+    onOpenFolder,
   } = !isReadOnly ? params : {};
 
   const lang = useLang();
@@ -70,6 +78,7 @@ const useFolderTabs = (params: Params) => {
     markChatMessagesRead,
     openSettingsScreen,
     setSharedSettingOption,
+    toggleChatFolderUnreadOnly,
   } = getActions();
 
   const allChatsFolder: ApiChatFolder = useMemo(() => {
@@ -154,14 +163,6 @@ const useFolderTabs = (params: Params) => {
               openSettingsScreen({ screen: SettingsScreens.Folders });
             },
           });
-
-          if (folderUnreadChatsCountersById[id]?.length) {
-            contextActions.push({
-              title: lang('ChatListMarkAllAsRead'),
-              icon: 'readchats',
-              handler: () => handleReadAllChats(folder.id),
-            });
-          }
         } else {
           contextActions.push({
             title: lang('EditFolder'),
@@ -170,15 +171,29 @@ const useFolderTabs = (params: Params) => {
               openEditChatFolder({ folderId: id });
             },
           });
+        }
 
-          if (folderUnreadChatsCountersById[id]?.length) {
-            contextActions.push({
-              title: lang('ChatListMarkAllAsRead'),
-              icon: 'readchats',
-              handler: () => handleReadAllChats(folder.id),
-            });
-          }
+        if (!isBlocked) {
+          const isUnreadOnly = unreadOnlyFolderIds?.includes(id);
+          contextActions.push({
+            title: lang(isUnreadOnly ? 'FilterShowAllChats' : 'FilterShowUnread'),
+            icon: isUnreadOnly ? 'message' : 'unread',
+            handler: () => {
+              toggleChatFolderUnreadOnly({ folderId: id });
+              onOpenFolder!(i);
+            },
+          });
+        }
 
+        if (folderUnreadChatsCountersById[id]?.length) {
+          contextActions.push({
+            title: lang('ChatListMarkAllAsRead'),
+            icon: 'readchats',
+            handler: () => handleReadAllChats(folder.id),
+          });
+        }
+
+        if (id !== ALL_FOLDER_ID) {
           contextActions.push({
             title: lang('FilterMenuDelete'),
             icon: 'delete',
@@ -208,6 +223,7 @@ const useFolderTabs = (params: Params) => {
         text: title.text,
         entities: title.entities,
         noCustomEmojiPlayback: folder.noTitleAnimations,
+        observeIntersectionForPlaying,
       };
 
       let folderIcon: string | ApiMessageEntityCustomEmoji | undefined = folder.emoticon;
@@ -245,6 +261,7 @@ const useFolderTabs = (params: Params) => {
   }, [
     displayedFolders, maxFolders, folderCountersById, lang, chatFoldersById, maxChatLists, folderInvitesById,
     maxFolderInvites, folderUnreadChatsCountersById, isReadOnly, sidebarMode, isMobile, noEmoticons,
+    observeIntersectionForPlaying, unreadOnlyFolderIds, onOpenFolder,
   ]);
 
   return {

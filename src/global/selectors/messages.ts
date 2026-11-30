@@ -15,6 +15,7 @@ import type {
   MessageListType,
   TextSummary,
   ThreadId,
+  TranslatedMessage,
   TranslationTone,
 } from '../../types';
 import type { IAllowedAttachmentOptions } from '../helpers';
@@ -25,6 +26,7 @@ import { MAIN_THREAD_ID } from '../../api/types';
 
 import {
   GENERAL_TOPIC_ID,
+  MAX_MEDIA_FILES_FOR_ALBUM,
   MESSAGE_LIST_VIEWPORT_LIMIT,
   SERVICE_NOTIFICATIONS_USER_ID,
   TMP_CHAT_ID,
@@ -535,6 +537,8 @@ export function selectFullWebPageFromMessage<T extends GlobalState>(global: T, m
 }
 
 const MAX_MESSAGES_TO_DELETE_OWNER_TOPIC = 10;
+const MAX_ALBUM_ID_DISTANCE = MAX_MEDIA_FILES_FOR_ALBUM - 1;
+const ALBUMS_BY_CHAT_MESSAGES = new WeakMap<Record<number, ApiMessage>, Map<number, ApiMessage[]>>();
 export function selectCanDeleteOwnerTopic<T extends GlobalState>(global: T, chatId: string, topicId: number) {
   const topic = selectTopic(global, chatId, topicId);
   if (topic && !topic.isOwner) return false;
@@ -1090,6 +1094,37 @@ export function selectMessageIdsByGroupId<T extends GlobalState>(global: T, chat
     .filter((id) => chatMessages[id].groupedId === groupedId);
 }
 
+// Album items have consecutive ids, so only the nearby ones are checked. The result keeps its identity until a message
+// of the chat changes.
+export function selectMessageAlbum<T extends GlobalState>(global: T, message: ApiMessage) {
+  const { chatId, id, groupedId } = message;
+  const byId = selectChatMessages(global, chatId);
+  if (!groupedId || !byId) return undefined;
+
+  let albumsById = ALBUMS_BY_CHAT_MESSAGES.get(byId);
+  if (!albumsById) {
+    albumsById = new Map();
+    ALBUMS_BY_CHAT_MESSAGES.set(byId, albumsById);
+  }
+
+  let album = albumsById.get(id);
+  if (!album && isLocalMessageId(id)) {
+    // Local ids are fractional, so they are not found by the nearby ids
+    album = selectMessageIdsByGroupId(global, chatId, groupedId)!.sort((a, b) => a - b).map((itemId) => byId[itemId]);
+    albumsById.set(id, album);
+  }
+
+  if (!album) {
+    album = [];
+    for (let itemId = id - MAX_ALBUM_ID_DISTANCE; itemId <= id + MAX_ALBUM_ID_DISTANCE; itemId++) {
+      if (byId[itemId]?.groupedId === groupedId) album.push(byId[itemId]);
+    }
+    albumsById.set(id, album);
+  }
+
+  return album;
+}
+
 // An album shows a single caption, which can belong to any of its items
 export function selectAlbumMessageIdToEdit<T extends GlobalState>(global: T, message: ApiMessage) {
   const chatMessages = selectChatMessages(global, message.chatId);
@@ -1524,14 +1559,32 @@ export function selectMessageCopyContent<T extends GlobalState>(
 ) {
   if (message.isEphemeral) return message.content;
 
-  const chatLanguage = selectRequestedChatTranslationLanguage(global, message.chatId, tabId);
-  const messageLanguage = selectRequestedMessageTranslationLanguage(global, message.chatId, message.id, tabId);
-  const cacheKey = chatLanguage
-    ? getTranslationCacheKey(chatLanguage, selectRequestedChatTranslationTone(global, message.chatId, tabId))
-    : messageLanguage;
-
-  const translation = cacheKey ? selectMessageTranslations(global, message.chatId, cacheKey)[message.id] : undefined;
+  const cacheKey = selectMessageTranslationCacheKey(global, message.chatId, message.id, tabId);
+  const translation = selectMessageTranslation(global, message.chatId, message.id, cacheKey);
   return translation?.text || translation?.richMessage ? translation : message.content;
+}
+
+export function selectChatTranslationCacheKey<T extends GlobalState>(
+  global: T, chatId: string, ...[tabId = getCurrentTabId()]: TabArgs<T>
+) {
+  const chatLanguage = selectRequestedChatTranslationLanguage(global, chatId, tabId);
+  return chatLanguage
+    ? getTranslationCacheKey(chatLanguage, selectRequestedChatTranslationTone(global, chatId, tabId))
+    : undefined;
+}
+
+// A manual translation of one message is requested by its cache key
+export function selectMessageTranslationCacheKey<T extends GlobalState>(
+  global: T, chatId: string, messageId: number, ...[tabId = getCurrentTabId()]: TabArgs<T>
+) {
+  return selectChatTranslationCacheKey(global, chatId, tabId)
+    || selectRequestedMessageTranslationLanguage(global, chatId, messageId, tabId);
+}
+
+export function selectMessageTranslation<T extends GlobalState>(
+  global: T, chatId: string, messageId: number, cacheKey?: string,
+): TranslatedMessage | undefined {
+  return cacheKey ? selectMessageTranslations(global, chatId, cacheKey)[messageId] : undefined;
 }
 
 export function selectRequestedMessageTranslationLanguage<T extends GlobalState>(

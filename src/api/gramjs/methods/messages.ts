@@ -9,6 +9,7 @@ import type {
   TranslationTone,
 } from '../../../types';
 import type {
+  ApiAiComposeStyle,
   ApiAttachment,
   ApiAudio,
   ApiChat,
@@ -48,21 +49,16 @@ import {
 
 import {
   DEBUG,
-  GIF_MIME_TYPE,
   MAX_INT_32,
   MENTION_UNREAD_SLICE,
   MESSAGE_ID_REQUIRED_ERROR,
   POLL_UNREAD_SLICE,
   REACTION_UNREAD_SLICE,
-  SUPPORTED_PHOTO_CONTENT_TYPES,
-  SUPPORTED_VIDEO_CONTENT_TYPES,
 } from '../../../config';
 import buildUploadingMedia from '../../../util/buildUploadingMedia';
-import { fetchFile } from '../../../util/files';
-import { compact, omit, split } from '../../../util/iteratees';
+import { omit, split } from '../../../util/iteratees';
 import { getMessageKey, getMtpEphemeralMessageId } from '../../../util/keys/messageKey';
 import { getServerTime } from '../../../util/serverTime';
-import { interpolateArray } from '../../../util/waveform';
 import { API_GENERAL_ID_LIMIT, PINNED_MESSAGES_LIMIT } from '../../../limits';
 import {
   buildApiChatFromPreview,
@@ -105,6 +101,7 @@ import {
 import { getApiChatIdFromMtpPeer } from '../apiBuilders/peers';
 import { buildApiUser, buildApiUserStatuses } from '../apiBuilders/users';
 import {
+  buildInputAiComposeStyle,
   buildInputAiComposeTone,
   buildInputChannel,
   buildInputDocument,
@@ -133,18 +130,17 @@ import {
   deserializeBytes,
   resolveMessageApiChatId,
 } from '../helpers/misc';
+import { buildInputPhotoFromPhoto, uploadAttachment, uploadVideoCover } from '../helpers/uploadMedia';
 import localDb from '../localDb';
 import { sendApiUpdate } from '../updates/apiUpdateEmitter';
 import { processMessageAndUpdateThreadInfo } from '../updates/entityProcessor';
 import { processAffectedHistory, updateChannelState } from '../updates/updateManager';
 import { requestChatUpdate } from './chats';
 import {
-  handleGramJsUpdate, invokeRequest, invokeRequestBeacon, repairFileReference, uploadFile,
+  dispatchErrorUpdate, handleGramJsUpdate, invokeRequest, invokeRequestBeacon, repairFileReference,
 } from './client';
 
 const FAST_SEND_TIMEOUT = 1000;
-const INPUT_WAVEFORM_LENGTH = 63;
-const VIDEO_COVER_FILENAME = 'cover.jpg';
 
 type TranslateTextParams = ({
   text: ApiFormattedText[];
@@ -998,7 +994,7 @@ function sendGroupedMedia(
     delete groupedUploads[groupedId];
     const count = Object.values(singleMediaByIndex).length;
 
-    const update = await invokeRequest(new GramJs.messages.SendMultiMedia({
+    const request = new GramJs.messages.SendMultiMedia({
       clearDraft: true,
       peer: buildInputPeer(chat.id, chat.accessHash),
       multiMedia: Object.values(singleMediaByIndex), // Object keys are usually ordered
@@ -1009,14 +1005,26 @@ function sendGroupedMedia(
       ...(sendAs && { sendAs: buildInputPeer(sendAs.id, sendAs.accessHash) }),
       ...(messagePriceInStars && { allowPaidStars: BigInt(messagePriceInStars * count) }),
       ...(suggestedPostInfo && { suggestedPost: buildInputSuggestedPost(suggestedPostInfo) }),
-    }), {
-      shouldIgnoreUpdates: true,
     });
 
-    if (!update) return;
+    try {
+      const update = await invokeRequest(request, {
+        shouldThrow: true,
+        shouldIgnoreUpdates: true,
+      });
 
-    Object.values(cancelSendingStatusTimeouts).forEach((cancel) => cancel());
-    handleMultipleLocalMessagesUpdate(localMessages, update);
+      Object.values(cancelSendingStatusTimeouts).forEach((cancel) => cancel());
+      if (update) handleMultipleLocalMessagesUpdate(localMessages, update);
+    } catch (error: any) {
+      Object.values(cancelSendingStatusTimeouts).forEach((cancel) => cancel());
+      dispatchErrorUpdate(error, request);
+
+      if (error.errorMessage === 'PRIVACY_PREMIUM_REQUIRED') {
+        sendApiUpdate({ '@type': 'updateRequestUserUpdate', id: chat.id });
+      }
+
+      Object.values(localMessages).forEach((message) => markMessageAsFailed(message, error));
+    }
   })();
 
   return mediaQueue;
@@ -1354,108 +1362,13 @@ async function uploadMedia(
       onProgress(progress, getMessageKey(message));
     }
   };
+  patchedOnProgress.abortController = onProgress.abortController;
 
   const media = await uploadAttachment(chat, attachment, patchedOnProgress);
   // A concurrent upload, such as a video cover, can outlast the cancellation of the main one
   if (onProgress.isCanceled) throw new Error('USER_CANCELED');
 
   return media;
-}
-
-async function uploadAttachment(chat: ApiChat, attachment: ApiAttachment, onProgress: ApiOnProgress) {
-  const {
-    filename, blobUrl, mimeType, quick, voice, audio, previewBlobUrl, shouldSendAsFile, shouldSendAsSpoiler, ttlSeconds,
-    isRoundVideo, videoCover, shouldSendAsGif, attachedStickers,
-  } = attachment;
-
-  const fetchAndUpload = async (url: string, progressCallback?: (progress: number) => void) => {
-    const file = await fetchFile(url, filename);
-    return uploadFile(file, progressCallback);
-  };
-
-  const isVideo = SUPPORTED_VIDEO_CONTENT_TYPES.has(mimeType);
-  const shouldUploadThumb = audio || isVideo || shouldSendAsFile;
-  const coverPromise = isVideo && !shouldSendAsFile && !shouldSendAsGif && videoCover
-    ? uploadVideoCover(chat, videoCover.blobUrl) : undefined;
-
-  const [[inputFile, thumb], inputCover] = await Promise.all([
-    Promise.all(compact([
-      fetchAndUpload(blobUrl, onProgress),
-      shouldUploadThumb && previewBlobUrl && fetchAndUpload(previewBlobUrl),
-    ])),
-    coverPromise,
-  ]);
-
-  const inputStickers = !shouldSendAsFile && attachedStickers ? compact(attachedStickers.map(buildInputDocument)) : [];
-  const stickers = inputStickers.length ? inputStickers : undefined;
-
-  const attributes: GramJs.TypeDocumentAttribute[] = [new GramJs.DocumentAttributeFilename({ fileName: filename })];
-  if (!shouldSendAsFile) {
-    if (quick) {
-      if (SUPPORTED_PHOTO_CONTENT_TYPES.has(mimeType) && mimeType !== GIF_MIME_TYPE) {
-        return new GramJs.InputMediaUploadedPhoto({
-          file: inputFile,
-          spoiler: shouldSendAsSpoiler,
-          stickers,
-        });
-      }
-
-      if (isVideo) {
-        const { width, height, duration } = quick;
-        if (duration !== undefined) {
-          attributes.push(new GramJs.DocumentAttributeVideo({
-            duration,
-            w: width,
-            h: height,
-            supportsStreaming: true,
-            roundMessage: isRoundVideo || undefined,
-          }));
-        }
-
-        if (shouldSendAsGif) {
-          attributes.push(new GramJs.DocumentAttributeAnimated());
-        }
-
-        if (stickers) {
-          attributes.push(new GramJs.DocumentAttributeHasStickers());
-        }
-      }
-    }
-
-    if (audio) {
-      const { duration, title, performer } = audio;
-      attributes.push(new GramJs.DocumentAttributeAudio({
-        duration,
-        title,
-        performer,
-      }));
-    }
-
-    if (voice) {
-      const { duration, waveform } = voice;
-      const inputWaveform = waveform.length === INPUT_WAVEFORM_LENGTH
-        ? waveform
-        : interpolateArray(waveform, INPUT_WAVEFORM_LENGTH).data;
-      attributes.push(new GramJs.DocumentAttributeAudio({
-        voice: true,
-        duration,
-        waveform: Uint8Array.from(inputWaveform),
-      }));
-    }
-  }
-
-  return new GramJs.InputMediaUploadedDocument({
-    file: inputFile,
-    mimeType,
-    attributes,
-    thumb,
-    forceFile: shouldSendAsFile,
-    nosoundVideo: (isVideo && !shouldSendAsFile && !shouldSendAsGif && !isRoundVideo) || undefined,
-    spoiler: shouldSendAsSpoiler,
-    stickers,
-    videoCover: inputCover,
-    ttlSeconds,
-  });
 }
 
 async function buildVideoCoverEdit(chat: ApiChat, video: ApiVideo, attachment: ApiAttachment) {
@@ -1466,24 +1379,6 @@ async function buildVideoCoverEdit(chat: ApiChat, video: ApiVideo, attachment: A
     videoTimestamp: video.timestamp,
     spoiler: shouldSendAsSpoiler,
   });
-}
-
-async function uploadVideoCover(chat: ApiChat, blobUrl: string) {
-  const file = await fetchFile(blobUrl, VIDEO_COVER_FILENAME);
-  const messageMedia = await invokeRequest(new GramJs.messages.UploadMedia({
-    peer: buildInputPeer(chat.id, chat.accessHash),
-    media: new GramJs.InputMediaUploadedPhoto({ file: await uploadFile(file) }),
-  }), { shouldThrow: true });
-
-  if (!(messageMedia instanceof GramJs.MessageMediaPhoto) || !(messageMedia.photo instanceof GramJs.Photo)) {
-    throw new Error('Failed to upload video cover');
-  }
-
-  return buildInputPhotoFromPhoto(messageMedia.photo);
-}
-
-function buildInputPhotoFromPhoto({ id, accessHash, fileReference }: GramJs.Photo) {
-  return new GramJs.InputPhoto({ id, accessHash, fileReference });
 }
 
 export async function pinMessage({
@@ -2534,7 +2429,7 @@ export async function forwardApiMessages(params: ForwardMessagesParams) {
         '@type': localMessage.isScheduled ? 'updateScheduledMessageSendFailed' : 'updateMessageSendFailed',
         chatId: toChat.id,
         localId: localMessage.id,
-        error: error.errorMessage,
+        error: buildApiError(error).message,
       });
     });
   }
@@ -3329,7 +3224,7 @@ export async function composeMessageWithAI({
   isEmojify?: boolean;
   translateToLang?: string;
   tone?: ApiInputAiComposeTone;
-}): Promise<{ result?: ApiComposedMessageWithAI; error?: 'floodPremium' | 'aiError' | 'generic' }> {
+}): Promise<{ result?: ApiComposedMessageWithAI; error?: 'floodPremium' | 'aiError' | 'toneInvalid' | 'generic' }> {
   try {
     const result = await invokeRequest(new GramJs.messages.ComposeMessageWithAI({
       text: buildInputTextWithEntities(text),
@@ -3349,6 +3244,9 @@ export async function composeMessageWithAI({
       }
       if (err.errorMessage === 'AICOMPOSE_ERROR_OCCURED') {
         return { error: 'aiError' };
+      }
+      if (err.errorMessage === 'AICOMPOSE_TONE_INVALID' || err.errorMessage === 'AICOMPOSE_TONE_SLUG_INVALID') {
+        return { error: 'toneInvalid' };
       }
     }
     return { error: 'generic' };
@@ -3518,6 +3416,22 @@ export async function saveAiTone({
     tone: buildInputAiComposeTone(tone),
     unsave: Boolean(unsave),
   }));
+}
+
+export async function setAiChatStyle({
+  peer,
+  style,
+}: {
+  peer: ApiPeer;
+  style?: ApiAiComposeStyle;
+}) {
+  return invokeRequest(new GramJs.aicompose.SetChatStyle({
+    peer: buildInputPeer(peer.id, peer.accessHash),
+    style: style ? buildInputAiComposeStyle(style) : undefined,
+  }), {
+    shouldReturnTrue: true,
+    shouldIgnoreErrors: true,
+  });
 }
 
 export function reportMusicListen({ audio, listenedDuration, isPageUnload }: {

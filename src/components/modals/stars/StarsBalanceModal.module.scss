@@ -2,9 +2,13 @@
 
 $header-title-scale: 0.75;
 $content-padding-bottom: 1rem;
+$withdraw-fade-duration: 0.15s;
+$withdraw-fade-in-delay: 0.3s;
 
+// The header and tab strips paint the panel color, so the panel stays opaque
 .dialog {
   --modal-content-block-padding: 0;
+  --modal-glass-tint: 100%;
 }
 
 .header {
@@ -34,7 +38,8 @@ $content-padding-bottom: 1rem;
   transform: scale(calc(1 - #{1 - $header-title-scale} * var(--hero-title-progress, 0)));
 }
 
-.heroTitleHidden {
+.heroTitleHidden,
+.withdrawHidden {
   opacity: 0;
 }
 
@@ -166,6 +171,59 @@ $content-padding-bottom: 1rem;
   font-size: 1rem;
   color: var(--color-text-secondary);
   text-align: center;
+}
+
+.tonBalanceIsland {
+  padding: 1rem;
+}
+
+.withdrawReveal {
+  display: grid;
+  grid-template-rows: 0fr;
+
+  visibility: hidden;
+  opacity: 0;
+
+  transition:
+    opacity $withdraw-fade-duration ease,
+    visibility $withdraw-fade-duration,
+    grid-template-rows var(--slide-transition) $withdraw-fade-duration;
+}
+
+.withdrawRevealOpen {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--slide-transition),
+    opacity $withdraw-fade-duration ease $withdraw-fade-in-delay,
+    visibility $withdraw-fade-duration;
+}
+
+.withdrawClip {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.withdrawButton {
+  margin-top: 1rem;
+}
+
+.withdrawLabel {
+  transition: opacity 0.15s ease;
+}
+
+.withdrawSpinner {
+  --spinner-size: 1.5rem;
+
+  position: absolute;
+  inset: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  transition: opacity 0.15s ease;
 }
 
 .tonIconLogo {

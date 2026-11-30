@@ -10,13 +10,12 @@ import type {
   ApiDraft,
   ApiTypingStatus,
   ApiUser,
-  ApiUserStatus,
 } from '../../../api/types';
 import type { GlobalState } from '../../../global/types';
 import type { ObserveFn } from '../../../hooks/useIntersectionObserver';
 import type { ChatAnimationTypes } from './hooks';
 import { MAIN_THREAD_ID } from '../../../api/types';
-import { StoryViewerOrigin, type TopicsInfo } from '../../../types';
+import { StoryViewerOrigin, type ThreadReadState, type TopicsInfo } from '../../../types';
 
 import { ALL_FOLDER_ID, CHAT_HEIGHT_PX, SERVICE_NOTIFICATIONS_USER_ID, UNMUTE_TIMESTAMP } from '../../../config';
 import {
@@ -35,7 +34,6 @@ import {
   selectIsCurrentUserFrozen,
   selectIsCurrentUserPremium,
   selectIsForumPanelClosed,
-  selectIsForumPanelOpen,
   selectMonoforumChannel,
   selectNotifyDefaults,
   selectNotifyException,
@@ -44,7 +42,7 @@ import {
   selectUser,
   selectUserStatus,
 } from '../../../global/selectors';
-import { selectDraft, selectThreadLocalStateParam } from '../../../global/selectors/threads';
+import { selectDraft, selectThreadLocalStateParam, selectThreadReadState } from '../../../global/selectors/threads';
 import { IS_OPEN_IN_NEW_TAB_SUPPORTED } from '../../../util/browser/windowEnvironment';
 import buildClassName from '../../../util/buildClassName';
 import { CAN_ACCESS_SERVICE_NOTIFICATIONS, type DisplayedProperty } from '../../../util/crmchat';
@@ -66,6 +64,7 @@ import { getPeerColorClass } from '../../../hooks/usePeerColor';
 import useShowTransitionDeprecated from '../../../hooks/useShowTransitionDeprecated';
 import useChatListEntry from './hooks/useChatListEntry';
 import useCommunityMembers from './hooks/useCommunityMembers';
+import useTopicsReadStates from './hooks/useTopicsReadStates';
 
 import Avatar from '../../common/Avatar';
 import DeleteChatModal from '../../common/DeleteChatModal';
@@ -107,13 +106,13 @@ type StateProps = {
   chat?: ApiChat;
   monoforumChannel?: ApiChat;
   topicsInfo?: TopicsInfo;
+  readState?: ThreadReadState;
   isMuted?: boolean;
   user?: ApiUser;
-  userStatus?: ApiUserStatus;
+  isOnline?: boolean;
   draft?: ApiDraft;
   isSelected?: boolean;
   isSelectedForum?: boolean;
-  isForumPanelOpen?: boolean;
   canScrollDown?: boolean;
   canChangeFolder?: boolean;
   typingStatusByPeerId?: Record<string, ApiTypingStatus>;
@@ -139,18 +138,18 @@ const Chat = ({
   animationType,
   isPinned,
   topicsInfo,
+  readState,
   observeIntersection,
   chat,
   monoforumChannel,
   isMuted,
   user,
-  userStatus,
+  isOnline,
   offsetTop,
   draft,
   withInterfaceAnimations,
   isSelected,
   isSelectedForum,
-  isForumPanelOpen,
   canScrollDown,
   canChangeFolder,
   typingStatusByPeerId,
@@ -218,6 +217,7 @@ const Chat = ({
   const isCommunity = Boolean(chat && isChatCommunity(chat));
 
   const listedTopicIds = topicsInfo?.listedTopicIds;
+  const topicsReadStates = useTopicsReadStates(chatId, listedTopicIds);
   const shouldForceNonForumView = chat?.isBotForum && listedTopicIds && !listedTopicIds.length;
 
   const {
@@ -307,7 +307,7 @@ const Chat = ({
     }
 
     if (isForum) {
-      if (isForumPanelOpen) {
+      if (!getIsForumPanelClosed()) {
         closeForumPanel(undefined, { forceOnHeavyAnimation: true });
 
         return false;
@@ -402,10 +402,11 @@ const Chat = ({
     currentUserId,
     isPreview,
     isInCommunityPanel,
-    topicIds: listedTopicIds,
+    chatReadState: readState,
+    topicsReadStates,
   });
 
-  const isIntersecting = useIsIntersecting(ref, chat ? observeIntersection : undefined);
+  const isIntersecting = useIsIntersecting(ref, isForum || isCommunity ? observeIntersection : undefined);
 
   // Load the forum topics to display unread count badge
   useEffect(() => {
@@ -421,7 +422,6 @@ const Chat = ({
     }
   }, [chatId, communityFullInfo, isSynced, isCommunity, isIntersecting]);
 
-  const isOnline = user && userStatus && isUserOnline(user, userStatus);
   const { hasShownClass: isAvatarOnlineShown } = useShowTransitionDeprecated(isOnline);
 
   const href = useMemo(() => {
@@ -513,6 +513,9 @@ const Chat = ({
           </div>
           <ChatBadge
             chat={chat}
+            readState={readState}
+            topicsInfo={topicsInfo}
+            topicsReadStates={topicsReadStates}
             isMuted={isMuted}
             shouldShowOnlyMostImportant
             forceHidden={getIsForumPanelClosed}
@@ -564,6 +567,9 @@ const Chat = ({
           {!isPreview && (
             <ChatBadge
               chat={chat}
+              readState={readState}
+              topicsInfo={topicsInfo}
+              topicsReadStates={topicsReadStates}
               isPinned={isPinned}
               isMuted={isMuted}
               isSavedDialog={isSavedDialog}
@@ -617,7 +623,7 @@ const Chat = ({
 
 export default memo(withGlobal<OwnProps>(
   (global, {
-    chatId, isSavedDialog, isPreview,
+    chatId, isSavedDialog, isPreview, withTags,
   }): Complete<StateProps> => {
     const chat = selectChat(global, chatId);
     const user = selectUser(global, chatId);
@@ -627,9 +633,9 @@ export default memo(withGlobal<OwnProps>(
       } as Complete<StateProps>;
     }
 
-    const chatFolderIds = getChatFolderIds(chatId);
     const { areTagsEnabled } = global.chatFolders;
     const isPremium = selectIsCurrentUserPremium(global);
+    const isTagsMode = withTags && areTagsEnabled && isPremium;
 
     const isCommunity = isChatCommunity(chat);
 
@@ -642,8 +648,6 @@ export default memo(withGlobal<OwnProps>(
       ? chatId === currentThreadId : currentThreadId === MAIN_THREAD_ID);
     const isSelectedForum = (chat.isForum && chatId === currentChatId)
       || chatId === selectTabState(global).forumPanelChatId;
-
-    const userStatus = selectUserStatus(global, chatId);
 
     const typingStatusByPeerId = selectThreadLocalStateParam(global, chatId, MAIN_THREAD_ID, 'typingStatusByPeerId');
 
@@ -663,21 +667,22 @@ export default memo(withGlobal<OwnProps>(
       draft: selectDraft(global, chatId, MAIN_THREAD_ID),
       isSelected,
       isSelectedForum,
-      isForumPanelOpen: selectIsForumPanelOpen(global),
       canScrollDown: isSelected && currentMessageListType === 'thread',
       canChangeFolder: (global.chatFolders.orderedIds?.length || 0) > 1,
       user,
-      userStatus,
+      isOnline: user ? isUserOnline(user, selectUserStatus(global, chatId)) : undefined,
       typingStatusByPeerId,
       withInterfaceAnimations: selectCanAnimateInterface(global),
       currentUserId: global.currentUserId!,
       topicsInfo,
+      readState: selectThreadReadState(global, chatId, MAIN_THREAD_ID),
       isSynced: global.isSynced,
       isAccountFrozen,
       monoforumChannel,
-      chatFolderIds,
-      orderedFolderIds: global.chatFolders.orderedIds,
-      chatFoldersById: global.chatFolders.byId,
+      // Folder data is only for tags, and each folder reload would rerender every row
+      chatFolderIds: isTagsMode ? getChatFolderIds(chatId) : undefined,
+      orderedFolderIds: isTagsMode ? global.chatFolders.orderedIds : undefined,
+      chatFoldersById: isTagsMode ? global.chatFolders.byId : undefined,
       areTagsEnabled: areTagsEnabled && isPremium,
       crmchatDisplayProperties,
     };

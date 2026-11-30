@@ -6,11 +6,14 @@ import type {
   ApiStarGiftAttributeModel,
   ApiStarGiftAttributeOriginalDetails,
   ApiStarGiftAttributePattern,
+  ApiStarGiftUnique,
   ApiSticker,
 } from '../../../api/types';
+import type { ApiMessageActionStarGiftOnchainOffer } from '../../../api/types/messageActions';
 import type { LangFn } from '../../../util/localization';
 import { ApiMediaFormat } from '../../../api/types';
 
+import { STARS_CURRENCY_CODE, TON_CURRENCY_CODE } from '../../../config';
 import { getStickerMediaHash } from '../../../global/helpers';
 import { fetch } from '../../../util/mediaLoader';
 import { formatPercent } from '../../../util/text/textFormat';
@@ -34,6 +37,15 @@ export function getStickerFromGift(gift: ApiStarGift): ApiSticker | undefined {
   }
 
   return gift.attributes.find((attr): attr is ApiStarGiftAttributeModel => attr.type === 'model')?.sticker;
+}
+
+// The price a gift is listed for. As in the Android app, an on-chain lot is priced in Grams, and a sale inside Telegram
+// is shown in Grams only when it accepts nothing else.
+export function getGiftResalePrice(gift: ApiStarGiftUnique, isInTon?: boolean) {
+  const isTonPrice = isInTon || gift.resaleTonOnly || gift.isOnchainSale || gift.isFixedSale;
+  const currency = isTonPrice ? TON_CURRENCY_CODE : STARS_CURRENCY_CODE;
+
+  return gift.resellPrice?.find((amount) => amount.currency === currency);
 }
 
 export function getTotalGiftAvailability(gift: ApiStarGift): number | undefined {
@@ -154,4 +166,22 @@ export function getGiftRarityTitle(
     default:
       return undefined;
   }
+}
+
+export type StarGiftOnchainOfferStatus = 'accepted' | 'settled' | 'declined' | 'cancelled' | 'expired' | 'cancelling'
+  | 'awaitingRefund' | 'active';
+
+// The flags arrive as the chain executes the offer, so a final one wins over the one that preceded it. The end of the
+// term is not a refund: the server confirms it with its own flag.
+export function getStarGiftOnchainOfferStatus(
+  action: ApiMessageActionStarGiftOnchainOffer, serverTime: number,
+): StarGiftOnchainOfferStatus {
+  if (action.isAccepted) return 'accepted';
+  if (action.isSettled) return 'settled';
+  if (action.isDeclined) return 'declined';
+  if (action.isCancelled) return 'cancelled';
+  if (action.isExpired) return 'expired';
+  if (action.isCancelling) return 'cancelling';
+
+  return action.expiresAt <= serverTime ? 'awaitingRefund' : 'active';
 }

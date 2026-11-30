@@ -38,6 +38,7 @@ import {
 } from '../config';
 import { buildColor, serializeColor } from '../lib/color';
 import { toRawAddress } from '../lib/ton/address';
+import { areDeepEqual } from '../util/areDeepEqual';
 import { MAIN_IDB_STORE } from '../util/browser/idb';
 import { isUserId } from '../util/entities/ids';
 import { getOrderedIds } from '../util/folderManager';
@@ -57,13 +58,14 @@ import { buildPageAudioById } from './helpers/buildPageAudioById';
 import { selectSharedSettings } from './selectors/sharedState';
 import { selectThreadInfo } from './selectors/threads';
 import { addActionHandler, getGlobal } from './index';
-import { INITIAL_GLOBAL_STATE, SHARED_STATE_CACHE_VERSION } from './initialState';
+import { INITIAL_GLOBAL_STATE, INITIAL_PERFORMANCE_STATE_MAX, SHARED_STATE_CACHE_VERSION } from './initialState';
 import { clearGlobalForLockScreen, updatePasscodeSettings } from './reducers';
 import {
   selectChatLastMessageId,
   selectChatMessages,
   selectCurrentMessageList,
   selectFullWebPageFromMessage,
+  selectMessageAlbum,
   selectTopics,
   selectTopicsInfo,
   selectViewportIds,
@@ -297,9 +299,11 @@ export function migrateSharedCache(
   let migrated = cached || initialState;
 
   if (cacheVersion < SHARED_STATE_CACHE_VERSION) {
-    const { messageBlur, snapEffect, ...performance } = settings.performance as PerformanceType & {
+    // `liquidGlass` is the former key of `glassEffect` saved by early builds of the glass design
+    const { messageBlur, snapEffect, liquidGlass, ...performance } = settings.performance as PerformanceType & {
       messageBlur?: boolean;
       snapEffect?: boolean;
+      liquidGlass?: boolean;
     };
 
     migrated = {
@@ -358,6 +362,26 @@ export function migrateSharedCache(
     };
   }
 
+  const migratedSettings = migrated.settings;
+  if (migratedSettings.performance.glassEffect === undefined) {
+    // Users who never picked an animation level get the default level and its options
+    const { animationLevel, performance } = migratedSettings.wasAnimationLevelSetManually
+      ? migratedSettings
+      : initialState.settings;
+    migrated = {
+      ...migrated,
+      settings: {
+        ...migratedSettings,
+        animationLevel,
+        performance: {
+          ...performance,
+          // The glass effect belongs to the highest animation level only, so the other levels keep matching their presets
+          glassEffect: areDeepEqual({ ...performance, glassEffect: true }, INITIAL_PERFORMANCE_STATE_MAX),
+        },
+      },
+    };
+  }
+
   return migrated;
 }
 
@@ -397,6 +421,7 @@ function unsafeMigrateCache(cached: GlobalState, initialState: GlobalState) {
   delete untypedCached.push;
 
   cached.messageWidgetStorage ||= {};
+  cached.aiChatStyleByChatId ||= {};
   Object.values(cached.chats.fullInfoById).forEach((fullInfo) => {
     fullInfo.isCache = true;
   });
@@ -461,6 +486,13 @@ function unsafeMigrateCache(cached: GlobalState, initialState: GlobalState) {
 
   if (cached.appConfig.isMessagePrimaryEditedDateEnabled === undefined) {
     cached.appConfig.isMessagePrimaryEditedDateEnabled = initialState.appConfig.isMessagePrimaryEditedDateEnabled;
+  }
+
+  if (cached.appConfig.storiesPosting === undefined) {
+    cached.appConfig.storiesPosting = initialState.appConfig.storiesPosting;
+    cached.appConfig.storiesEntities = initialState.appConfig.storiesEntities;
+    cached.appConfig.storyLinksLimit = initialState.appConfig.storyLinksLimit;
+    cached.appConfig.weatherSearchUsername = initialState.appConfig.weatherSearchUsername;
   }
 
   if (cached.appConfig.richMessageLengthLimit === undefined) {
@@ -642,6 +674,7 @@ function reduceGlobal<T extends GlobalState>(global: T) {
       'timezones',
       'shareThemeBackdrops',
       'availableEffectById',
+      'aiChatStyleByChatId',
       'walletCurrency',
       'currencyRates',
     ]),
@@ -769,10 +802,17 @@ function reduceUsers<T extends GlobalState>(global: T): GlobalState['users'] {
 
   const attachBotIds = Object.keys(global.attachMenu?.bots || {});
   const topPeerIds = getTopPeerIds(global);
+  // A remembered exclusion that loses its user would silently show the next story to that person
+  const { excludedEveryoneIds = [], excludedContactIds = [], selectedIds = [] } = (
+    global.settings.storyPostSettings?.privacy || {}
+  );
 
   const idsToSave = unique([
     ...currentUserId ? [currentUserId] : [],
     ...currentChatIds,
+    ...excludedEveryoneIds,
+    ...excludedContactIds,
+    ...selectedIds,
     ...chatStoriesUserIds,
     ...visibleUserIds || [],
     ...attachBotIds,
@@ -951,8 +991,13 @@ function reduceMessages<T extends GlobalState>(global: T): GlobalState['messages
       ? Object.values(topics).map(({ id }) => selectThreadInfo(global, chatId, id)?.lastMessageId).filter(Boolean) : [];
     const savedLastMessageIds = chatId === currentUserId && global.chats.lastMessageIds.saved
       ? Object.values(global.chats.lastMessageIds.saved) : [];
-    const lastMessageIdsToSave = [chatLastMessageId].concat(topicLastMessageIds).concat(savedLastMessageIds)
-      .filter(Boolean);
+    const lastMessageIds = [chatLastMessageId].concat(topicLastMessageIds, savedLastMessageIds).filter(Boolean);
+    // Chat list previews show the whole album of a last message
+    const lastAlbumIds = lastMessageIds.flatMap((id) => {
+      const message = current.byId[id];
+      return message ? selectMessageAlbum(global, message)?.map((item) => item.id) || [] : [];
+    });
+    const lastMessageIdsToSave = lastMessageIds.concat(lastAlbumIds);
     const byId = pick(current.byId, viewportIdsToSave.concat(lastMessageIdsToSave));
     const threadsById = Object.keys(threadsToSave).reduce((acc, key) => {
       const thread = threadsToSave[Number(key)];
@@ -1090,6 +1135,7 @@ function omitLocalDocument(document: ApiDocument): ApiDocument {
 function reduceSettings<T extends GlobalState>(global: T): GlobalState['settings'] {
   const {
     byKey, botVerificationShownPeerIds, notifyDefaults, lastPremiumBandwithNotificationDate, accountDaysTtl, chatThemes,
+    storyPostSettings,
   } = global.settings;
 
   // Cached palettes remain usable offline; the catalog refresh restores wallpaper documents in the worker
@@ -1101,6 +1147,7 @@ function reduceSettings<T extends GlobalState>(global: T): GlobalState['settings
     notifyDefaults,
     accountDaysTtl,
     chatThemes,
+    storyPostSettings,
   };
 }
 

@@ -42,6 +42,7 @@ export type TransitionProps = {
   slideClassName?: string;
   withSwipeControl?: boolean;
   isBlockingAnimation?: boolean;
+  noHeavyAnimation?: boolean;
   children: React.ReactNode | ChildrenFn;
   'data-tauri-drag-region'?: true;
   contentSelector?: string;
@@ -88,6 +89,7 @@ function Transition({
   slideClassName,
   withSwipeControl,
   isBlockingAnimation,
+  noHeavyAnimation,
   children,
   'data-tauri-drag-region': dataTauriDragRegion,
   contentSelector,
@@ -232,6 +234,7 @@ function Transition({
         childNodes[prevActiveIndex],
         shouldRestoreHeight,
         isBlockingAnimation,
+        noHeavyAnimation,
         onStart,
         onStop,
       );
@@ -268,19 +271,20 @@ function Transition({
     });
 
     isAnimatingRef.current = true;
-    const endHeavyAnimation = beginHeavyAnimation(undefined, isBlockingAnimation);
+    const endHeavyAnimation = noHeavyAnimation ? undefined : beginHeavyAnimation(undefined, isBlockingAnimation);
     onStart?.();
 
     toggleExtraClass(container, `Transition-${name}`, !isBackwards);
     toggleExtraClass(container, `Transition-${name}Backwards`, isBackwards);
 
     function onAnimationEnd() {
-      const activeElement = container.querySelector<HTMLDivElement>(`.${CLASSES.active}`);
-      const { clientHeight } = activeElement || {};
+      const activeNode = childNodes[activeIndex];
+      const activeElement = activeNode instanceof HTMLElement ? activeNode : undefined;
+      const clientHeight = activeElement?.clientHeight;
 
       requestMutation(() => {
         if (activeKey !== currentKeyRef.current) {
-          endHeavyAnimation();
+          endHeavyAnimation?.();
           return;
         }
 
@@ -296,15 +300,13 @@ function Transition({
           }
         });
 
-        if (shouldRestoreHeight) {
-          if (activeElement) {
-            setExtraStyles(activeElement, { height: 'auto' });
-            setExtraStyles(container, { height: `${clientHeight}px` });
-          }
+        if (shouldRestoreHeight && activeElement && clientHeight) {
+          setExtraStyles(activeElement, { height: 'auto' });
+          setExtraStyles(container, { height: `${clientHeight}px` });
         }
 
         onStop?.();
-        endHeavyAnimation();
+        endHeavyAnimation?.();
         isAnimatingRef.current = false;
 
         cleanup();
@@ -326,7 +328,7 @@ function Transition({
             giveUpAnimationEnd();
             isSwipeJustCancelledRef.current = true;
             onStop?.();
-            endHeavyAnimation();
+            endHeavyAnimation?.();
             isAnimatingRef.current = false;
           },
         );
@@ -354,6 +356,7 @@ function Transition({
     forceUpdate,
     withSwipeControl,
     isBlockingAnimation,
+    noHeavyAnimation,
     cleanupOnlyKey,
   ]);
 
@@ -435,6 +438,7 @@ function performSlideOptimized(
   fromSlide?: ChildNode,
   shouldRestoreHeight?: boolean,
   isBlockingAnimation?: boolean,
+  noHeavyAnimation?: boolean,
   onStart?: NoneToVoidFunction,
   onStop?: NoneToVoidFunction,
 ) {
@@ -468,7 +472,7 @@ function performSlideOptimized(
   }
 
   isAnimatingRef.current = true;
-  const endHeavyAnimation = beginHeavyAnimation(undefined, isBlockingAnimation);
+  const endHeavyAnimation = noHeavyAnimation ? undefined : beginHeavyAnimation(undefined, isBlockingAnimation);
   onStart?.();
 
   toggleExtraClass(container, `Transition-${name}`, !isBackwards);
@@ -517,7 +521,7 @@ function performSlideOptimized(
 
     requestMutation(() => {
       if (activeKey !== currentKeyRef.current) {
-        endHeavyAnimation();
+        endHeavyAnimation?.();
         return;
       }
 
@@ -534,7 +538,7 @@ function performSlideOptimized(
       }
 
       onStop?.();
-      endHeavyAnimation();
+      endHeavyAnimation?.();
       isAnimatingRef.current = false;
 
       cleanup();

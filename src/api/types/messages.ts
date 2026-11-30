@@ -494,6 +494,8 @@ export interface ApiMessageReplyInfo {
   replyToPeerId?: string;
   replyFrom?: ApiMessageForwardInfo;
   replyMedia?: MediaContent;
+  // A snapshot of the replied link preview, kept apart from the shared pages so it never replaces a fresher one
+  replyWebPage?: ApiWebPage;
   replyToTopId?: number;
   isForumTopic?: true;
   isQuote?: true;
@@ -721,6 +723,15 @@ export type ApiInputAiComposeTone = {
 } | {
   type: 'singleUse';
   customPrompt: string;
+};
+
+export type ApiSavedAiComposeTone = Exclude<ApiInputAiComposeTone, { type: 'singleUse' }>;
+
+export type ApiAiComposeStyle = {
+  tone?: ApiSavedAiComposeTone;
+  translateToLang?: string;
+  isEmojify?: true;
+  shouldProofread?: true;
 };
 
 export interface ApiAiComposeToneExample {
@@ -1098,6 +1109,7 @@ export type ApiLocalButtonAction =
   { type: 'suggestedMessage'; buttonType: 'approve' | 'decline' | 'suggestChanges'; disabled?: boolean }
   | { type: 'openThread' }
   | { type: 'giftOffer'; buttonType: 'accept' | 'reject' }
+  | { type: 'giftOnchainOffer'; buttonType: 'review' | 'withdraw' }
   | { type: 'noForwardsRequest'; buttonType: 'accept' | 'reject' };
 
 export type ApiKeyboardButton = {
@@ -1111,6 +1123,9 @@ export type KeyboardButtonSuggestedMessage = ApiKeyboardButton & {
 };
 export type KeyboardButtonGiftOffer = ApiKeyboardButton & {
   action: Extract<ApiLocalButtonAction, { type: 'giftOffer' }>;
+};
+export type KeyboardButtonGiftOnchainOffer = ApiKeyboardButton & {
+  action: Extract<ApiLocalButtonAction, { type: 'giftOnchainOffer' }>;
 };
 export type KeyboardButtonNoForwardsRequest = ApiKeyboardButton & {
   action: Extract<ApiLocalButtonAction, { type: 'noForwardsRequest' }>;
@@ -1251,6 +1266,12 @@ export interface ApiTopicWithState {
   topic: ApiTopic;
   readState?: ThreadReadState;
   lastMessageId?: number;
+}
+
+export interface ApiChatTopicsState {
+  chatId: string;
+  topics: ApiTopicWithState[];
+  deletedTopicIds: number[];
 }
 
 export const MAIN_THREAD_ID = -1;

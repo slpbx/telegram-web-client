@@ -1,16 +1,55 @@
+import type { ApiAppConfig } from '../../api/types';
+import type { ResaleGiftsFilterOptions } from '../../types';
 import type { GlobalState, TabArgs } from '../types';
 
 import { DEFAULT_GIFT_PROFILE_FILTER_OPTIONS } from '../../config';
 import { areRecordsShallowEqual } from '../../util/areShallowEqual';
 import { getCurrentTabId } from '../../util/establishMultitabRole';
+import memoized from '../../util/memoized';
 import {
   getHasAdminRight, isChatAdmin, isChatChannel,
 } from '../helpers';
+import { getDefaultResaleGiftsSources, getVisibleResaleGiftsSources } from '../helpers/stars';
 import { selectChat } from './chats';
 import { selectTabState } from './tabs';
 import { selectUser } from './users';
 
 export type ProfileCollectionKey = number | 'all';
+
+export function selectCanIncludeFragmentResaleGifts<T extends GlobalState>(
+  global: T, ...[tabId = getCurrentTabId()]: TabArgs<T>
+) {
+  const forPeerId = selectTabState(global, tabId).giftModal?.forPeerId;
+  return global.appConfig.isStarGiftFragmentResaleEnabled && global.appConfig.isWalletAvailable
+    && (!forPeerId || forPeerId === global.currentUserId);
+}
+
+export function selectResaleGiftsRequestFilter<T extends GlobalState>(
+  global: T, ...[tabId = getCurrentTabId()]: TabArgs<T>
+) {
+  const { filter } = selectTabState(global, tabId).resaleGifts;
+  return getResaleGiftsRequestFilter(filter, global.appConfig, selectCanIncludeFragmentResaleGifts(global, tabId));
+}
+
+// A filter without selected sources takes the defaults when the market opens, since they depend on the gift recipient.
+// Sources that become unavailable are deselected, so a changed config yields a new filter and reloads the market.
+const getResaleGiftsRequestFilter = memoized((
+  filter: ResaleGiftsFilterOptions, appConfig: ApiAppConfig, canIncludeFragment?: boolean,
+) => {
+  if (filter.starsOnly === undefined && filter.tonOnly === undefined && filter.fragmentOnly === undefined) {
+    return { ...filter, ...getDefaultResaleGiftsSources(appConfig, canIncludeFragment) };
+  }
+
+  const visibleSources = getVisibleResaleGiftsSources(appConfig, canIncludeFragment);
+  const starsOnly = visibleSources.starsOnly && Boolean(filter.starsOnly);
+  const tonOnly = visibleSources.tonOnly && Boolean(filter.tonOnly);
+  const fragmentOnly = visibleSources.fragmentOnly && Boolean(filter.fragmentOnly);
+  if (starsOnly === filter.starsOnly && tonOnly === filter.tonOnly && fragmentOnly === filter.fragmentOnly) {
+    return filter;
+  }
+
+  return { ...filter, starsOnly, tonOnly, fragmentOnly };
+});
 
 export function selectPaymentInputInvoice<T extends GlobalState>(
   global: T,

@@ -11,7 +11,9 @@ import { PAID_MESSAGES_PURPOSE, STARS_CURRENCY_CODE, TON_CURRENCY_CODE } from '.
 import { requestMutation } from '../../../lib/fasterdom/fasterdom';
 import { getChatTitle, getUserFullName } from '../../../global/helpers';
 import { getPeerTitle } from '../../../global/helpers/peers';
-import { selectChat, selectIsPremiumPurchaseBlocked, selectUser } from '../../../global/selectors';
+import {
+  selectChat, selectIsPremiumPurchaseBlocked, selectIsWalletAvailable, selectUser,
+} from '../../../global/selectors';
 import { selectSharedSettings } from '../../../global/selectors/sharedState.ts';
 import buildClassName from '../../../util/buildClassName';
 import { convertTonFromNanos, convertTonToUsd, formatCurrencyAsString } from '../../../util/formatCurrency';
@@ -24,11 +26,13 @@ import useFlag from '../../../hooks/useFlag';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 
+import AnimatedCounter from '../../common/AnimatedCounter';
 import GramIcon from '../../common/icons/GramIcon';
 import Icon from '../../common/icons/Icon';
 import SafeLink from '../../common/SafeLink';
 import Button from '../../ui/Button';
 import InfiniteScroll from '../../ui/InfiniteScroll';
+import Spinner from '../../ui/Spinner';
 import TabList, { type TabWithProperties } from '../../ui/TabList';
 import Transition from '../../ui/Transition';
 import ParticlesHeader from '../common/ParticlesHeader.tsx';
@@ -61,16 +65,17 @@ type StateProps = {
   starsBalanceState?: GlobalState['stars'];
   tonBalanceState?: GlobalState['ton'];
   canBuyPremium?: boolean;
+  isWalletAvailable?: boolean;
   tonUsdRate?: number;
   animationLevel: AnimationLevel;
 };
 
 const StarsBalanceModal = ({
-  modal, starsBalanceState, tonBalanceState, canBuyPremium, tonUsdRate, animationLevel,
+  modal, starsBalanceState, tonBalanceState, canBuyPremium, isWalletAvailable, tonUsdRate, animationLevel,
 }: OwnProps & StateProps) => {
   const {
     closeStarsBalanceModal, loadStarsTransactions, loadStarsSubscriptions, openStarsGiftingPickerModal, openInvoice,
-    openWalletModal,
+    openWalletModal, checkGramWithdrawal,
   } = getActions();
 
   const isTon = modal?.currency === TON_CURRENCY_CODE;
@@ -87,6 +92,7 @@ const StarsBalanceModal = ({
   const historyRef = useRef<HTMLDivElement>();
 
   const isOpen = Boolean(modal && (starsBalanceState || tonBalanceState));
+  const isWithdrawalChecking = Boolean(modal?.isWithdrawalChecking);
 
   const {
     originStarsPayment, originReaction, originGift, topup,
@@ -220,6 +226,8 @@ const StarsBalanceModal = ({
 
   const renderTonHeaderSection = () => {
     const tonNanos = balance?.currency === TON_CURRENCY_CODE ? balance.amount : 0n;
+    const canWithdraw = isWalletAvailable && tonNanos > 0n;
+
     return (
       <>
         <ParticlesHeader
@@ -231,19 +239,35 @@ const StarsBalanceModal = ({
           className={styles.particlesHeader}
           titleClassName={styles.heroTitle}
         />
-        <div className={styles.tonBalance}>
-          <GramIcon className={styles.tonIconBalance} />
-          {convertTonFromNanos(tonNanos)}
-        </div>
-        {Boolean(tonUsdRate) && (
-          <div className={styles.tonInUsd}>
-            {`≈ ${formatCurrencyAsString(
-              convertTonToUsd(tonNanos, tonUsdRate),
-              'USD',
-              lang.code,
-            )}`}
+        <Island className={styles.tonBalanceIsland}>
+          <div className={styles.tonBalance}>
+            <GramIcon className={styles.tonIconBalance} />
+            <AnimatedCounter text={convertTonFromNanos(tonNanos).toString()} />
           </div>
-        )}
+          {Boolean(tonUsdRate) && (
+            <div className={styles.tonInUsd}>
+              <AnimatedCounter
+                text={`≈ ${formatCurrencyAsString(convertTonToUsd(tonNanos, tonUsdRate), 'USD', lang.code)}`}
+              />
+            </div>
+          )}
+          <div className={buildClassName(styles.withdrawReveal, canWithdraw && styles.withdrawRevealOpen)}>
+            <div className={styles.withdrawClip}>
+              <Button
+                pill
+                className={styles.withdrawButton}
+                onClick={handleWithdraw}
+              >
+                <span className={buildClassName(styles.withdrawLabel, isWithdrawalChecking && styles.withdrawHidden)}>
+                  {lang('GramEarningsWithdraw')}
+                </span>
+                <div className={buildClassName(styles.withdrawSpinner, !isWithdrawalChecking && styles.withdrawHidden)}>
+                  <Spinner color="white" />
+                </div>
+              </Button>
+            </div>
+          </div>
+        </Island>
       </>
     );
   };
@@ -295,6 +319,10 @@ const StarsBalanceModal = ({
 
   const handleLoadMoreSubscriptions = useLastCallback(() => {
     loadStarsSubscriptions();
+  });
+
+  const handleWithdraw = useLastCallback(() => {
+    checkGramWithdrawal();
   });
 
   const openStarsGiftingPickerModalHandler = useLastCallback(() => {
@@ -452,6 +480,7 @@ export default memo(withGlobal<OwnProps>(
       starsBalanceState: global.stars,
       tonBalanceState: global.ton,
       canBuyPremium: !selectIsPremiumPurchaseBlocked(global),
+      isWalletAvailable: selectIsWalletAvailable(global),
       tonUsdRate: global.appConfig.tonUsdRate,
       animationLevel: selectSharedSettings(global).animationLevel,
     };
