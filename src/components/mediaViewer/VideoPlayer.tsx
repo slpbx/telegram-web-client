@@ -313,11 +313,12 @@ const VideoPlayer = ({
   useEffect(() => {
     if (!isMediaViewerOpen) return undefined;
     const rewind = (dir: number) => {
-      if (!isFullscreen) return;
       const video = videoRef.current!;
       const newTime = clamp(video.currentTime + dir * REWIND_STEP, 0, video.duration);
       if (Number.isFinite(newTime)) {
         video.currentTime = newTime;
+        setCurrentTime(newTime);
+        toggleControls(true, true);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -329,15 +330,20 @@ const VideoPlayer = ({
       } else if (getIsKeyboardShortcut(e, 'seekVideo')) {
         e.preventDefault();
         rewind(e.key === 'ArrowLeft' ? -1 : 1);
+      } else if (getIsKeyboardShortcut(e, 'seekFullscreenVideo')) {
+        e.preventDefault();
+        if (isFullscreen) rewind(e.key === 'ArrowLeft' ? -1 : 1);
       }
     };
 
-    document.addEventListener('keydown', handleKeyDown, false);
+    // A fullscreen video has native controls that toggle playback on the same keys,
+    // so the event is handled in the capture phase and never reaches them
+    document.addEventListener('keydown', handleKeyDown, isFullscreen);
 
     return () => {
-      document.removeEventListener('keydown', handleKeyDown, false);
+      document.removeEventListener('keydown', handleKeyDown, isFullscreen);
     };
-  }, [togglePlayState, isMediaViewerOpen, isFullscreen, isInPictureInPicture]);
+  }, [togglePlayState, isMediaViewerOpen, isFullscreen, isInPictureInPicture, setCurrentTime, toggleControls]);
 
   const handleLoadedMetadata = useLastCallback(() => {
     const { videoWidth: width, videoHeight: height } = videoRef.current!;

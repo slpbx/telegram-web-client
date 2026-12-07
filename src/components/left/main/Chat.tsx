@@ -472,6 +472,7 @@ const Chat = ({
     <ListItem
       ref={ref}
       className={chatClassName}
+      testId={`chat-item-${chatId}`}
       href={href}
       style={offsetTop !== undefined ? `top: ${offsetTop}px` : undefined}
       buttonStyle={`height: ${CHAT_HEIGHT_PX}px; padding-top: 4px; padding-bottom: 4px;`}
