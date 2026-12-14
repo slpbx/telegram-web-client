@@ -17,6 +17,7 @@ import { selectWebPageFromMessage } from './messages';
 import { selectSharedSettings } from './sharedState';
 import { selectIsStatisticsShown } from './statistics';
 import { selectTabState } from './tabs';
+import { selectBotProfileWidget } from './users';
 
 const getActionMessageBgMemo = memoized(getActionMessageBg);
 const WALLPAPER_SETTINGS = new WeakMap<ApiWallpaper, IThemeSettings>();
@@ -67,8 +68,15 @@ export function selectRightColumnContentKey<T extends GlobalState>(
   ) : tabState.newChatMembersProgress !== NewChatMembersProgress.Closed ? (
     RightColumnContent.AddingMembers
   ) : tabState.chatInfo.isOpen && tabState.messageLists.length ? (
-    RightColumnContent.ChatInfo
+    selectIsBotProfileWidgetShown(global, tabId) ? RightColumnContent.BotProfileWidget : RightColumnContent.ChatInfo
   ) : undefined;
+}
+
+function selectIsBotProfileWidgetShown<T extends GlobalState>(global: T, tabId: number) {
+  const { chatInfo, messageLists } = selectTabState(global, tabId);
+  const { chatId } = messageLists[messageLists.length - 1];
+  return chatInfo.closedBotProfileWidgetId !== chatId && !chatInfo.isOwnProfile
+    && Boolean(selectBotProfileWidget(global, chatId));
 }
 
 export function selectIsRightColumnShown<T extends GlobalState>(
@@ -293,6 +301,21 @@ export function selectWebApp<T extends GlobalState>(
 ) {
   const tab = selectTabBrowserState(selectTabState(global, tabId)).openedTabs[key];
   return tab?.type === 'webApp' ? tab.webApp : undefined;
+}
+
+export function selectIsWebAppDialogOpen<T extends GlobalState>(
+  global: T, ...[tabId = getCurrentTabId()]: TabArgs<T>
+) {
+  const {
+    isPaymentFormLoading, payment, starsPayment, starsBalanceModal, preparedMessageModal, sharePreparedMessageModal,
+    emojiStatusAccessModal, locationAccessModal, mediaAccessModal, suggestedStatusModal,
+  } = selectTabState(global, tabId);
+
+  return Boolean(
+    isPaymentFormLoading || payment.isPaymentModalOpen || starsPayment.inputInvoice || starsBalanceModal
+    || preparedMessageModal || sharePreparedMessageModal || emojiStatusAccessModal || locationAccessModal
+    || mediaAccessModal || suggestedStatusModal,
+  );
 }
 
 export function selectActiveWebApp<T extends GlobalState>(

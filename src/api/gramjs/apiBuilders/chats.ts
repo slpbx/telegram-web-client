@@ -129,6 +129,7 @@ function buildApiChatFieldsFromPeerEntity(
     linkedCommunityId: linkedCommunityId !== undefined
       ? buildApiPeerId(linkedCommunityId, 'channel') : undefined,
     isCollapsedInDialogs: community?.collapsedInDialogs,
+    isInNews: channel?.inNews,
     areChannelMessagesAllowed: channel?.broadcastMessagesAllowed,
     areStoriesHidden,
     maxStoryId,
@@ -744,7 +745,7 @@ export function buildThreadReadState(
   const monoForumDialog = input instanceof GramJs.MonoForumDialog ? input : undefined;
   const forumTopic = input instanceof GramJs.ForumTopic ? input : undefined;
 
-  const { unreadReactionsCount } = dialog || monoForumDialog || forumTopic || {};
+  const { topMessage, unreadReactionsCount } = dialog || monoForumDialog || forumTopic || {};
   const { unreadMentionsCount, unreadPollVotesCount } = dialog || forumTopic || {};
   const { unreadMark } = dialog || monoForumDialog || {};
 
@@ -756,6 +757,7 @@ export function buildThreadReadState(
     unreadPollVotesCount,
     unreadMentionsCount,
     hasUnreadMark: unreadMark,
+    lastCountedMessageId: topMessage,
   });
 }
 

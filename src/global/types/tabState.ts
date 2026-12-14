@@ -16,6 +16,8 @@ import type {
   ApiCollectibleInfo,
   ApiDialog,
   ApiEmojiStatusCollectible,
+  ApiFeedPosition,
+  ApiFeedRecommendation,
   ApiFormattedText,
   ApiGeoPoint,
   ApiGlobalMessageSearchType,
@@ -48,6 +50,7 @@ import type {
   ApiSavedGifts,
   ApiSavedStarGift,
   ApiSearchPostsFlood,
+  ApiSponsoredMessage,
   ApiSponsoredPeer,
   ApiStarGift,
   ApiStarGiftAttribute,
@@ -83,6 +86,7 @@ import type {
   ReplaceWalletError,
   SendTonTransferError,
   WalletBackupError,
+  WalletStakingError,
 } from '../../api/types';
 import type { ParsedCheckList } from '../../components/middle/composer/helpers/parseCheckList';
 import type { FoldersActions } from '../../hooks/reducers/useFoldersReducer';
@@ -223,6 +227,54 @@ export type MusicPickerGlobalResults = {
   isFullyLoaded?: boolean;
 };
 
+export type NewsFeedPageType = 'forYou' | 'added' | 'search';
+
+export type NewsFeedPageItem = SearchResultKey | 'interests';
+
+export type NewsFeedPage = {
+  items: NewsFeedPageItem[];
+  groupKeysByKey?: Record<SearchResultKey, SearchResultKey[]>;
+  isLoading?: boolean;
+  isLoaded?: boolean;
+  isEndReached?: boolean;
+  hasError?: boolean;
+  isRefreshFailed?: boolean;
+  isRefreshing?: boolean;
+  shouldRefreshAfterLoad?: boolean;
+  isOutdated?: boolean;
+  nextOffset?: ApiFeedPosition;
+  // Search asks for all results again with a growing limit, counted by what the server returned, hidden ones too
+  serverItemsCount?: number;
+  readMaxPosition?: ApiFeedPosition;
+  recommendationByKey?: Record<SearchResultKey, ApiFeedRecommendation>;
+  ads?: NewsFeedAds;
+  refreshCount: number;
+};
+
+export type NewsFeedAdAnchor = {
+  key: SearchResultKey;
+  keyAbove?: SearchResultKey;
+};
+
+export type NewsFeedAds = {
+  messages: ApiSponsoredMessage[];
+  firstAfterPosts?: number;
+  postsBetween?: number;
+  anchorByRandomId?: Record<string, NewsFeedAdAnchor>;
+};
+
+export type NewsFeedQuickPreviewPost = {
+  page: NewsFeedPageType;
+  messageId: number;
+  groupMessageIds?: number[];
+};
+
+export type NewsFeedVisit = {
+  chatId: string;
+  messageIds: number[];
+  recommendation: ApiFeedRecommendation;
+};
+
 export type TabState = {
   id: number;
   isBlurred?: boolean;
@@ -246,6 +298,8 @@ export type TabState = {
     profileTab?: ProfileTabType;
     forceScrollProfileTab?: boolean;
     isOwnProfile?: boolean;
+    // The bot whose profile widget the user closed, shown over its profile (widget-sandbox sdk-v1 §2.19)
+    closedBotProfileWidgetId?: string;
   };
   nextFoldersAction?: ReducerAction<FoldersActions>;
   shareFolderScreen?: {
@@ -321,6 +375,8 @@ export type TabState = {
 
   aboutAdsModal?: {
     randomId: string;
+    // News ads explain the ad platform instead of the channel's revenue sharing
+    isNews?: boolean;
     canReport?: boolean;
     sponsorInfo?: string;
     additionalInfo?: string;
@@ -406,6 +462,15 @@ export type TabState = {
     }>>;
   };
 
+  newsFeed: {
+    forYou: NewsFeedPage;
+    added: NewsFeedPage;
+    search: NewsFeedPage & { query: string };
+    openedFromFeedChatId?: string;
+    pendingChannelActionChatIds?: string[];
+    visit?: NewsFeedVisit;
+  };
+
   activeEmojiInteractions?: ActiveEmojiInteraction[];
   activeReactions: Record<string, ApiReactionWithPaid[]>;
 
@@ -486,6 +551,7 @@ export type TabState = {
     mediaIndex?: number;
     isAvatarView?: boolean;
     isSponsoredMessage?: boolean;
+    isNewsFeedPost?: boolean;
     standaloneMedia?: MediaViewerMedia[];
     pageMedia?: MediaViewerPageMedia;
     origin?: MediaViewerOrigin;
@@ -554,6 +620,7 @@ export type TabState = {
   isPaymentFormLoading?: boolean;
   payment: {
     inputInvoice?: ApiInputInvoice;
+    webAppKey?: string;
     step?: PaymentStep;
     status?: ApiPaymentStatus;
     shippingOptions?: ShippingOption[];
@@ -588,6 +655,7 @@ export type TabState = {
     form?: ApiPaymentFormStars;
     subscriptionInfo?: ApiChatInviteInfo;
     inputInvoice?: ApiInputInvoice;
+    webAppKey?: string;
     status?: ApiPaymentStatus;
   };
 
@@ -1120,6 +1188,14 @@ export type TabState = {
     error?: SendTonTransferError;
   };
 
+  // The form's request to stake or unstake until the pool takes it; its record in the history follows it from then on
+  walletStaking?: {
+    status: 'pending' | 'queued' | 'error';
+    error?: WalletStakingError;
+    // Nanotons, the amount of a refused request, so the form shows the refusal only while it shows that amount
+    amount?: bigint;
+  };
+
   // Decrypted requests only live in the open tab, never in the persistent wallet cache
   walletTonConnect?: {
     status: 'pending' | 'ready' | 'done' | 'error';
@@ -1144,7 +1220,8 @@ export type TabState = {
       callId: string;
       botId: string;
       chatId: string;
-      messageId: number;
+      // Without it, the bot's profile widget calls
+      messageId?: number;
       call: ApiWidgetWalletCall;
     };
   };
@@ -1486,6 +1563,7 @@ export type TabState = {
   quickPreview?: {
     chatId: string;
     threadId?: ThreadId;
+    newsFeedPost?: NewsFeedQuickPreviewPost;
   };
 
   isPasskeyModalOpen?: boolean;

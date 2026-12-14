@@ -18,6 +18,7 @@ import type {
   ApiStory,
   ApiUser,
   ApiVideo,
+  ApiVoice,
   MediaContent,
 } from '../../../api/types';
 import type {
@@ -27,11 +28,13 @@ import type {
   ThreadId,
 } from '../../../types';
 import type { MessageKey } from '../../../util/keys/messageKey';
+import type { SpeechWord } from '../../../util/speech/types';
 import type { RequiredGlobalActions } from '../../index';
+import type { FeedEventTarget } from '../../selectors';
 import type {
   ActionReturnType, GlobalState, ReportSection, TabArgs,
 } from '../../types';
-import { MAIN_THREAD_ID, MESSAGE_DELETED } from '../../../api/types';
+import { ApiMediaFormat, MAIN_THREAD_ID, MESSAGE_DELETED } from '../../../api/types';
 import { LoadMoreDirection } from '../../../types';
 
 import {
@@ -56,6 +59,7 @@ import { copyTextToClipboardFromPromise } from '../../../util/clipboard';
 import { isDeepLink, isWalletTransferLink } from '../../../util/deepLinkParser';
 import { isUserId } from '../../../util/entities/ids';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
+import { fetchBlob } from '../../../util/files';
 import generateUniqueId from '../../../util/generateUniqueId';
 import {
   areSortedArraysIntersecting,
@@ -70,8 +74,11 @@ import { getMessageKey, isLocalMessageId } from '../../../util/keys/messageKey';
 import { parseTranslationCacheKey } from '../../../util/keys/translationKey';
 import { getTranslationFn, type RegularLangFnParameters } from '../../../util/localization';
 import { formatStarsAsText } from '../../../util/localization/format';
+import * as mediaLoader from '../../../util/mediaLoader';
 import { debounce, onTickEnd, rafPromise } from '../../../util/schedulers';
 import { getServerTime } from '../../../util/serverTime';
+import { decodeSpeechAudio } from '../../../util/speech/speechAudio';
+import { joinWords, transcribeAudio as transcribeSpeech } from '../../../util/speech/speechRecognition';
 import { cancelVideoAttachmentProcessing, processVideoAttachment } from '../../../util/videoProcessingQueue';
 import { callApi, cancelApiProgress } from '../../../api/gramjs';
 import {
@@ -79,6 +86,7 @@ import {
   getIsSavedDialog,
   getOutgoingMessagesCount,
   getUserFullName,
+  getVoiceMediaHash,
   groupMessageIdsByThreadId,
   isChatChannel,
   isChatSuperGroup,
@@ -92,6 +100,7 @@ import {
   runForFocusedTabs,
   splitMessagesForForwarding,
 } from '../../helpers';
+import { getSuggestedPostTopUp } from '../../helpers/payments';
 import { isApiPeerUser } from '../../helpers/peers';
 import {
   addActionHandler, getActions, getGlobal, getPromiseActions, setGlobal,
@@ -102,6 +111,7 @@ import {
   batchMessageStoreUpdates,
   clearMessageSummary,
   deleteSponsoredMessage,
+  removeNewsFeedAd,
   removeOutlyingList,
   removeRequestedMessageTranslation,
   removeUnreadMentions,
@@ -155,6 +165,9 @@ import {
   selectCustomEmoji,
   selectEditingMessage,
   selectEphemeralMessage,
+  selectFeedPlace,
+  selectFeedPostTarget,
+  selectFeedVisitAttribution,
   selectFirstMessageId,
   selectFirstUnreadId,
   selectFocusedMessageId,
@@ -167,6 +180,7 @@ import {
   selectIsCurrentUserPremium,
   selectIsMonoforumAdmin,
   selectIsPeerPaidMessagesStarsUnknown,
+  selectIsVoiceTranscriptionLocal,
   selectLanguageCode,
   selectListedIds,
   selectMessageAlbum,
@@ -709,30 +723,10 @@ addActionHandler('sendMessage', async (global, actions, payload): Promise<void> 
 
   const messagePriceInStars = getStarsToPay(peerStars, confirmedStars);
 
-  const suggestedPostPrice = draftSuggestedPostInfo?.price;
-  if (suggestedPostPrice?.amount && !draftReplyInfo) {
-    if (suggestedPostPrice.currency === STARS_CURRENCY_CODE) {
-      const currentBalance = global.stars?.balance?.amount || 0;
-
-      if (suggestedPostPrice.amount > currentBalance) {
-        actions.openStarsBalanceModal({
-          topup: {
-            balanceNeeded: suggestedPostPrice.amount,
-          },
-          tabId,
-        });
-        return;
-      }
-    } else {
-      const currentTonBalance = global.ton?.balance?.amount || 0n;
-      if (suggestedPostPrice.amount > currentTonBalance) {
-        actions.openStarsBalanceModal({
-          currency: TON_CURRENCY_CODE,
-          tabId,
-        });
-        return;
-      }
-    }
+  const suggestedPostTopUp = !draftReplyInfo ? getSuggestedPostTopUp(global, draftSuggestedPostInfo) : undefined;
+  if (suggestedPostTopUp) {
+    actions.openStarsBalanceModal({ ...suggestedPostTopUp, tabId });
+    return;
   }
 
   const suggestedMessage = draftReplyInfo && draftSuggestedPostInfo
@@ -2139,6 +2133,13 @@ addActionHandler('transcribeAudio', async (global, actions, payload): Promise<vo
 
   if (!chat) return;
 
+  const message = selectChatMessage(global, chatId, messageId);
+  const voice = message?.content.voice;
+  if (voice && selectIsVoiceTranscriptionLocal(global)) {
+    await transcribeVoiceOnDevice(chat, message, voice);
+    return;
+  }
+
   global = updateChatMessage(global, chatId, messageId, {
     transcriptionId: '',
   });
@@ -2155,6 +2156,39 @@ addActionHandler('transcribeAudio', async (global, actions, payload): Promise<vo
 
   setGlobal(global);
 });
+
+async function transcribeVoiceOnDevice(chat: ApiChat, message: ApiMessage, voice: ApiVoice) {
+  const { chatId, id: messageId } = message;
+  const transcriptionId = `local-${chatId}-${messageId}`;
+  const updateTranscription = (text: string, isPending: boolean, isError?: boolean) => {
+    let global = getGlobal();
+    global = updateChatMessage(global, chatId, messageId, { transcriptionId, isTranscriptionError: isError });
+    global = {
+      ...global,
+      transcriptions: { ...global.transcriptions, [transcriptionId]: { transcriptionId, text, isPending } },
+    };
+    setGlobal(global);
+  };
+
+  updateTranscription('', true);
+
+  const words: SpeechWord[] = [];
+  const result = await (async () => {
+    const url = await mediaLoader.fetch(getVoiceMediaHash(voice, 'inline')!, ApiMediaFormat.BlobUrl);
+    const pcm = url ? await decodeSpeechAudio(await fetchBlob(url)) : undefined;
+    return pcm && transcribeSpeech(pcm, {
+      peer: chat,
+      canDownload: true,
+      onWords: (piece) => {
+        words.push(...piece);
+        updateTranscription(joinWords(words), true);
+      },
+    });
+  })().catch(() => undefined);
+
+  const text = result && !('error' in result) ? joinWords(result.words).trim() : '';
+  updateTranscription(text, false, !text);
+}
 
 addActionHandler('loadCustomEmojis', async (global, actions, payload): Promise<void> => {
   const { ids, ignoreCache } = payload;
@@ -3177,9 +3211,10 @@ addActionHandler('reportSponsored', async (global, actions, payload): Promise<vo
     actions.closeReportAdModal({ tabId });
 
     global = getGlobal();
+    global = removeNewsFeedAd(global, randomId, tabId);
     if (peerId) {
       global = deleteSponsoredMessage(global, peerId);
-    } else {
+    } else if (selectTabState(global, tabId).globalSearch.sponsoredPeer?.randomId === randomId) {
       global = updateGlobalSearch(global, {
         sponsoredPeer: undefined,
       }, tabId);
@@ -3466,6 +3501,25 @@ addActionHandler('openUrl', async (global, actions, payload): Promise<void> => {
   const urlWithProtocol = ensureProtocol(url);
   const parsedUrl = new URL(urlWithProtocol);
 
+  if (linkContext?.type === 'message') {
+    const { chatId, threadId, messageId } = linkContext;
+    actions.reportFeedMessageEvent({
+      chatId,
+      threadId,
+      messageId,
+      action: tryInstant ? 'open_iv' : 'open_link',
+      kind: tryInstant ? undefined : isDeepLink(urlWithProtocol) && !ignoreDeepLinks ? 'in_app' : 'external',
+      tabId,
+    });
+  }
+
+  // A cached article opens as Instant View even under a `t.me` link
+  const localWebPage = tryInstant && previewId ? selectWebPage(global, previewId) : undefined;
+  if (localWebPage?.webpageType === 'full' && localWebPage.cachedPage) {
+    actions.openBrowserTab({ tab: { type: 'instantView', webPageId: localWebPage.id }, tabId });
+    return;
+  }
+
   if (!ignoreDeepLinks && isDeepLink(urlWithProtocol)) {
     // A transfer link hidden under other text is first shown to the user for confirmation, as in the native apps
     if (!shouldSkipModal && isWalletTransferLink(urlWithProtocol)) {
@@ -3481,12 +3535,6 @@ addActionHandler('openUrl', async (global, actions, payload): Promise<void> => {
   }
 
   if (tryInstant) {
-    const localWebPage = previewId ? selectWebPage(global, previewId) : undefined;
-    if (localWebPage?.webpageType === 'full' && localWebPage.cachedPage) {
-      actions.openBrowserTab({ tab: { type: 'instantView', webPageId: localWebPage.id }, tabId });
-      return;
-    }
-
     const webPage = await callApi('fetchWebPage', { url: urlWithProtocol });
     if (webPage) {
       actions.apiUpdate({
@@ -4178,7 +4226,7 @@ addActionHandler('loadMessageViews', async (global, actions, payload): Promise<v
 
 const SEND_READ_METRICS_TIMEOUT = 1000;
 let readMetricsReportTimeout: number | undefined;
-let readMetricsToReport: Record<string, ApiMessageReadMetric[]> = {};
+let readMetricsToReport: Record<string, FeedEventTarget & { metrics: ApiMessageReadMetric[] }> = {};
 
 function reportMessageReadMetrics() {
   if (readMetricsReportTimeout) {
@@ -4192,30 +4240,49 @@ function reportMessageReadMetrics() {
   const global = getGlobal();
   if (selectIsCurrentUserFrozen(global)) return;
 
-  Object.entries(currentReadMetricsToReport).forEach(([chatId, metrics]) => {
-    if (!metrics.length) return;
-
-    const chat = selectChat(global, chatId);
-    if (!chat) return;
-
-    void callApi('reportMessageReadMetrics', { chat, metrics });
+  Object.values(currentReadMetricsToReport).forEach(({ chat, via, metrics }) => {
+    void callApi('reportMessageReadMetrics', { chat, via, metrics });
   });
 }
 
 addActionHandler('scheduleMessageReadMetricsReport', (global, actions, payload): ActionReturnType => {
-  const { chatId, metrics } = payload;
+  const {
+    chatId, threadId = MAIN_THREAD_ID, metrics, tabId = getCurrentTabId(),
+  } = payload;
 
   if (!metrics.length) return undefined;
+
+  const eventTime = getServerTime();
+  const place = metrics.some((metric) => !metric.surface) ? selectFeedPlace(global, chatId, threadId) : undefined;
+
+  metrics.forEach((metric) => {
+    let target: FeedEventTarget | undefined;
+    let feedMetric = metric;
+    if (metric.surface) {
+      const chat = selectChat(global, chatId);
+      target = chat && { chat, messageId: metric.messageId };
+    } else if (place && place !== 'saved') {
+      target = selectFeedPostTarget(global, chatId, metric.messageId, place);
+      feedMetric = {
+        ...metric,
+        messageId: target?.messageId ?? metric.messageId,
+        surface: place,
+        attribution: place === 'channel'
+          ? selectFeedVisitAttribution(global, chatId, metric.messageId, tabId) : undefined,
+      };
+    }
+    if (!target) return;
+
+    // `inputPeerChannelFromMessage` names one message, so such reads go in separate requests
+    const via = target.chat.accessHash ? undefined : target.via;
+    const key = via ? `${target.chat.id}/${via.peer.id}_${via.messageId}` : target.chat.id;
+    readMetricsToReport[key] ??= { ...target, via, metrics: [] };
+    readMetricsToReport[key].metrics.push({ ...feedMetric, eventTime });
+  });
 
   if (!readMetricsReportTimeout) {
     readMetricsReportTimeout = window.setTimeout(reportMessageReadMetrics, SEND_READ_METRICS_TIMEOUT);
   }
-
-  if (!readMetricsToReport[chatId]) {
-    readMetricsToReport[chatId] = [];
-  }
-
-  readMetricsToReport[chatId].push(...metrics);
 
   return undefined;
 });

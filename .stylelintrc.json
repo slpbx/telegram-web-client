@@ -63,6 +63,14 @@
         ]
       }
     ],
+    "selector-pseudo-element-no-unknown": [
+      true,
+      {
+        "ignorePseudoElements": [
+          "view-transition-group-children"
+        ]
+      }
+    ],
     "no-invalid-position-declaration": [
       true,
       { "ignoreAtRules": ["mixin"] }
@@ -136,5 +144,29 @@
         ]
       }
     ]
-  }
+  },
+  "overrides": [
+    {
+      "files": ["**/*.css"],
+      "customSyntax": "postcss"
+    },
+    {
+      "files": ["**/*.scss"],
+      "rules": {
+        "@stylistic/scss/number-leading-zero": "always",
+        "@stylistic/scss/string-quotes": null,
+        "@stylistic/scss/color-hex-case": null,
+        "@stylistic/scss/selector-list-comma-newline-after": null,
+        "@stylistic/scss/block-closing-brace-newline-after": null,
+        "@stylistic/scss/indentation": [
+          2,
+          {
+            "ignore": [
+              "value"
+            ]
+          }
+        ]
+      }
+    }
+  ]
 }

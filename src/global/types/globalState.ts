@@ -18,6 +18,7 @@ import type {
   ApiEmojiGroup,
   ApiEmojiStatusType,
   ApiGroupCall,
+  ApiInterestCategory,
   ApiMessage,
   ApiMessagePoll,
   ApiNotifyPeerType,
@@ -67,6 +68,7 @@ import type {
   ApiWalletCollectible,
   ApiWalletGaslessInfo,
   ApiWalletSavedWallet,
+  ApiWalletStakingInfo,
   ApiWalletState,
   ApiWalletStatus,
   ApiWalletTransaction,
@@ -125,6 +127,8 @@ export type GlobalState = {
   isCacheApiSupported?: boolean;
   connectionState?: ApiUpdateConnectionStateType;
   currentUserId?: string;
+  // The `local` area of each bot's profile widget, by bot id, kept across Start (widget-sandbox sdk-v1 §2.19)
+  botProfileWidgetStorage: Record<string, Record<string, string>>;
   messageWidgetStorage: Record<string, Record<number, {
     senderId: string;
     threadId: ThreadId;
@@ -213,6 +217,7 @@ export type GlobalState = {
     rememberMe?: boolean;
     nearestCountry?: string;
     isCodeViaApp?: boolean;
+    codeLength?: number;
     hint?: string;
     qrCode?: {
       token: string;
@@ -604,6 +609,19 @@ export type GlobalState = {
     savedWallets?: ApiWalletSavedWallet[];
     // Present while the former wallet bot still holds money
     existingWaltBalanceUrl?: string;
+    // The position in the staking pool, loaded only while `isWalletStakingAvailable` is set
+    staking?: ApiWalletStakingInfo;
+    // Present while the position is asked for until it differs from `base`, the position before the last request to
+    // stake or unstake. `expiresAt` is in server seconds. Not cached, as the polling stops with the page.
+    stakingPoll?: { id: string; base: ApiWalletStakingInfo; expiresAt: number };
+  };
+
+  newsFeed?: {
+    interestCategories?: ApiInterestCategory[];
+    selectedInterestIds?: number[];
+    isSavedInSession?: boolean;
+    hasCategoriesError?: boolean;
+    isSavingInterests?: boolean;
   };
 
   // Against USD

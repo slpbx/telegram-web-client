@@ -46,6 +46,7 @@ import SettingsPrivacyBlockedUsers from './SettingsPrivacyBlockedUsers';
 import SettingsPrivacyVisibility from './SettingsPrivacyVisibility';
 import SettingsPrivacyVisibilityExceptionList from './SettingsPrivacyVisibilityExceptionList';
 import SettingsQuickReaction from './SettingsQuickReaction';
+import SettingsSpeech from './SettingsSpeech';
 import SettingsStickers from './SettingsStickers';
 import SettingsTwoFa from './twoFa/SettingsTwoFa';
 
@@ -333,7 +334,10 @@ const Settings = ({
         );
       case SettingsScreens.DataStorage:
         return (
-          <SettingsDataStorage isActive={isScreenActive} onReset={handleReset} />
+          <SettingsDataStorage
+            isActive={isScreenActive || activeScreen === SettingsScreens.Speech}
+            onReset={handleReset}
+          />
         );
       case SettingsScreens.Privacy:
         return (
@@ -374,6 +378,10 @@ const Settings = ({
             isActive={isScreenActive || activeScreen === SettingsScreens.GeneralChatBackgroundColor}
             onReset={handleReset}
           />
+        );
+      case SettingsScreens.Speech:
+        return (
+          <SettingsSpeech isActive={isScreenActive} onReset={handleReset} />
         );
       case SettingsScreens.GeneralChatBackgroundColor:
         return (

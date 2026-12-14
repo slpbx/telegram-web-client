@@ -46,7 +46,7 @@ export const INITIAL_PERFORMANCE_STATE_MED: PerformanceType = {
   autoplayVideos: true,
   contextMenuAnimations: true,
   contextMenuBlur: true,
-  glassEffect: false,
+  glassEffect: true,
   loopAnimatedStickers: true,
   mediaViewerAnimations: true,
   messageComposerAnimations: true,
@@ -78,7 +78,7 @@ export const INITIAL_PERFORMANCE_STATE_MIN: PerformanceType = {
   textStreaming: false,
 };
 
-export const SHARED_STATE_CACHE_VERSION = 6;
+export const SHARED_STATE_CACHE_VERSION = 7;
 
 const PREFERS_REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -125,6 +125,7 @@ export const INITIAL_GLOBAL_STATE: GlobalState = {
   isInited: true,
   attachMenu: { bots: {} },
   messageWidgetStorage: {},
+  botProfileWidgetStorage: {},
   aiChatStyleByChatId: {},
   passcode: {},
   twoFaSettings: {},
@@ -386,6 +387,12 @@ export const INITIAL_TAB_STATE: TabState = {
   browser: INITIAL_BROWSER_STATE,
 
   globalSearch: {},
+
+  newsFeed: {
+    forYou: { items: [], refreshCount: 0 },
+    added: { items: [], refreshCount: 0 },
+    search: { items: [], refreshCount: 0, query: '' },
+  },
 
   leftColumn: {
     contentKey: LeftColumnContent.ChatList,

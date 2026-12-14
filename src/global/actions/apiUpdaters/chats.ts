@@ -6,13 +6,13 @@ import { ARCHIVED_FOLDER_ID, MAX_ACTIVE_PINNED_CHATS, SERVICE_NOTIFICATIONS_USER
 import { buildCollectionByKey, omit } from '../../../util/iteratees';
 import { isLocalMessageId } from '../../../util/keys/messageKey';
 import { closeMessageNotifications, notifyAboutMessage } from '../../../util/notifications';
-import { checkIfHasUnreadReactions, isChatChannel } from '../../helpers';
+import { checkIfHasUnreadReactions, getIsNewsFeedAddedChannel, isChatChannel } from '../../helpers';
 import {
   addActionHandler, getGlobal, setGlobal,
 } from '../../index';
 import {
   addChatListIds,
-  addUnreadMentions,
+  addUnreadMention,
   deleteChatMessages,
   deletePeerPhoto,
   leaveChat,
@@ -82,6 +82,12 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
       setGlobal(global);
 
       const updatedChat = selectChat(global, update.id);
+      // Metadata of a channel comes with its flags too, so only a channel turning eligible for Added is a follow,
+      // News-only follows from another device included
+      if (!getIsNewsFeedAddedChannel(localChat) && !update.chat.isMin && getIsNewsFeedAddedChannel(updatedChat)) {
+        actions.invalidateNewsFeedAdded();
+      }
+
       if (!update.noTopChatsRequest && !selectIsChatListed(global, update.id)
         && !updatedChat?.isNotJoined) {
         // Reload top chats to update chat listing
@@ -247,11 +253,7 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
         global = addUnreadMessageToCounter(global, chatId, message);
 
         if (hasMention) {
-          global = addUnreadMentions({
-            global,
-            chatId,
-            ids: [id],
-          });
+          global = addUnreadMention(global, chatId, message);
         }
       }
 

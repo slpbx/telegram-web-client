@@ -37,6 +37,7 @@ import {
   buildApiMessageEntity,
   buildApiPhoto, buildApiUsernames, buildPrivacyRules,
 } from '../apiBuilders/common';
+import { buildApiFeedPosition } from '../apiBuilders/feed';
 import { buildApiTopicEdit } from '../apiBuilders/forums';
 import { buildApiStarGiftAuctionUserState, buildApiTypeStarGiftAuctionState } from '../apiBuilders/gifts';
 import { omitVirtualClassFields } from '../apiBuilders/helpers';
@@ -82,6 +83,7 @@ import {
 import { buildApiStealthMode, buildApiStory } from '../apiBuilders/stories';
 import { buildApiEmojiInteraction, buildStickerSet } from '../apiBuilders/symbols';
 import {
+  buildApiBotProfileWidget,
   buildApiPeerSettings,
   buildApiUserStatus,
 } from '../apiBuilders/users';
@@ -545,6 +547,18 @@ export function updater(update: Update) {
       publicData: update.publicData,
       publicDataHash: update.publicDataHash?.toString(),
     });
+  } else if (update instanceof GramJs.UpdateBotProfileWidget) {
+    sendApiUpdate({
+      '@type': 'updateBotProfileWidget',
+      botId: buildApiPeerId(update.botId, 'user'),
+      widget: update.widget && buildApiBotProfileWidget(update.widget),
+    });
+  } else if (update instanceof GramJs.UpdateBotProfileWidgetData) {
+    sendApiUpdate({
+      '@type': 'updateBotProfileWidgetData',
+      botId: buildApiPeerId(update.botId, 'user'),
+      chatData: update.chatData,
+    });
   } else if (update instanceof GramJs.UpdateMessagePoll) {
     const {
       pollId, poll, results, peer, msgId, topMsgId,
@@ -852,6 +866,7 @@ export function updater(update: Update) {
         id: chatId,
         chat: {
           isRestricted: true,
+          isInNews: false,
         },
       });
 
@@ -1341,6 +1356,12 @@ export function updater(update: Update) {
       version: update.difference.version,
       strings,
       keysToRemove,
+    });
+  } else if (update instanceof GramJs.UpdateReadFeed) {
+    sendApiUpdate({
+      '@type': 'updateReadFeed',
+      filterId: update.filterId,
+      maxPosition: buildApiFeedPosition(update.maxPosition),
     });
   } else if (update instanceof LocalUpdatePremiumFloodWait) { // Local updates
     sendApiUpdate({

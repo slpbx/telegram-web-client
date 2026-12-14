@@ -327,6 +327,7 @@ export enum SettingsScreens {
   FoldersShare,
   Passkeys,
   KeyboardShortcuts,
+  Speech,
 }
 
 export type StickerSetOrReactionsSetOrRecent = Pick<ApiStickerSet, (
@@ -344,6 +345,7 @@ export enum LeftColumnContent {
   NewChannelStep2,
   NewGroupStep1,
   NewGroupStep2,
+  News,
 }
 
 export enum GlobalSearchContent {
@@ -371,6 +373,7 @@ export enum RightColumnContent {
   EditTopic,
   MonetizationStatistics,
   NewGroup,
+  BotProfileWidget,
 }
 
 export type MediaViewerMedia = ApiPhoto | ApiVideo | ApiDocument;
@@ -812,6 +815,8 @@ export interface ThreadReadState {
 
   lastReadOutboxMessageId?: number;
   lastReadInboxMessageId?: number;
+  // The counters received from the server include messages up to this one
+  lastCountedMessageId?: number;
 }
 
 export interface ThreadLocalState {

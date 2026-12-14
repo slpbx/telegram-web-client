@@ -20,6 +20,7 @@ import type {
   ApiDraft,
   ApiTypingStatus,
 } from './chats';
+import type { ApiFeedPosition } from './feed';
 import type {
   ApiAiComposeStyle,
   ApiChatTopicsState,
@@ -54,7 +55,7 @@ import type { ApiPrivacyKey, LangPackStringValue, PrivacyVisibility } from './se
 import type { ApiStarGiftAuctionUserState, ApiTypeCurrencyAmount, ApiTypeStarGiftAuctionState } from './stars';
 import type { ApiStealthMode, ApiStory, ApiStorySkipped } from './stories';
 import type {
-  ApiUser, ApiUserFullInfo, ApiUserStatus,
+  ApiBotProfileWidget, ApiUser, ApiUserFullInfo, ApiUserStatus,
 } from './users';
 import type { ApiTonConnectSession, ApiWalletGaslessInfo, ApiWalletStateResult, ApiWalletTransaction } from './wallet';
 
@@ -84,6 +85,7 @@ export type ApiUpdateAuthorizationState = {
   '@type': 'updateAuthorizationState';
   authorizationState: ApiUpdateAuthorizationStateType;
   isCodeViaApp?: boolean;
+  codeLength?: number;
   hint?: string;
   noReset?: boolean;
   qrCode?: { token: string; expires: number };
@@ -437,6 +439,18 @@ export type ApiUpdateMessageWidgetData = {
   chatData?: string;
   publicData?: string;
   publicDataHash?: string;
+};
+
+export type ApiUpdateBotProfileWidget = {
+  '@type': 'updateBotProfileWidget';
+  botId: string;
+  widget?: ApiBotProfileWidget;
+};
+
+export type ApiUpdateBotProfileWidgetData = {
+  '@type': 'updateBotProfileWidgetData';
+  botId: string;
+  chatData: string;
 };
 
 export type ApiUpdateMessagePollUnread = {
@@ -940,6 +954,11 @@ export type ApiRequestSync = {
   '@type': 'requestSync';
 };
 
+export type ApiRequestChatSync = {
+  '@type': 'requestChatSync';
+  chatId: string;
+};
+
 export type ApiUpdateAttachMenuBots = {
   '@type': 'updateAttachMenuBots';
 };
@@ -1074,6 +1093,12 @@ export type ApiUpdateWebPage = {
   webPage: ApiWebPage;
 };
 
+export type ApiUpdateReadFeed = {
+  '@type': 'updateReadFeed';
+  filterId: number;
+  maxPosition: ApiFeedPosition;
+};
+
 export type ApiUpdate = (
   ApiUpdateReady | ApiUpdateSession | ApiUpdateWebAuthTokenFailed | ApiUpdateRequestUserUpdate |
   ApiUpdateAuthorizationState | ApiUpdateAuthorizationError | ApiUpdateConnectionState | ApiUpdateCurrentUser |
@@ -1083,7 +1108,7 @@ export type ApiUpdate = (
   ApiUpdateChatListType | ApiUpdateChatFolder | ApiUpdateChatFoldersOrder | ApiUpdateRecommendedChatFolders |
   ApiUpdateNewMessage | ApiUpdateMessage | ApiUpdateNewEphemeralMessage | ApiUpdateEphemeralMessage
   | ApiUpdateDeleteEphemeralMessages | ApiUpdateThreadInfo | ApiUpdateCommonBoxMessages | ApiUpdatePasskeyOption |
-  ApiUpdateDeleteMessages | ApiUpdateMessageWidgetData |
+  ApiUpdateDeleteMessages | ApiUpdateMessageWidgetData | ApiUpdateBotProfileWidget | ApiUpdateBotProfileWidgetData |
   ApiUpdateMessagePoll | ApiUpdateMessagePollUnread | ApiUpdateMessagePollVote |
   ApiUpdateDeleteHistory |
   ApiDeleteParticipantHistory | ApiUpdateMessageSendSucceeded | ApiUpdateMessageSendFailed |
@@ -1112,7 +1137,8 @@ export type ApiUpdate = (
   ApiUpdateMessageExtendedMedia | ApiUpdateConfig | ApiUpdateTopicNotifySettings | ApiUpdatePinnedTopic |
   ApiUpdatePinnedTopicsOrder | ApiUpdateTopic | ApiUpdateTopicEdit | ApiUpdateTopics | ApiUpdateRecentEmojiStatuses |
   ApiUpdateRecentReactions | ApiUpdateStory | ApiUpdateReadStories | ApiUpdateDeleteStory | ApiUpdateSentStoryReaction |
-  ApiRequestReconnectApi | ApiRequestSync | ApiUpdateFetchingDifference | ApiUpdateChannelMessages |
+  ApiRequestReconnectApi | ApiRequestSync | ApiRequestChatSync |
+  ApiUpdateFetchingDifference | ApiUpdateChannelMessages |
   ApiUpdateStealthMode | ApiUpdateAttachMenuBots | ApiUpdateNewAuthorization | ApiUpdateGroupInvitePrivacyForbidden |
   ApiUpdateViewForumAsMessages | ApiUpdateSavedDialogPinned | ApiUpdatePinnedSavedDialogIds | ApiUpdateChatLastMessage |
   ApiUpdateDeleteSavedHistory | ApiUpdatePremiumFloodWait | ApiUpdateStarsBalance | ApiUpdateStarGiftAuctionState
@@ -1124,6 +1150,7 @@ export type ApiUpdate = (
   | ApiUpdateAiComposeTones | ApiUpdateWalletState | ApiUpdateWalletActivity
   | ApiUpdateWalletSentTransaction | ApiUpdateWalletGaslessInfo
   | ApiUpdateWalletTonConnectSession | ApiUpdateWalletTonConnectPendingDisconnect
+  | ApiUpdateReadFeed
 );
 
 export type OnApiUpdate = (update: ApiUpdate) => void;

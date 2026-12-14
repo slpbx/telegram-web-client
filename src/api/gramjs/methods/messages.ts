@@ -14,6 +14,7 @@ import type {
   ApiAudio,
   ApiChat,
   ApiComposedMessageWithAI,
+  ApiFeedEventVia,
   ApiFormattedText,
   ApiGlobalMessageSearchType,
   ApiInputAiComposeTone,
@@ -98,6 +99,7 @@ import {
   buildPreparedInlineMessage,
   incrementLocalMessageCounter,
 } from '../apiBuilders/messages';
+import { buildApiTranscriptionModel } from '../apiBuilders/misc';
 import { getApiChatIdFromMtpPeer } from '../apiBuilders/peers';
 import { buildApiUser, buildApiUserStatuses } from '../apiBuilders/users';
 import {
@@ -139,6 +141,7 @@ import { requestChatUpdate } from './chats';
 import {
   dispatchErrorUpdate, handleGramJsUpdate, invokeRequest, invokeRequestBeacon, repairFileReference,
 } from './client';
+import { buildFeedAttributionFields, buildFeedInputPeer } from './feed';
 
 const FAST_SEND_TIMEOUT = 1000;
 
@@ -1798,15 +1801,19 @@ export async function fetchMessageViews({
 }
 
 export async function reportMessageReadMetrics({
-  chat, metrics,
+  chat, via, metrics,
 }: {
   chat: ApiChat;
+  via?: ApiFeedEventVia;
   metrics: ApiMessageReadMetric[];
 }) {
+  const peer = buildFeedInputPeer(chat, via);
+  if (!peer) return undefined;
+
   const chunks = split(metrics, API_GENERAL_ID_LIMIT);
   const results = await Promise.all(chunks.map((chunkMetrics) => (
     invokeRequest(new GramJs.messages.ReportReadMetrics({
-      peer: buildInputPeer(chat.id, chat.accessHash),
+      peer,
       metrics: chunkMetrics.map(buildInputMessageReadMetric),
     }))
   )));
@@ -1824,6 +1831,9 @@ function buildInputMessageReadMetric(metric: ApiMessageReadMetric) {
     activeTimeInViewMs: metric.activeTimeInViewMs,
     heightToViewportRatioPermille: metric.heightToViewportRatioPermille,
     seenRangeRatioPermille: metric.seenRangeRatioPermille,
+    surface: metric.surface,
+    eventTime: metric.eventTime,
+    ...buildFeedAttributionFields(metric.attribution),
   });
 }
 
@@ -2878,6 +2888,19 @@ export async function transcribeAudio({
   });
 
   return result.transcriptionId.toString();
+}
+
+export async function fetchTranscriptionModels({ version }: { version: number }) {
+  const result = await invokeRequest(new GramJs.messages.GetTranscriptionModels({ version }));
+  if (!result) return undefined;
+
+  return result.map(buildApiTranscriptionModel).filter(Boolean);
+}
+
+export function fetchTranscriptionLangs({ peer }: { peer?: ApiPeer }) {
+  return invokeRequest(new GramJs.messages.GetTranscriptionLangs({
+    peer: peer && buildInputPeer(peer.id, peer.accessHash),
+  }));
 }
 
 export async function translateText(params: TranslateTextParams) {

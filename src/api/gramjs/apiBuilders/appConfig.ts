@@ -91,6 +91,7 @@ export interface GramJsAppConfig extends LimitsConfig {
   weather_search_username?: string;
   // Boosts
   group_transcribe_level_min?: number;
+  speech_to_text?: string;
   new_noncontact_peers_require_premium_without_ownpremium?: boolean;
   channel_restrict_sponsored_level_min?: number;
   channel_revenue_withdrawal_enabled?: boolean;
@@ -138,6 +139,8 @@ export interface GramJsAppConfig extends LimitsConfig {
   ton_usd_rate?: number;
   ton_topup_url?: string;
   wallet_available?: boolean;
+  wallet_staking?: boolean;
+  news_feed?: string;
   wallet_transfer_min_nanos?: number;
   wallet_gasless_daily_transfers?: number;
   wallet_card_bg_gifts?: string[];
@@ -282,6 +285,7 @@ export function buildAppConfig(json: GramJs.TypeJSONValue, hash: number): ApiApp
     storyLinksLimit: appConfig.stories_area_url_max ?? DEFAULT_APP_CONFIG.storyLinksLimit,
     weatherSearchUsername: appConfig.weather_search_username ?? DEFAULT_APP_CONFIG.weatherSearchUsername,
     groupTranscribeLevelMin: appConfig.group_transcribe_level_min,
+    speechToText: buildSpeechToTextAvailability(appConfig.speech_to_text),
     canLimitNewMessagesWithoutPremium: appConfig.new_noncontact_peers_require_premium_without_ownpremium,
     starsPaidMessagesAvailable: appConfig.stars_paid_messages_available,
     starsPaidMessageCommissionPermille: appConfig.stars_paid_message_commission_permille,
@@ -330,6 +334,8 @@ export function buildAppConfig(json: GramJs.TypeJSONValue, hash: number): ApiApp
     tonUsdRate: appConfig.ton_usd_rate,
     tonTopupUrl: appConfig.ton_topup_url,
     isWalletAvailable: appConfig.wallet_available,
+    isWalletStakingAvailable: appConfig.wallet_staking,
+    newsFeed: appConfig.news_feed,
     walletTransferMinNanos: buildNanotons(appConfig.wallet_transfer_min_nanos),
     walletGaslessDailyTransfers: appConfig.wallet_gasless_daily_transfers,
     walletCardBackgroundCollections: appConfig.wallet_card_bg_gifts,
@@ -365,4 +371,10 @@ export function buildAppConfig(json: GramJs.TypeJSONValue, hash: number): ApiApp
     ...DEFAULT_APP_CONFIG,
     ...omitUndefined(config),
   };
+}
+
+// Absent means enabled, an unknown value means disabled
+function buildSpeechToTextAvailability(value?: string): ApiAppConfig['speechToText'] {
+  if (value === undefined) return 'enabled';
+  return value === 'enabled' || value === 'premium' ? value : 'disabled';
 }

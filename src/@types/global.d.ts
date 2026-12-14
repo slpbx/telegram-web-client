@@ -168,14 +168,6 @@ interface IWebpWorker extends Worker {
   requests: Map<string, (value: PromiseLike<TEncodedImage>) => void>;
 }
 
-interface Document {
-  mozFullScreenElement: HTMLElement;
-  webkitFullscreenElement: HTMLElement;
-  mozCancelFullScreen?: () => Promise<void>;
-  webkitCancelFullScreen?: () => Promise<void>;
-  webkitExitFullscreen?: () => Promise<void>;
-}
-
 interface DocumentPictureInPictureOptions {
   width?: number;
   height?: number;
@@ -200,14 +192,20 @@ interface Window {
 }
 
 interface HTMLElement {
-  mozRequestFullScreen?: () => Promise<void>;
-  webkitEnterFullscreen?: () => Promise<void>;
-  webkitRequestFullscreen?: () => Promise<void>;
+  webkitEnterFullscreen?: () => void;
 }
 
 interface Navigator {
   // PWA badging extensions https://w3c.github.io/badging/
   setAppBadge?(count: number): Promise<void>;
+  // Keyboard Map https://wicg.github.io/keyboard-map/
+  readonly keyboard?: {
+    getLayoutMap(): Promise<ReadonlyMap<string, string>>;
+  };
+}
+
+interface HTMLElement {
+  startViewTransition?: (callbackOptions?: ViewTransitionUpdateCallback | StartViewTransitionOptions) => ViewTransition;
 }
 
 type Undefined<T> = {
@@ -258,6 +256,44 @@ interface FileSystemSyncAccessHandle {
 type FilesystemReadWriteOptions = {
   at: number;
 };
+
+interface FileSystemHandle {
+  move(newName: string): Promise<void>;
+}
+
+// Web Speech API recognition, missing from the DOM library of TypeScript
+// https://webaudio.github.io/web-speech-api/#speechreco-section
+type SpeechRecognitionAvailability = 'unavailable' | 'downloadable' | 'downloading' | 'available';
+
+interface SpeechRecognitionOptions {
+  langs: string[];
+  processLocally?: boolean;
+}
+
+interface SpeechRecognition extends EventTarget {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  processLocally: boolean;
+  onresult: ((event: SpeechRecognitionEvent) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEvent) => void) | null;
+  onend: (() => void) | null;
+  start(audioTrack?: MediaStreamTrack): void;
+  stop(): void;
+  abort(): void;
+}
+
+interface SpeechRecognitionConstructor {
+  prototype: SpeechRecognition;
+  new(): SpeechRecognition;
+  available(options: SpeechRecognitionOptions): Promise<SpeechRecognitionAvailability>;
+  install(options: SpeechRecognitionOptions): Promise<boolean>;
+}
+
+interface Window {
+  SpeechRecognition?: SpeechRecognitionConstructor;
+  webkitSpeechRecognition?: SpeechRecognitionConstructor;
+}
 
 // WebGPU parts missing from the DOM library of TypeScript
 interface HTMLCanvasElement {
