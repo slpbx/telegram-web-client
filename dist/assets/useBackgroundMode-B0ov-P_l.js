@@ -1,2 +1,0 @@
-import{U as e,w as t,x as n}from"./teact-DoXke1K4.js";function r(e){let n=t(e);return n.current=e,n}function i(e){let n=r(e),i=t();return i.current??=((...e)=>n.current?.(...e)),i.current}var[a,o]=e(document.visibilityState===`hidden`),s=a;document.addEventListener(`visibilitychange`,()=>{o(document.visibilityState===`hidden`)});function c(e,t,r=!1){let a=i(e),o=i(t);n(()=>{if(!r)return s()&&a(),s.subscribe(()=>{s()?a():o()})},[r,a,o])}function l(){return s()}export{r as a,i,l as n,c as r,s as t};
-//# sourceMappingURL=useBackgroundMode-B0ov-P_l.js.map
