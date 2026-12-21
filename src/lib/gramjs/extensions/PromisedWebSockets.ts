@@ -1,5 +1,6 @@
 import { Mutex } from 'async-mutex';
 
+import { getDcAuthParams } from '../../../util/crmchat/gramjs/dcAuth';
 import { concat } from '../../../util/encoding/buffer';
 
 const closeError = new Error('WebSocket was closed');
@@ -81,8 +82,7 @@ export default class PromisedWebSockets {
   }
 
   getWebSocketLink(ip: string, port: number, isTestServer?: boolean, isPremium?: boolean) {
-    // eslint-disable-next-line no-restricted-globals
-    const dcAuthParams = new URLSearchParams(self.location.search).get('_dcAuth') ?? '';
+    const dcAuthParams = getDcAuthParams();
     if (port === 443) {
       return `wss://${ip}:${port}/apiws${isTestServer ? '_test' : ''}${isPremium ? '_premium' : ''}?${dcAuthParams}`;
     } else {

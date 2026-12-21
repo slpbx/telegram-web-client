@@ -61,6 +61,7 @@ export type WorkerMessageEvent = {
 export type OriginPayload =
   {
     type: 'initApi';
+    dcAuthParams: string;
     messageId?: string;
     args: [ApiInitialArgs, LocalDb];
   }

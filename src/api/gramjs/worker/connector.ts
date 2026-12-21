@@ -8,6 +8,7 @@ import type { OriginPayload, ThenArg, WorkerMessageEvent } from './types';
 import { CRM_TELEGRAM_WORKER_QUERY, DEBUG, IGNORE_UNHANDLED_ERRORS } from '../../../config';
 import { IS_TAURI } from '../../../util/browser/globalEnvironment';
 import { IS_MAC_OS, IS_SAFARI } from '../../../util/browser/windowEnvironment';
+import { getDcAuthParams } from '../../../util/crmchat/gramjs/dcAuth';
 import { logDebugMessage } from '../../../util/debugConsole';
 import Deferred from '../../../util/Deferred';
 import { getCurrentTabId, subscribeToMasterChange } from '../../../util/establishMultitabRole';
@@ -122,6 +123,8 @@ export function initApi(onUpdate: OnApiUpdate, initialArgs: ApiInitialArgs) {
   const currentWorker = worker;
   return makeRequest({
     type: 'initApi',
+    // The worker can start before CRMchat returns proxy authorization with the session
+    dcAuthParams: getDcAuthParams(),
     args: [initialArgs, savedLocalDb],
   }).then(() => {
     if (worker !== currentWorker) return;

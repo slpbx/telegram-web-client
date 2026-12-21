@@ -13,6 +13,7 @@ import { CRM_TELEGRAM_WORKER_QUERY } from '../config';
 import { getChatAvatarHash } from '../global/helpers';
 import { selectThreadReadState } from '../global/selectors/threads';
 import { callApi } from '../api/gramjs';
+import { setDcAuthParams } from './crmchat/gramjs/dcAuth';
 import { getCurrentTabId } from './establishMultitabRole';
 import * as mediaLoader from './mediaLoader';
 
@@ -30,8 +31,6 @@ export type DisplayedProperty = {
 export function crmChatLog(...args: any[]) {
   console.info('\x1b[44m\x1b[37m[ TGWEB ]\x1b[0m ', ...args);
 }
-
-let dcAuthParams: string | undefined;
 
 let resolveSession: (session: ApiSessionData) => void;
 const sessionPromise = new Promise<ApiSessionData>(
@@ -167,7 +166,7 @@ window.addEventListener('message', (event) => {
   }
 
   if (event.data.type === 'sessionResponse') {
-    dcAuthParams = event.data.authParams;
+    setDcAuthParams(event.data.authParams);
     resolveSession(event.data.session);
   }
   if (event.data.type === 'openChat') {
@@ -248,7 +247,6 @@ window.Worker = class PatchedWorker extends OriginalWorker {
 
     const newUrl = url instanceof URL ? url : new URL(url, self.location.href);
     newUrl.searchParams.set('accountId', new URLSearchParams(self.location.search).get('accountId') ?? '');
-    newUrl.searchParams.set('_dcAuth', dcAuthParams ?? '');
     newUrl.searchParams.set('_dcDomain', dcDomain);
     super(newUrl, options);
 

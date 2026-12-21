@@ -1,3 +1,4 @@
+import { getDcAuthParams } from '../../../util/crmchat/gramjs/dcAuth';
 import { concat } from '../../../util/encoding/buffer';
 
 const closeError = new Error('HttpStream was closed');
@@ -69,8 +70,7 @@ export default class HttpStream {
   }
 
   static getURL(ip: string, port: number, isTestServer?: boolean, isPremium?: boolean) {
-    // eslint-disable-next-line no-restricted-globals
-    const dcAuthParams = new URLSearchParams(self.location.search).get('_dcAuth') ?? '';
+    const dcAuthParams = getDcAuthParams();
     if (port === 443) {
       return `https://${ip}:${port}/apiw1${isTestServer ? '_test' : ''}${isPremium ? '_premium' : ''}?${dcAuthParams}`;
     } else {

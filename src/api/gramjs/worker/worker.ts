@@ -5,6 +5,7 @@ import type { ApiOnProgress, ApiUpdate } from '../../types';
 import type { OriginMessageEvent, WorkerPayload } from './types';
 
 import { DEBUG } from '../../../config';
+import { setDcAuthParams } from '../../../util/crmchat/gramjs/dcAuth';
 import { DEBUG_LEVELS } from '../../../util/debugConsole';
 import { throttleWithTickEnd } from '../../../util/schedulers';
 import { buildApiError, log } from '../helpers/misc';
@@ -54,6 +55,7 @@ onmessage = ({ data }: OriginMessageEvent) => {
     switch (payload.type) {
       case 'initApi': {
         const { messageId, args } = payload;
+        setDcAuthParams(payload.dcAuthParams);
         initApi(onUpdate, args[0], args[1]).then(() => {
           if (messageId) {
             sendToOrigin({
