@@ -168,6 +168,7 @@ export function buildApiSession(session: GramJs.Authorization): ApiSession {
     areCallsEnabled: !session.callRequestsDisabled,
     areSecretChatsEnabled: !session.encryptedRequestsDisabled,
     isUnconfirmed: session.unconfirmed,
+    isSimBindPrimary: session.simBindPrimary,
     ...pick(session, [
       'deviceModel', 'platform', 'systemVersion', 'appName', 'appVersion', 'dateCreated', 'dateActive',
       'ip', 'country', 'region',
@@ -324,7 +325,7 @@ export function buildApiUrlAuthResult(result: GramJs.TypeUrlAuthResult): ApiUrlA
 export function buildApiConfig(config: GramJs.Config): ApiConfig {
   const {
     testMode, expires, gifSearchUsername, chatSizeMax, autologinToken, reactionsDefault,
-    messageLengthMax, editTimeLimit, forwardedCountMax, ratingEDecay,
+    messageLengthMax, editTimeLimit, forwardedCountMax, ratingEDecay, callReceiveTimeoutMs, callRingTimeoutMs,
   } = config;
   const defaultReaction = reactionsDefault && buildApiReaction(reactionsDefault);
   return {
@@ -338,6 +339,8 @@ export function buildApiConfig(config: GramJs.Config): ApiConfig {
     editTimeLimit,
     maxForwardedCount: forwardedCountMax,
     ratingEDecay,
+    callReceiveTimeoutMs,
+    callRingTimeoutMs,
   };
 }
 

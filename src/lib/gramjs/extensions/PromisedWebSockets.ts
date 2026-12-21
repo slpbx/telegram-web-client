@@ -121,6 +121,7 @@ export default class PromisedWebSockets {
       };
 
       this.client.onclose = (event) => {
+        if (!hasResolved) reject(closeError);
         const { code, reason, wasClean } = event;
         if (code !== 1000) {
           // eslint-disable-next-line no-console

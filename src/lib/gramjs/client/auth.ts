@@ -98,11 +98,12 @@ function refreshPasskeyLoginOption(
 
 export async function checkAuthorization(client: TelegramClient, shouldThrow = false) {
   try {
-    await client.invoke(new Api.updates.GetState());
-    return true;
+    return await client.invoke(new Api.updates.GetState());
   } catch (err: unknown) {
+    // A frozen session stays authorized until its SIM is confirmed
+    if (err instanceof RPCError && err.errorMessage === 'SIM_BIND_REQUIRED') return true;
     if ((err instanceof Error && err.message === 'Disconnect') || shouldThrow) throw err;
-    return false;
+    return undefined;
   }
 }
 
@@ -200,6 +201,7 @@ async function signInUser(
       } catch (err: unknown) {
         // This is the support for changing phone number from the phone code screen.
         if (err instanceof Error && err.message === 'RESTART_AUTH') {
+          void client.invoke(new Api.auth.CancelCode({ phoneNumber, phoneCodeHash })).catch(() => undefined);
           return signInUser(client, apiCredentials, authParams);
         }
       }

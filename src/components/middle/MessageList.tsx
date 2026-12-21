@@ -85,11 +85,13 @@ import { groupMessages } from './helpers/groupMessages';
 import { requestMessageListReflow } from './helpers/messageListReflow';
 import {
   applyMessageListBottomInset,
+  AT_BOTTOM_THRESHOLD,
   buildTopStackCacheKey,
   consumePendingTopGrowth,
   getEffectiveMessageListBottomReserve,
   getMessageListTopReserve,
   isSendCollapsePhaseActive,
+  SCROLL_BOTTOM_SENTINEL,
   syncMessageListBottomReserve,
 } from './helpers/messageListReserves';
 import { preventMessageInputBlur } from './helpers/preventMessageInputBlur';
@@ -369,6 +371,7 @@ const MessageList = ({
   const liveTailReleaseTimerRef = useRef<number>();
   const liveTailStartOriginalIdRef = useRef<number>();
   const scrollTopBeforeUpdateRef = useRef<number>();
+  const wasAtBottomBeforeUpdateRef = useRef(false);
   const [releasedLiveTailStartOriginalId, setReleasedLiveTailStartOriginalId] = useState<number>();
 
   const isSavedDialog = getIsSavedDialog(chatId, threadId, currentUserId);
@@ -963,7 +966,11 @@ const MessageList = ({
     () => {
       isReplacingHistoryRef.current = true;
       forceMeasure(() => {
-        scrollTopBeforeUpdateRef.current = containerRef.current?.scrollTop;
+        const container = containerRef.current;
+        scrollTopBeforeUpdateRef.current = container?.scrollTop;
+        wasAtBottomBeforeUpdateRef.current = container
+          ? container.scrollHeight - container.scrollTop - container.offsetHeight <= AT_BOTTOM_THRESHOLD
+          : false;
         rememberScrollPositionRef.current();
       });
     },
@@ -1008,6 +1015,9 @@ const MessageList = ({
     const containerHeight = getContainerHeight();
     const prevContainerHeight = prevContainerHeightRef.current;
     prevContainerHeightRef.current = containerHeight;
+    // Measured before a content update, so a run caused only by a container resize must not reuse it
+    const wasAtBottomBeforeUpdate = wasAtBottomBeforeUpdateRef.current;
+    wasAtBottomBeforeUpdateRef.current = false;
 
     // Skip initial resize observer callback
     if (
@@ -1034,6 +1044,7 @@ const MessageList = ({
       firstMessageId !== prevFirstMessageId && messageIds?.length === (MESSAGE_LIST_SLICE / 2 + 1)
     );
 
+    const isLastMessageKept = hasLoadedMessageIds && previousLastCurrentMessageId === currentLastMessageId;
     const wasMessageAdded = hasLoadedMessageIds
       && renderMessageIds !== prevRenderMessageIds
       && Boolean(addedMessageIds?.length)
@@ -1292,6 +1303,18 @@ const MessageList = ({
             newScrollTop -= revealShift;
           }
         }
+      } else if (
+        // The content resize handler skips history updates, so the last message growing with one, such as
+        // a sent link that gets its preview with the server copy, is kept at the bottom here. As in that handler,
+        // a live tail with suppressed bottom snapping keeps its position.
+        wasAtBottomBeforeUpdate
+        && isLastMessageKept
+        && !wasMessageAdded
+        && !isAnimatingScroll(container)
+        && !(hasLiveTail && isLiveTailBottomSnapSuppressedRef.current)
+      ) {
+        // Clamped to the bottom once the new inset is applied, which may not change the scroll height
+        newScrollTop = SCROLL_BOTTOM_SENTINEL;
       } else if (anchor) {
         const newAnchorTop = anchor.getBoundingClientRect().top;
         newScrollTop = scrollTop + (newAnchorTop - (anchorTopRef.current || 0));

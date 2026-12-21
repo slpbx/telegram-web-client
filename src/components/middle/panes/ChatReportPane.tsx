@@ -29,6 +29,7 @@ type OwnProps = {
   chatId: string;
   className?: string;
   isAutoArchived?: boolean;
+  isSpam?: boolean;
   canReportSpam?: boolean;
   canAddContact?: boolean;
   canBlockContact?: boolean;
@@ -48,6 +49,7 @@ const ChatReportPane = ({
   chatId,
   className,
   isAutoArchived,
+  isSpam,
   canReportSpam,
   canAddContact,
   canBlockContact,
@@ -65,6 +67,7 @@ const ChatReportPane = ({
     openAddContactDialog,
     blockUser,
     reportSpam,
+    reportNotSpam,
     leaveChannel,
     deleteChatUser,
     deleteHistory,
@@ -78,7 +81,7 @@ const ChatReportPane = ({
   const [shouldReportSpam, setShouldReportSpam] = useState<boolean>(true);
   const [shouldDeleteChat, setShouldDeleteChat] = useState<boolean>(true);
 
-  const hasAnyButton = canAddContact || canBlockContact || canReportSpam;
+  const hasAnyButton = canAddContact || canBlockContact || canReportSpam || isSpam;
   const hasBotInviteData = Boolean(botInviterId && peer && isApiPeerUser(peer) && isUserBot(peer));
   const isBotInvite = hasBotInviteData && Boolean(canReportSpam && botInviter);
   const isRendering = Boolean(hasAnyButton && peer && !(hasBotInviteData && isBlocked));
@@ -90,6 +93,7 @@ const ChatReportPane = ({
     canBlockContact: renderingCanBlockContact,
     canReportSpam: renderingCanReportSpam,
     isAutoArchived: renderingIsAutoArchived,
+    isSpam: renderingIsSpam,
     isBotInvite: renderingIsBotInvite,
     botInviter: renderingBotInviter,
     botInviteOwner: renderingBotInviteOwner,
@@ -100,6 +104,7 @@ const ChatReportPane = ({
     canBlockContact,
     canReportSpam,
     isAutoArchived,
+    isSpam,
     isBotInvite,
     botInviter,
     botInviteOwner,
@@ -107,6 +112,7 @@ const ChatReportPane = ({
   const chat = renderingPeer && isApiPeerChat(renderingPeer) ? renderingPeer : undefined;
   const user = renderingPeer && isApiPeerUser(renderingPeer) ? renderingPeer : undefined;
   const isBasicGroup = chat && isChatBasicGroup(chat);
+  const hasText = renderingIsBotInvite || renderingIsSpam;
 
   const handleAddContact = useLastCallback(() => {
     openAddContactDialog({ userId: renderingChatId });
@@ -129,6 +135,10 @@ const ChatReportPane = ({
   const handleConfirmReport = useLastCallback(() => {
     closeReportModal();
     reportSpam({ chatId: renderingChatId });
+  });
+
+  const handleNotSpam = useLastCallback(() => {
+    reportNotSpam({ chatId: renderingChatId });
   });
 
   const handleCloseReportPane = useLastCallback(() => {
@@ -165,7 +175,7 @@ const ChatReportPane = ({
   return (
     <div
       ref={ref}
-      className={buildClassName('ChatReportPane', renderingIsBotInvite && 'ChatReportPane--botInvite', className)}
+      className={buildClassName('ChatReportPane', hasText && 'ChatReportPane--withText', className)}
       dir={lang.isRtl ? 'rtl' : undefined}
     >
       {renderingIsBotInvite && renderingBotInviter && (
@@ -200,7 +210,31 @@ const ChatReportPane = ({
           </Button>
         </>
       )}
-      {!renderingIsBotInvite && renderingCanAddContact && (
+      {renderingIsSpam && !renderingIsBotInvite && (
+        <>
+          <div className="ChatReportPane--Text">{lang('AutoSpamInfo')}</div>
+          <Button
+            color="danger"
+            isText
+            fluid
+            size="tiny"
+            className="ChatReportPane--Button"
+            onClick={openBlockUserModal}
+          >
+            {lang('NewContactBlock')}
+          </Button>
+          <Button
+            isText
+            fluid
+            size="tiny"
+            className="ChatReportPane--Button"
+            onClick={handleNotSpam}
+          >
+            {lang('NotSpam')}
+          </Button>
+        </>
+      )}
+      {!hasText && renderingCanAddContact && (
         <Button
           isText
           fluid
@@ -211,7 +245,7 @@ const ChatReportPane = ({
           {lang('NewContactAdd')}
         </Button>
       )}
-      {!renderingIsBotInvite && renderingCanBlockContact && (
+      {!hasText && renderingCanBlockContact && (
         <Button
           color="danger"
           isText
@@ -223,7 +257,7 @@ const ChatReportPane = ({
           {lang('NewContactBlock')}
         </Button>
       )}
-      {!renderingIsBotInvite && renderingCanReportSpam && !renderingCanBlockContact && (
+      {!hasText && renderingCanReportSpam && !renderingCanBlockContact && (
         <Button
           color="danger"
           isText

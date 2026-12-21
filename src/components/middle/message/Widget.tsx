@@ -38,6 +38,7 @@ import loadWidgetSandbox from '../../../util/loadWidgetSandbox';
 import { getOpenModalCount } from '../../../util/openModals';
 import trimText from '../../../util/text/trimText';
 import { extractCurrentThemeParams, prepareHexColor } from '../../../util/themeStyle';
+import { markWidgetRunning } from '../../../util/widgetRunMarkers';
 import {
   bindWidgetStorage, getWidgetStorageKey, moveWidgetStorage, widgetSessionStorages, widgetTransientLocalStorages,
 } from '../../../util/widgetStorage';
@@ -52,6 +53,9 @@ import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 import { useStateRef } from '../../../hooks/useStateRef';
 import useWidgetPublicDataPolling from './hooks/useWidgetPublicDataPolling';
+import useWidgetStartGate from './hooks/useWidgetStartGate';
+
+import Button from '../../ui/Button';
 
 import styles from './Widget.module.scss';
 
@@ -77,6 +81,7 @@ type StateProps = {
   themeSettings?: IThemeSettings;
   messageTextSize: number;
   isWalletAvailable?: boolean;
+  shouldRequireWidgetClick?: boolean;
 };
 
 export const MIN_WIDTH = 200;
@@ -100,6 +105,10 @@ export const MIN_HEIGHT = 50;
 // Most widgets are taller than the minimum, so the list moves less when the first render replaces the placeholder
 export const PLACEHOLDER_HEIGHT = 160;
 export const MAX_HEIGHT = 600;
+// The Start button and its line of text need more than the smallest widget; the hang notice wraps to three lines at
+// the smallest width
+const START_MIN_HEIGHT = 80;
+const HANG_START_MIN_HEIGHT = 128;
 const MAX_FAILURES = 2;
 const TEXT_LINE_HEIGHT = 1.3125;
 const BUTTON_FONT = '500 14px/1.2 system-ui, sans-serif';
@@ -125,7 +134,7 @@ let failureAccountId: string | undefined;
 function Widget({
   message, theme, isInSelectMode, isProtected, isActive, canReply, hasHeader, hasTimeOverlay,
   observeIntersectionForLoading, observeIntersectionForPlaying, isPreview,
-  accountId, areWidgetsDisabled, isLocked, themeSettings, messageTextSize, isWalletAvailable,
+  accountId, areWidgetsDisabled, isLocked, themeSettings, messageTextSize, isWalletAvailable, shouldRequireWidgetClick,
 }: OwnProps & StateProps) {
   const {
     setMessageWidgetHeight, toggleSafeLinkModal, updateDraftReplyInfo, openPreviousChat,
@@ -169,6 +178,9 @@ function Widget({
   const heightCommitTimeoutRef = useRef<number>();
   const [isDocumentVisible, setIsDocumentVisible] = useState(!document.hidden);
   const [hasRuntime, setHasRuntime] = useState(false);
+  // A first run is out of sight until it has loaded: its scripts' layout reads show the renderer every half-built
+  // state (as on iOS and desktop, which draw nothing of a run before then)
+  const [isBooting, setIsBooting] = useState(false);
   const [hasPicture, setHasPicture] = useState(false);
   const [hasFailed, setHasFailed] = useState(false);
   const [isWatchingPublicData, setIsWatchingPublicData] = useState(false);
@@ -191,14 +203,22 @@ function Widget({
   // A right click the bubble took: the browser's own `contextmenu` follows, when the platform opens menus (on Windows
   // at the release), and opens the message's menu
   const isMenuClickRef = useRef(false);
+  const {
+    isAwaitingStart, wasRunningOnHang, isStarting, start,
+  } = useWidgetStartGate(
+    `${accountId}:${storageKey}`, shouldRequireWidgetClick,
+  );
   const hasRuntimeSlot = isOnScreen || Boolean(runtimeRef.current) || liveRuntimes.size < MAX_OFFSCREEN_RUNTIMES;
   const canStart = IS_WIDGET_SUPPORTED && !areWidgetsDisabled && isNearViewport && hasRuntimeSlot && isActive !== false
-    && !isLocked;
+    && !isLocked && !isAwaitingStart;
   useWidgetPublicDataPolling({
     widgetId: isServerMessage ? widgetId : undefined, chatId, messageId, isVisible, isWatching: isWatchingPublicData,
   });
 
   const fixedHeight = height && canRun ? Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, height)) : undefined;
+  const isStartShown = canRun && (isAwaitingStart || (isStarting && !hasFailed)) && (!hasRuntime || isBooting)
+    && !hasPicture;
+  const startMinHeight = !isStartShown ? 0 : wasRunningOnHang ? HANG_START_MIN_HEIGHT : START_MIN_HEIGHT;
 
   const commitLocalStorage = useLastCallback(() => {
     clearTimeout(localCommitTimeoutRef.current);
@@ -371,7 +391,7 @@ function Widget({
       clearTimeout(heightCommitTimeoutRef.current);
       heightCommitTimeoutRef.current = window.setTimeout(commitHeight, HEIGHT_COMMIT_DELAY);
     }
-    resizeMessageWidget(rootRef.current!, fixedHeight || newHeight, anchor);
+    resizeMessageWidget(rootRef.current!, Math.max(fixedHeight || newHeight, startMinHeight), anchor);
   });
 
   const createHost = useLastCallback((
@@ -447,10 +467,9 @@ function Widget({
           }
 
           // A widget can commit after every task, so only the latest area is kept until it settles
+          // Hidden too: the hide itself and the run's end write to disk, and a commit per task rewrote the whole cache
           pendingLocalStorageRef.current = values;
-          if (document.hidden) {
-            flushStorage();
-          } else if (!localCommitTimeoutRef.current) {
+          if (!localCommitTimeoutRef.current) {
             localCommitTimeoutRef.current = window.setTimeout(commitLocalStorage, LOCAL_COMMIT_DELAY);
           }
         },
@@ -465,7 +484,11 @@ function Widget({
         onWatchPublicData: (isWatching) => {
           if (!getIsCancelled()) setIsWatchingPublicData(isWatching);
         },
-        onDead,
+        // A run stopped before it loaded keeps its last render: the bubble takes that render's size, not the placeholder's
+        onDead: () => {
+          if (!getIsCancelled() && !isLoaded && pendingResize) handleResize(...pendingResize);
+          onDead();
+        },
       });
       host.element.setAttribute('role', 'group');
       host.element.setAttribute('aria-label', lang('Widget'));
@@ -527,6 +550,7 @@ function Widget({
     const key = storageKey;
     let isDead = false;
     let isLoaded = false;
+    let releaseRunMarker: NoneToVoidFunction | undefined;
 
     onFullyIdle(async () => {
       try {
@@ -546,11 +570,13 @@ function Widget({
         function handleDead() {
           if (isCancelled) return;
           isDead = true;
+          setIsBooting(false);
           // A dead host handles no input: presses on its last render are the message's
           hostRef.current = undefined;
           // The new run's own last render and its badge take the picture's place
           dropPicture();
           widgetFailures.set(key, { hash, count: (widgetFailures.get(key)?.count || 0) + 1 });
+          releaseRunMarker?.();
           setHasFailed(true);
           flushStorage();
           // A crashed run keeps its picture but no worker
@@ -559,13 +585,18 @@ function Widget({
 
         requestForcedReflow(() => {
           if (isCancelled) return;
+          // Written before the host exists: the sanitizer and the first layout run in its constructor
+          releaseRunMarker = markWidgetRunning(`${accountId}:${key}`);
           try {
             host = createHost(Runtime, html, () => isCancelled, handleDead, () => {
               isLoaded = true;
+              setIsBooting(false);
               dropPicture();
             });
             hostRef.current = host;
             setHasRuntime(true);
+            // A new run boots below the picture of the last, if there is one
+            setIsBooting(!pictureRef.current);
             setHasFailed(false);
           } catch {
             handleDead();
@@ -590,18 +621,29 @@ function Widget({
       commitHeight();
       hostRef.current = undefined;
       setHasRuntime(false);
+      setIsBooting(false);
       setIsWatchingPublicData(false);
-      if (!host) return;
+      if (!host) {
+        releaseRunMarker?.();
+        return;
+      }
       const lastHost = host;
       // A run that loaded leaves its picture, without the worker; one that crashed or never loaded goes, and an older
       // picture stays
+      // The marker stays until the worker stops: a message it sends before then can still hold the page
       if (!isLoaded || isDead) {
-        requestMutation(() => lastHost.destroy());
+        requestMutation(() => {
+          lastHost.destroy();
+          releaseRunMarker?.();
+        });
         return;
       }
       pictureRef.current = lastHost;
       setHasPicture(true);
-      requestMutation(() => lastHost.suspend());
+      requestMutation(() => {
+        lastHost.suspend();
+        releaseRunMarker?.();
+      });
     };
     // The context is fixed for the host's life, so a change of the server's flags or of the wallet needs a new host
   }, [
@@ -671,9 +713,10 @@ function Widget({
 
   useEffect(() => {
     resizeMessageWidget(
-      rootRef.current!, fixedHeight || naturalHeightRef.current, cachedHeightRef.current?.resizeAnchor ?? 'top',
+      rootRef.current!, Math.max(fixedHeight || naturalHeightRef.current, startMinHeight),
+      cachedHeightRef.current?.resizeAnchor ?? 'top',
     );
-  }, [fixedHeight]);
+  }, [fixedHeight, startMinHeight]);
 
   useEffect(() => {
     function updateFocus() {
@@ -691,9 +734,10 @@ function Widget({
 
   const placeholder = !html || areWidgetsDisabled ? lang('WidgetUnavailable')
     : !IS_WIDGET_SUPPORTED ? lang('WidgetUnsupportedBrowser')
-      : hasFailed ? lang('WidgetStopped') : lang('Widget');
+      : (isAwaitingStart || isStarting) && wasRunningOnHang && !hasFailed ? lang('WidgetPageStopped')
+        : hasFailed ? lang('WidgetStopped') : lang('Widget');
   const widgetWidth = width ? `${Math.max(MIN_WIDTH, width) / REM}rem` : 'var(--max-width)';
-  const widgetHeight = (fixedHeight || naturalHeightRef.current) / REM;
+  const widgetHeight = Math.max(fixedHeight || naturalHeightRef.current, startMinHeight) / REM;
 
   return (
     <div
@@ -709,7 +753,7 @@ function Widget({
     >
       <div
         ref={mountRef}
-        className={styles.mount}
+        className={buildClassName(styles.mount, isBooting && styles.booting)}
         // Select mode hits the message, not the widget, whatever the widget's own styles say
         inert={isInSelectMode || undefined}
         data-stricterdom-ignore
@@ -720,7 +764,14 @@ function Widget({
         onAuxClick={skipWidgetEvent}
         onContextMenu={skipWidgetEvent}
       />
-      {!hasRuntime && !hasPicture && <div className={styles.placeholder}>{placeholder}</div>}
+      {(!hasRuntime || isBooting) && !hasPicture && (
+        <div className={styles.placeholder}>
+          {placeholder}
+          {isStartShown && !isInSelectMode && (
+            <Button size="tiny" pill fluid isLoading={isStarting} onClick={start}>{lang('WidgetStart')}</Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -856,4 +907,5 @@ export default memo(withGlobal<OwnProps>((global, { theme }): Complete<StateProp
   messageTextSize: selectSharedSettings(global).messageTextSize,
   isWalletAvailable: selectIsWalletAvailable(global),
   areWidgetsDisabled: global.appConfig.areWidgetsDisabled,
+  shouldRequireWidgetClick: selectSharedSettings(global).shouldRequireWidgetClick,
 }))(Widget));

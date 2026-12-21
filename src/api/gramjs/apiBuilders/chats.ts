@@ -129,7 +129,8 @@ function buildApiChatFieldsFromPeerEntity(
     linkedCommunityId: linkedCommunityId !== undefined
       ? buildApiPeerId(linkedCommunityId, 'channel') : undefined,
     isCollapsedInDialogs: community?.collapsedInDialogs,
-    isInNews: channel?.inNews,
+    // The server keeps `in_news` while the user is also a member, and only a left channel is in News
+    isInNews: (channel?.inNews && channel.left) || undefined,
     areChannelMessagesAllowed: channel?.broadcastMessagesAllowed,
     areStoriesHidden,
     maxStoryId,
@@ -156,7 +157,7 @@ export function buildApiChatFromDialog(
   peerEntity: GramJs.TypeUser | GramJs.TypeChat,
 ): ApiChat {
   const {
-    peer, folderId, viewForumAsMessages, ttlPeriod,
+    peer, folderId, viewForumAsMessages, ttlPeriod, spam,
   } = dialog;
 
   return {
@@ -165,6 +166,7 @@ export function buildApiChatFromDialog(
     type: getApiChatTypeFromPeerEntity(peerEntity),
     title: getApiChatTitleFromMtpPeer(peer, peerEntity),
     isForumAsMessages: viewForumAsMessages,
+    isSpam: spam,
     ttlPeriod,
     ...buildApiChatFieldsFromPeerEntity(peerEntity),
   };

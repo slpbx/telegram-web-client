@@ -17,6 +17,7 @@ import type {
   ApiCountryCode,
   ApiEmojiGroup,
   ApiEmojiStatusType,
+  ApiFeedSettings,
   ApiGroupCall,
   ApiInterestCategory,
   ApiMessage,
@@ -30,6 +31,7 @@ import type {
   ApiPeerPhotos,
   ApiPeerStories,
   ApiPhoneCall,
+  ApiPhoneCallDiscardReason,
   ApiPrivacyKey,
   ApiPrivacySettings,
   ApiPromoData,
@@ -86,6 +88,7 @@ import type {
   EmojiKeywords,
   OrderMode,
   RepeatMode,
+  ResaleGiftsRecentSearch,
   ServiceNotification,
   SimilarBotsInfo,
   StarGiftCategory,
@@ -147,6 +150,7 @@ export type GlobalState = {
   isAppUpdateAvailable?: boolean;
   isSynced?: boolean;
   isFetchingDifference?: boolean;
+  isSimBindRestricted?: boolean;
   leftColumnWidth?: number;
   lastIsChatInfoShown?: boolean;
   initialUnreadNotifications?: number;
@@ -170,6 +174,7 @@ export type GlobalState = {
   };
 
   recentlyFoundChatIds?: string[];
+  recentResaleGiftSearches?: ResaleGiftsRecentSearch[];
   recentlyFoundSettingIds?: string[];
 
   twoFaSettings: {
@@ -367,6 +372,12 @@ export type GlobalState = {
   };
 
   phoneCall?: ApiPhoneCall;
+  // A call of a tab that is gone, which the master tab still has to end for the peer
+  orphanedPhoneCall?: {
+    call: ApiPhoneCall;
+    reason: ApiPhoneCallDiscardReason;
+    duration: number;
+  };
 
   fileUploads: {
     byMessageKey: Record<string, {
@@ -622,6 +633,15 @@ export type GlobalState = {
     isSavedInSession?: boolean;
     hasCategoriesError?: boolean;
     isSavingInterests?: boolean;
+    settings?: ApiFeedSettings;
+    hasSettingsError?: boolean;
+    hiddenChannels?: {
+      chatIds: string[];
+      count: number;
+      nextOffset?: string;
+      isLoading?: boolean;
+      hasError?: boolean;
+    };
   };
 
   // Against USD

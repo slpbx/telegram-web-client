@@ -2,7 +2,7 @@ export {
   cancelWebTokenAuthorization, destroy, disconnect, downloadMedia, fetchCurrentUser, repairFileReference,
   abortChatRequests, abortRequestGroup,
   setForceHttpTransport, setShouldDebugExportedSenders, setAllowHttpTransport, requestChannelDifference,
-  handleCrmTelegramUpdate, setOpenedChannelIds, setLanguageCode,
+  handleCrmTelegramUpdate, setOpenedChannelIds, setLanguageCode, fetchSimBindState,
 } from './client';
 
 export {

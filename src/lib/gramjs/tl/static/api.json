@@ -36,6 +36,7 @@
     "account.setPrivacy",
     "account.getAuthorizations",
     "account.resetAuthorization",
+    "account.getSimBindState",
     "account.getPassword",
     "account.getPasswordSettings",
     "account.updatePasswordSettings",
@@ -118,6 +119,7 @@
     "messages.sendMedia",
     "messages.forwardMessages",
     "messages.reportSpam",
+    "messages.reportNotSpam",
     "messages.reportReaction",
     "messages.getPeerSettings",
     "messages.report",
@@ -409,6 +411,7 @@
     "payments.withdrawStarsRevenueToWallet",
     "payments.toggleStarGiftsPinnedToTop",
     "payments.getResaleStarGifts",
+    "payments.getResaleStarGiftsMerged",
     "payments.updateStarGiftPrice",
     "payments.getStarGiftCollections",
     "payments.getStarGiftAuctionState",
@@ -568,5 +571,12 @@
     "feed.getInterestCategories",
     "feed.setInterestCategories",
     "feed.likePost",
-    "feed.dislikePost"
+    "feed.dislikePost",
+    "feed.getSettings",
+    "feed.setSelectedTab",
+    "feed.setExpandedView",
+    "feed.setForYouSettings",
+    "feed.translatePosts",
+    "feed.getHiddenChannels",
+    "feed.setChannelHidden"
 ]

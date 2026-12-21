@@ -61,6 +61,8 @@ export interface LangPair {
   'WidgetStopped': undefined;
   'WidgetUnavailable': undefined;
   'WidgetUnsupportedBrowser': undefined;
+  'WidgetPageStopped': undefined;
+  'WidgetStart': undefined;
   'PageContentUnsupported': undefined;
   'UnsupportedBlockTitle': undefined;
   'UnsupportedBlockMessage': undefined;
@@ -210,12 +212,13 @@ export interface LangPair {
   'VoipGroupUserRemove': undefined;
   'Back': undefined;
   'VoipChatJoin': undefined;
-  'CallStatusHanging': undefined;
   'CallStatusRequesting': undefined;
   'CallStatusRinging': undefined;
   'CallStatusIncoming': undefined;
   'CallStatusWaiting': undefined;
   'CallStatusExchanging': undefined;
+  'CallStatusConnecting': undefined;
+  'CallStatusReconnecting': undefined;
   'CallMuteAudio': undefined;
   'CallUnmuteAudio': undefined;
   'CallStopVideo': undefined;
@@ -281,6 +284,7 @@ export interface LangPair {
   'Delete': undefined;
   'FakeMessage': undefined;
   'ScamMessage': undefined;
+  'SpamMessage': undefined;
   'SendWithoutSound': undefined;
   'SetReminder': undefined;
   'ScheduleMessage': undefined;
@@ -394,6 +398,9 @@ export interface LangPair {
   'SessionPreviewAcceptSecret': undefined;
   'SessionPreviewAcceptCalls': undefined;
   'AuthSessionsCurrentSession': undefined;
+  'SessionSimBindPrimary': undefined;
+  'SimBindTitle': undefined;
+  'SimBindSwitchAccount': undefined;
   'TerminateAllSessions': undefined;
   'OtherSessions': undefined;
   'TerminateOldSessionHeader': undefined;
@@ -686,6 +693,10 @@ export interface LangPair {
   'NewContactAdd': undefined;
   'NewContactBlock': undefined;
   'ReportSpamAndLeave': undefined;
+  'AutoSpamInfo': undefined;
+  'NotSpam': undefined;
+  'NotSpamDoneTitle': undefined;
+  'NotSpamDoneText': undefined;
   'ChatConfirmReportSpamChannel': undefined;
   'Block': undefined;
   'DeleteThisChat': undefined;
@@ -2078,14 +2089,23 @@ export interface LangPair {
   'GiftRibbonResale': undefined;
   'GiftCategoryCollectibles': undefined;
   'GiftCategoryMyGifts': undefined;
-  'GiftSortByPrice': undefined;
-  'GiftSortByNumber': undefined;
   'ContextMenuItemSelectAll': undefined;
   'ValueGiftSortByDate': undefined;
   'ValueGiftSortByPrice': undefined;
   'ValueGiftSortByNumber': undefined;
   'ResellGiftsNoFound': undefined;
   'ResellGiftsClearFilters': undefined;
+  'GiftMarket': undefined;
+  'GiftMarketSearch': undefined;
+  'GiftMarketRecent': undefined;
+  'GiftMarketCollection': undefined;
+  'GiftMarketNoCollections': undefined;
+  'GiftMarketSortNewest': undefined;
+  'GiftMarketSortPriceAsc': undefined;
+  'GiftMarketSortPriceDesc': undefined;
+  'GiftMarketSortNumber': undefined;
+  'GiftMarketMyMoney': undefined;
+  'GiftRibbonNew': undefined;
   'GiftResaleStarsOnly': undefined;
   'SendInStandardQuality': undefined;
   'SendInHighQuality': undefined;
@@ -2877,7 +2897,6 @@ export interface LangPair {
   'WalletConnectContractData': undefined;
   'WalletConnectSignData': undefined;
   'WalletConnectSign': undefined;
-  'WalletConnectSignMessageNote': undefined;
   'WalletConnectReviewSign': undefined;
   'WalletConnectBinaryData': undefined;
   'WalletConnectBlindSign': undefined;
@@ -2893,6 +2912,15 @@ export interface LangPair {
   'WalletConnectActionDeployContract': undefined;
   'WalletConnectActionCollectible': undefined;
   'WalletConnectActionToken': undefined;
+  'WalletConnectAssetAddress': undefined;
+  'WalletConnectEffects': undefined;
+  'WalletConnectActionBurn': undefined;
+  'WalletConnectAssetMissing': undefined;
+  'WalletConnectMismatch': undefined;
+  'WalletConnectUnverified': undefined;
+  'WalletConnectUnknownCall': undefined;
+  'WalletConnectNoMetadata': undefined;
+  'WalletConnectCollection': undefined;
   'WalletConnectActionUnknown': undefined;
   'WalletConnectEmulationFailed': undefined;
   'WalletConnectEmulationIncomplete': undefined;
@@ -3697,6 +3725,7 @@ export interface LangPair {
   'SettingsVaporizeButton': undefined;
   'DebugDownloadLog': undefined;
   'SettingsAllowHttp': undefined;
+  'SettingsWidgetsOnClick': undefined;
   'SettingsForceHttp': undefined;
   'DebugExportedSenders': undefined;
   'TestServer': undefined;
@@ -3749,6 +3778,7 @@ export interface LangPair {
   'ErrorInviteHashExpired': undefined;
   'ErrorInviteHashInvalid': undefined;
   'ErrorChannelsTooMuch': undefined;
+  'ErrorNewsHiddenChannelsLimit': undefined;
   'ErrorUserAlreadyParticipant': undefined;
   'ErrorScheduleDateInvalid': undefined;
   'ErrorWallpaperDimensionsInvalid': undefined;
@@ -3876,6 +3906,22 @@ export interface LangPair {
   'NewsCaughtUpSubtitleHeadlines': undefined;
   'NewsLoadErrorTitle': undefined;
   'NewsLoadErrorSubtitle': undefined;
+  'NewsSettings': undefined;
+  'NewsSettingsInterests': undefined;
+  'NewsSettingsInterestsAbout': undefined;
+  'NewsSettingsTranslate': undefined;
+  'NewsSettingsTranslateTo': undefined;
+  'NewsSettingsTranslateAbout': undefined;
+  'NewsSettingsArchive': undefined;
+  'NewsSettingsArchiveAbout': undefined;
+  'NewsSettingsFolders': undefined;
+  'NewsSettingsFoldersAbout': undefined;
+  'NewsSettingsSaved': undefined;
+  'NewsSettingsError': undefined;
+  'NewsHiddenChannels': undefined;
+  'NewsHiddenChannelsAbout': undefined;
+  'NewsHiddenChannelsUnhide': undefined;
+  'NewsHideChannel': undefined;
   'ChannelAddToNews': undefined;
   'ChannelAddedToNews': undefined;
   'ChannelAddedToChats': undefined;
@@ -4125,6 +4171,9 @@ export interface LangPairWithVariables<V = LangVariable> {
   };
   'ConversationPinMessagesFor': {
     'user': V;
+  };
+  'SimBindText': {
+    'phone': V;
   };
   'AutodownloadSizeLimitUpTo': {
     'limit': V;
@@ -6102,6 +6151,12 @@ export interface LangPairWithVariables<V = LangVariable> {
   'WalletConnectFee': {
     'amount': V;
   };
+  'WalletConnectAttached': {
+    'amount': V;
+  };
+  'WalletConnectBalanceNote': {
+    'amount': V;
+  };
   'WalletStakingEarn': {
     'percent': V;
   };
@@ -6587,6 +6642,9 @@ export interface LangPairWithVariables<V = LangVariable> {
     'language': V;
     'percent': V;
   };
+  'NewsChannelHidden': {
+    'title': V;
+  };
   'ChannelAddedToNewsBulletin': {
     'title': V;
   };
@@ -7029,6 +7087,12 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
   'GiftAttributeSymbolPlural': {
     'count': V;
   };
+  'GiftMarketCollections': {
+    'count': V;
+  };
+  'GiftMarketCollectionsLimit': {
+    'count': V;
+  };
   'MessageActionTodoTaskCount': {
     'count': V;
   };
@@ -7173,6 +7237,9 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
   };
   'WalletConnectExpiresIn': {
     'count': V;
+  };
+  'WalletConnectRawUnits': {
+    'amount': V;
   };
   'WalletConnectRecipients': {
     'count': V;
@@ -7802,6 +7869,13 @@ export interface LangKeyGroups {
       | 'VoiceChatJoinConfirmChannel';
     variables: 'chat';
   };
+  'phone': {
+    keys:
+      | 'SimBindText'
+      | 'UsernameByPhoneNotFound'
+      | 'FragmentPhoneTitle';
+    variables: 'phone';
+  };
   'action': {
     keys:
       | 'ShortcutAlsoUsedBy';
@@ -8079,6 +8153,8 @@ export interface LangKeyGroups {
       | 'WalletAlsoHaveOldWallets'
       | 'WalletAlsoHaveEarnings'
       | 'WalletConnectFee'
+      | 'WalletConnectAttached'
+      | 'WalletConnectBalanceNote'
       | 'WalletStakingUnlocking'
       | 'WalletStakingProcessing'
       | 'WalletStakeButton'
@@ -8111,12 +8187,6 @@ export interface LangKeyGroups {
     keys:
       | 'GuardManagedByDescription';
     variables: 'approvalInfo' | 'managedBy';
-  };
-  'phone': {
-    keys:
-      | 'UsernameByPhoneNotFound'
-      | 'FragmentPhoneTitle';
-    variables: 'phone';
   };
   'query': {
     keys:
@@ -8403,6 +8473,7 @@ export interface LangKeyGroups {
       | 'ActionChangedTitleChannel'
       | 'ActionCreatedChatYou'
       | 'AiToneCreated'
+      | 'NewsChannelHidden'
       | 'ChannelAddedToNewsBulletin'
       | 'ChannelAddedToChatsBulletin'
       | 'ChannelRemovedFromNewsBulletin'
@@ -9286,6 +9357,8 @@ export interface LangPluralKeyGroups {
       | 'GiftAttributeModelPlural'
       | 'GiftAttributeBackdropPlural'
       | 'GiftAttributeSymbolPlural'
+      | 'GiftMarketCollections'
+      | 'GiftMarketCollectionsLimit'
       | 'MessageActionTodoTaskCount'
       | 'HintTodoListTasksCount2'
       | 'TextAgeVerificationModal'
@@ -9405,6 +9478,7 @@ export interface LangPluralKeyGroups {
       | 'GramAmountText'
       | 'GramWithdrawTitle'
       | 'GramWithdrawSent'
+      | 'WalletConnectRawUnits'
       | 'WalletStakingStaked'
       | 'WalletStakeYearlyTitle'
       | 'WalletStakeBalance'

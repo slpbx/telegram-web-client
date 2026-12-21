@@ -530,6 +530,7 @@ const Chat = ({
               role="button"
               tabIndex={0}
               aria-label={lang('CommunityOpenPanel')}
+              data-nested-control
               onClick={handleChevronClick}
               onMouseDown={handleChevronMouseDown}
             >
@@ -547,6 +548,7 @@ const Chat = ({
             peer={avatarPeer!}
             isMonoforum={isMonoforum}
             monoforumBadgeClassName="monoforum-badge"
+            isSpam={chat?.isSpam}
             withEmojiStatus
             isSavedMessages={chatId === user?.id && user?.isSelf}
             isSavedDialog={isSavedDialog}

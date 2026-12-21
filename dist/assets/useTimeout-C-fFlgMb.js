@@ -1,2 +1,0 @@
-import{NO as e,SC as t}from"./index-Ccy6o-kq.js";function n(n,r){let i=t(n);e(()=>{if(typeof r!=`number`)return;let e=setTimeout(()=>i(),r);return()=>clearTimeout(e)},[r])}export{n as t};
-//# sourceMappingURL=useTimeout-C-fFlgMb.js.map

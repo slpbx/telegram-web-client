@@ -19,6 +19,7 @@ import type {
   ApiEmojiStatusType,
   ApiExportedInvite,
   ApiFeedPosition,
+  ApiFeedSourcesSettings,
   ApiFormattedText,
   ApiGeoPoint,
   ApiGlobalMessageSearchType,
@@ -46,6 +47,7 @@ import type {
   ApiPageListOrderedItem,
   ApiPaymentStatus,
   ApiPeer,
+  ApiPhoneCallDiscardReason,
   ApiPhoto,
   ApiPremiumGiftCodeOption,
   ApiPremiumSection,
@@ -96,7 +98,7 @@ import type { ParsedCheckList } from '../../components/middle/composer/helpers/p
 import type { ApiCredentials } from '../../components/payment/PaymentModal';
 import type { FoldersActions } from '../../hooks/reducers/useFoldersReducer';
 import type { ReducerAction } from '../../hooks/useReducer';
-import type { P2pMessage } from '../../lib/vibecalls';
+import type { P2pMessage } from '../../lib/calls/p2p/messages';
 import type {
   AccountSettings,
   AttachmentCompression,
@@ -128,6 +130,7 @@ import type {
   ProfileTabType,
   RepeatMode,
   ResaleGiftsFilterOptions,
+  ResaleGiftsRecentSearch,
   RoundVideoMode,
   ScrollTargetPosition,
   SendMessageParams,
@@ -633,6 +636,32 @@ export interface ActionPayloads {
     isInNews: boolean;
   } & WithTabId;
   invalidateNewsFeedAdded: undefined;
+  loadNewsFeedSettings: undefined;
+  setNewsFeedSelectedTab: {
+    isAdded: boolean;
+  };
+  setNewsFeedExpanded: {
+    isExpanded: boolean;
+  };
+  saveNewsFeedSettings: {
+    interestIds?: number[];
+    forYou?: {
+      translateToLang?: string;
+      doNotTranslateLangs?: string[];
+    };
+    sources?: ApiFeedSourcesSettings;
+  } & WithTabId;
+  loadNewsHiddenChannels: {
+    isRefresh?: boolean;
+  };
+  toggleNewsChannelHidden: {
+    chatId: string;
+    isHidden: boolean;
+  } & WithTabId;
+  translateNewsFeedPosts: {
+    posts: { chatId: string; messageId: number }[];
+    toLanguageCode: string;
+  };
 
   // global search
   setGlobalSearchQuery: {
@@ -1341,6 +1370,7 @@ export interface ActionPayloads {
   initShared: { force?: boolean } | undefined;
   switchMultitabRole: {
     isMasterTab: boolean;
+    isProvisional?: boolean;
   } & WithTabId;
   openChatInNewTab: {
     chatId: string;
@@ -2585,6 +2615,7 @@ export interface ActionPayloads {
     userId: string;
   } & WithTabId;
   reportSpam: { chatId: string } & WithTabId;
+  reportNotSpam: { chatId: string } & WithTabId;
   loadFullUser: { userId: string; withPhotos?: boolean };
   setBotProfileWidgetStorage: {
     accountId: string;
@@ -3055,6 +3086,7 @@ export interface ActionPayloads {
 
   // Settings
   loadAuthorizations: undefined;
+  loadSimBindState: undefined;
   terminateAuthorization: {
     hash: string;
   };
@@ -3296,7 +3328,19 @@ export interface ActionPayloads {
     isVideo?: boolean;
   } & WithTabId;
   sendSignalingData: P2pMessage;
-  hangUp: ({ isPageUnload?: boolean } & WithTabId) | undefined;
+  hangUp: ({
+    isPageUnload?: boolean;
+    reason?: ApiPhoneCallDiscardReason;
+    callId?: string;
+  } & WithTabId) | undefined;
+  checkPhoneCallTimeout: undefined;
+  takeOverPhoneCall: ({
+    hasLostMasterRole?: boolean;
+  } & WithTabId) | undefined;
+  discardOrphanedPhoneCall: ({
+    isApiReady?: boolean;
+  } & WithTabId) | undefined;
+  releasePhoneCall: undefined;
   acceptCall: undefined;
   setCallRating: {
     rating: number;
@@ -3627,10 +3671,9 @@ export interface ActionPayloads {
   updateCraftGiftsFilter: {
     filter: ResaleGiftsFilterOptions;
   } & WithTabId;
-  loadResaleGifts: {
-    giftId: string;
+  loadResaleGifts: ({
     shouldRefresh?: boolean;
-  } & WithTabId;
+  } & WithTabId) | undefined;
   resetResaleGifts: WithTabId | undefined;
   loadDefaultTopicIcons: undefined;
   loadPremiumStickers: undefined;
@@ -3639,7 +3682,12 @@ export interface ActionPayloads {
     forUserId: string;
     selectedGift?: ApiStarGift;
     selectedResaleGift?: ApiStarGift;
+    isGiftMarket?: true;
   } & WithTabId;
+  openGiftMarket: WithTabId | undefined;
+  addRecentResaleGiftSearch: {
+    search: ResaleGiftsRecentSearch;
+  };
   closeGiftModal: WithTabId | undefined;
   setGiftModalSelectedGift: {
     gift: ApiPremiumGiftCodeOption | ApiStarGift | undefined;

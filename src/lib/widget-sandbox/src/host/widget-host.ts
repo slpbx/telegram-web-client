@@ -1,4 +1,4 @@
-// WidgetHost: one widget instance = one worker (QuickJS) + one validator + one
+// WidgetHost: one widget instance = one worker (Nova) + one validator + one
 // renderer (the Shadow DOM renderer unless a `rendererFactory` supplies another,
 // see renderer.ts). Trusted. This is the only place where the three meet:
 //
@@ -9,6 +9,7 @@
 // the Validator.
 
 import { finiteNumber, isTypedMessage } from './message-guards';
+import { compileNova } from './nova';
 import { ShadowDomRenderer } from './shadow-renderer';
 import { GestureCounter, HostActivationGate } from './user-activation';
 import {
@@ -198,6 +199,8 @@ const GESTURES = new Set<unknown>(['press', 'tap', 'double-tap', 'hold', 'drag-x
 const BUBBLE_PHASES = new Set<unknown>(['start', 'end', 'cancel']);
 /** The worker's messages whose handling costs this thread more than a model of it says (sanitizing, applying). */
 const HOST_WORK = new Set<unknown>(['ops', 'anim', 'listen', 'pd']);
+/** What one message the worker sent may hold the page's main thread (local patch, NOTICE.md). */
+const MAX_HOST_MESSAGE_MS = 1000;
 const MAX_POINTER_COORDINATE = 1000000;
 
 export class WidgetHost {
@@ -222,6 +225,7 @@ export class WidgetHost {
   private awaitingAnswer = false;
   /** This thread's time on the widget's messages, not yet reported to the worker. */
   private hostWorkMs = 0;
+  private hostWorkMessages = 0;
   private hostWorkTimer: ReturnType<typeof setTimeout> | undefined;
   private querySeq = 0;
   private qid = 0;
@@ -329,9 +333,11 @@ export class WidgetHost {
       viewer: this.context.canQuery ? this.checkViewer(opts.context?.viewer) : null,
       wallet: this.context.wallet,
     };
+    // Holds the engine's compiled code for every widget's worker (nova.ts); the worker reports a failure itself.
+    compileNova().catch(() => {});
     let pooled: PooledWorker | null = null;
     if (opts.workerPool) {
-      // A warmed worker: QuickJS and the bundle are already there (or on their way), only the widget is left to load.
+      // A warmed worker: the engine and the bundle are already there (or on their way), only the widget is left to load.
       pooled = opts.workerPool.take();
       this.worker = pooled.worker;
     } else {
@@ -355,6 +361,10 @@ export class WidgetHost {
     this.renderer.setTheme(this.theme);
     this.toRenderer({ type: 'theme', theme: this.widgetTheme });
     const ops = this.validator.setTheme(this.theme);
+    if (this.validator.stopped) {
+      this.die(this.validator.stopped);
+      return;
+    }
     if (ops.length) this.toRenderer({ type: 'ops', ops });
     this.toWorker({ type: 'theme', theme: this.theme, themeParams: this.widgetTheme.params });
   }
@@ -595,14 +605,23 @@ export class WidgetHost {
       return;
     }
     const t0 = performance.now();
-    this.handleWorker(msg);
-    this.hostWorkMs += performance.now() - t0;
-    this.hostWorkTimer ??= setTimeout(() => {
-      this.hostWorkTimer = undefined;
-      const ms = this.hostWorkMs;
-      this.hostWorkMs = 0;
-      this.toWorker({ type: 'hostCost', ms });
-    }, 0);
+    try {
+      this.handleWorker(msg);
+    } finally {
+      const ms = performance.now() - t0;
+      this.hostWorkMs += ms;
+      this.hostWorkMessages++;
+      // One message held the page this long: the next would too, so the widget stops, as for a layout query past its budget
+      if (ms > MAX_HOST_MESSAGE_MS) this.die(`Main-thread limit exceeded: one ${msg.type} message held the page for ${Math.round(ms)} ms (max ${MAX_HOST_MESSAGE_MS} ms)`);
+      // The report is also the worker's acknowledgement: it waits for it before its next deferrable task
+      this.hostWorkTimer ??= setTimeout(() => {
+        this.hostWorkTimer = undefined;
+        const report = { type: 'hostCost', ms: this.hostWorkMs, messages: this.hostWorkMessages } as const;
+        this.hostWorkMs = 0;
+        this.hostWorkMessages = 0;
+        this.toWorker(report);
+      }, 0);
+    }
   }
 
   private handleWorker(msg: WorkerToHost) {
@@ -635,6 +654,7 @@ export class WidgetHost {
         break;
       case 'anim': {
         const anims = this.validator.validateAnim(msg.anims);
+        if (this.validator.stopped) return this.die(this.validator.stopped);
         const now = finiteNumber(msg.now);
         if (anims.length && now !== undefined) this.toRenderer({ type: 'anim', now, anims });
         break;

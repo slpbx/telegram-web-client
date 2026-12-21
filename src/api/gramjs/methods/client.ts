@@ -154,9 +154,10 @@ export async function init(initialArgs: ApiInitialArgs, onConnected?: NoneToVoid
       (self as any).GramJs = GramJs;
     }
 
+    let initialState: GramJs.updates.State | undefined;
     try {
       client.setPingCallback(scheduleGetDifference);
-      await client.start({
+      initialState = await client.start({
         phoneNumber: onRequestPhoneNumber,
         phoneCode: onRequestCode,
         password: onRequestPassword,
@@ -196,7 +197,7 @@ export async function init(initialArgs: ApiInitialArgs, onConnected?: NoneToVoid
     onSessionUpdate(session.getSessionData());
     sendApiUpdate({ '@type': 'updateApiReady' });
 
-    initUpdatesManager(invokeRequest);
+    initUpdatesManager(invokeRequest, initialState);
 
     void fetchCurrentUser();
   } catch (err) {
@@ -420,14 +421,33 @@ export async function invokeRequest<T extends GramJs.AnyRequest>(
       dispatchNotSupportedInFrozenAccountUpdate(err, request);
     }
 
+    const isSimBindRequired = message === 'SIM_BIND_REQUIRED';
+    if (isSimBindRequired) {
+      void fetchSimBindState();
+    }
+
     if (shouldThrow) {
       throw err;
     }
+
+    // The SIM confirmation screen explains the failure, so each rejected request needs no error dialog
+    if (isSimBindRequired) return undefined;
 
     dispatchErrorUpdate(err, request);
 
     return undefined;
   }
+}
+
+let simBindStateRequest: Promise<unknown> | undefined;
+
+// A burst of rejected requests shares one check; the response carries `updateSimBindState`
+export function fetchSimBindState() {
+  simBindStateRequest ??= invokeRequest(new GramJs.account.GetSimBindState()).finally(() => {
+    simBindStateRequest = undefined;
+  });
+
+  return simBindStateRequest;
 }
 
 export function invokeRequestBeacon<T extends GramJs.AnyRequest>(

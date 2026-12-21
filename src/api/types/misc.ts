@@ -184,6 +184,7 @@ export interface ApiSession {
   areCallsEnabled: boolean;
   areSecretChatsEnabled: boolean;
   isUnconfirmed?: true;
+  isSimBindPrimary?: true;
 }
 
 export interface ApiWebSession {
@@ -416,6 +417,7 @@ export interface ApiAppConfig {
   isStarGiftOnchainOfferEnabled?: boolean;
   starGiftTonResale?: ApiStarGiftResaleAvailability;
   starGiftStarsResale?: ApiStarGiftResaleAvailability;
+  starGiftsMergedResaleCollectionsLimit?: number;
   tonUsdRate?: number;
   tonTopupUrl: string;
   isWalletAvailable?: boolean;
@@ -471,6 +473,8 @@ export interface ApiConfig {
   editTimeLimit: number;
   maxForwardedCount: number;
   ratingEDecay: number;
+  callReceiveTimeoutMs?: number;
+  callRingTimeoutMs?: number;
 }
 
 export type ApiTopPeerCategory = 'correspondents' | 'botsInline' | 'botsApp' | 'botsGuestChat';

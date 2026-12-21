@@ -1,16 +1,16 @@
 import type { TabState } from '../../global/types';
+import type { P2pConnectionState } from '../../lib/calls/p2p/connectionMonitor';
+import type { P2pVideoRotation, P2pVideoState } from '../../lib/calls/p2p/messages';
 import type {
   GroupCallConnectionData,
   GroupCallConnectionState,
   GroupCallParticipant,
-  VideoRotation,
-  VideoState,
 } from '../../lib/vibecalls';
 import type { ThreadId, ThreadReadState, TranslationTone } from '../../types';
 import type { RegularLangFnParameters } from '../../util/localization';
 import type { ApiBotCommand, ApiBotMenuButton } from './bots';
 import type {
-  ApiGroupCall, ApiPhoneCall,
+  ApiGroupCall, ApiPhoneCall, ApiPhoneCallLocalMedia,
 } from './calls';
 import type {
   ApiChat,
@@ -20,7 +20,7 @@ import type {
   ApiDraft,
   ApiTypingStatus,
 } from './chats';
-import type { ApiFeedPosition } from './feed';
+import type { ApiFeedPosition, ApiFeedSettings } from './feed';
 import type {
   ApiAiComposeStyle,
   ApiChatTopicsState,
@@ -804,15 +804,20 @@ export type ApiUpdatePhoneCallSignalingData = {
 export type ApiUpdatePhoneCallMediaState = {
   '@type': 'updatePhoneCallMediaState';
   isMuted: boolean;
-  videoState: VideoState;
-  videoRotation: VideoRotation;
-  screencastState: VideoState;
+  videoState: P2pVideoState;
+  videoRotation: P2pVideoRotation;
+  screencastState: P2pVideoState;
   isBatteryLow: boolean;
+};
+
+export type ApiUpdatePhoneCallLocalMedia = {
+  '@type': 'updatePhoneCallLocalMedia';
+  localMedia: ApiPhoneCallLocalMedia;
 };
 
 export type ApiUpdatePhoneCallConnectionState = {
   '@type': 'updatePhoneCallConnectionState';
-  connectionState: RTCPeerConnectionState;
+  connectionState: P2pConnectionState;
 };
 
 export type ApiUpdateWebViewResultSent = {
@@ -914,6 +919,11 @@ export type ApiUpdateFailedMessageTranslations = {
 export type ApiUpdateFetchingDifference = {
   '@type': 'updateFetchingDifference';
   isFetching: boolean;
+};
+
+export type ApiUpdateSimBindState = {
+  '@type': 'updateSimBindState';
+  isRestricted: boolean;
 };
 
 export type ApiRequestReconnectApi = {
@@ -1099,6 +1109,11 @@ export type ApiUpdateReadFeed = {
   maxPosition: ApiFeedPosition;
 };
 
+export type ApiUpdateNewsFeedSettings = {
+  '@type': 'updateNewsFeedSettings';
+  settings: ApiFeedSettings;
+};
+
 export type ApiUpdate = (
   ApiUpdateReady | ApiUpdateSession | ApiUpdateWebAuthTokenFailed | ApiUpdateRequestUserUpdate |
   ApiUpdateAuthorizationState | ApiUpdateAuthorizationError | ApiUpdateConnectionState | ApiUpdateCurrentUser |
@@ -1133,12 +1148,13 @@ export type ApiUpdate = (
   ApiUpdateGroupCallConnectionState | ApiUpdateGroupCallLeavePresentation | ApiUpdateGroupCallChatId |
   ApiUpdatePendingJoinRequests | ApiUpdatePaymentStateCompleted |
   ApiUpdatePhoneCall | ApiUpdatePhoneCallSignalingData | ApiUpdatePhoneCallMediaState |
-  ApiUpdatePhoneCallConnectionState | ApiUpdateBotMenuButton | ApiUpdateTranscribedAudio | ApiUpdateUserEmojiStatus |
+  ApiUpdatePhoneCallConnectionState | ApiUpdatePhoneCallLocalMedia |
+  ApiUpdateBotMenuButton | ApiUpdateTranscribedAudio | ApiUpdateUserEmojiStatus |
   ApiUpdateMessageExtendedMedia | ApiUpdateConfig | ApiUpdateTopicNotifySettings | ApiUpdatePinnedTopic |
   ApiUpdatePinnedTopicsOrder | ApiUpdateTopic | ApiUpdateTopicEdit | ApiUpdateTopics | ApiUpdateRecentEmojiStatuses |
   ApiUpdateRecentReactions | ApiUpdateStory | ApiUpdateReadStories | ApiUpdateDeleteStory | ApiUpdateSentStoryReaction |
   ApiRequestReconnectApi | ApiRequestSync | ApiRequestChatSync |
-  ApiUpdateFetchingDifference | ApiUpdateChannelMessages |
+  ApiUpdateFetchingDifference | ApiUpdateSimBindState | ApiUpdateChannelMessages |
   ApiUpdateStealthMode | ApiUpdateAttachMenuBots | ApiUpdateNewAuthorization | ApiUpdateGroupInvitePrivacyForbidden |
   ApiUpdateViewForumAsMessages | ApiUpdateSavedDialogPinned | ApiUpdatePinnedSavedDialogIds | ApiUpdateChatLastMessage |
   ApiUpdateDeleteSavedHistory | ApiUpdatePremiumFloodWait | ApiUpdateStarsBalance | ApiUpdateStarGiftAuctionState
@@ -1150,7 +1166,7 @@ export type ApiUpdate = (
   | ApiUpdateAiComposeTones | ApiUpdateWalletState | ApiUpdateWalletActivity
   | ApiUpdateWalletSentTransaction | ApiUpdateWalletGaslessInfo
   | ApiUpdateWalletTonConnectSession | ApiUpdateWalletTonConnectPendingDisconnect
-  | ApiUpdateReadFeed
+  | ApiUpdateReadFeed | ApiUpdateNewsFeedSettings
 );
 
 export type OnApiUpdate = (update: ApiUpdate) => void;
